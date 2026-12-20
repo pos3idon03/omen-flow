@@ -173,6 +173,64 @@
     text-align: left;
   }
 
+  /*
+   * Long text that a wider window cuts to one line (`truncate`) shows its column name above it and at most two lines
+   * of it, ending in "…". The whole text is on the row's own page.
+   */
+  table.table-cards tbody td.truncate[data-label] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    text-align: left;
+    overflow-wrap: break-word;
+    /* The space below is a clear border, outside what is clipped, so no third line shows through it. */
+    padding-bottom: 0 !important;
+    border-bottom: 0.5rem solid transparent;
+    box-shadow: 0 1px 0 rgb(229 231 235 / 0.6);
+  }
+
+  table.table-cards tbody td.truncate[data-label]:last-child {
+    box-shadow: none;
+  }
+
+  table.table-cards tbody td.truncate[data-label]::before {
+    display: block;
+    max-width: none;
+    margin-bottom: 0.25rem;
+  }
+
+  /* Buttons keep their words on one line; a row of them wraps instead of crushing a label letter by letter. */
+  table.table-cards tbody td button {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  table.table-cards tbody td > .flex {
+    flex-wrap: wrap;
+  }
+
+  /* The row's buttons need no name: they take the whole line, on the right. */
+  table.table-cards tbody td[data-label="Actions" i]::before {
+    display: none;
+  }
+
+  table.table-cards tbody td[data-label="Actions" i] {
+    justify-content: flex-end;
+    padding-top: 0.25rem !important;
+  }
+
+  /* Big enough for a finger. */
+  table.table-cards tbody td[data-label="Actions" i] button {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    justify-content: center;
+  }
+
+  table.table-cards tbody td[data-label] > .flex {
+    justify-content: flex-end;
+  }
+
   /* A row of one cell across the table, such as "Nothing here yet". */
   table.table-cards tbody td[colspan] {
     display: block;

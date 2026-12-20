@@ -384,7 +384,7 @@ export default function ToolsPage() {
                         </td>
                         <td className="py-3 px-4">
                           {(() => { const b = toolTypeBadge(t); return (
-                            <span className={`px-2 py-0.5 rounded-full text-xs ${b.classes}`}>{b.label}</span>
+                            <span className={`px-2 py-0.5 rounded-full text-xs whitespace-nowrap ${b.classes}`}>{b.label}</span>
                           ); })()}
                         </td>
                         <td className="py-3 px-4 text-spotify-silver max-w-[200px] truncate">{t.description}</td>
@@ -401,10 +401,11 @@ export default function ToolsPage() {
                           </span>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="flex gap-2">
+                          {/* Two rows of icons in a mid-sized window, so the last ones are not cut off. */}
+                          <div className="flex flex-wrap gap-1 max-w-[8.5rem] max-md:max-w-none 2xl:max-w-none 2xl:flex-nowrap 2xl:gap-2">
                             {canBuild && (
-                              <Button size="sm" variant="ghost" onClick={() => setTestModalTool(t)}>
-                                <Zap size={12} /> Test Connection
+                              <Button size="sm" variant="ghost" onClick={() => setTestModalTool(t)} title="Test connection">
+                                <Zap size={12} /> <span className="max-2xl:sr-only">Test Connection</span>
                               </Button>
                             )}
                             {canBuild && (
