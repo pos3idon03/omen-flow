@@ -11,7 +11,7 @@ from app.features.agents import deep_agent_orchestrator
 from app.features.workflow import agent_tester, pause_gate, run_event_stream
 from tests.features.workflow import test_every_way_to_run as runs
 
-_MARK = re.compile(r"--- (begin|end) [0-9a-f]{8} ---")
+_MARK = re.compile(r"--- (begin|end) [a-z]{8} ---")
 PLAN = {"steps": [
     {"step_number": n, "agent_id": f"a-{n}", "agent_name": name, "description": f"do {n}", "expected_input": given}
     for n, name, given in ((1, "Ann", "look"), (2, "Bob", ""), (3, "Cleo", "note"))
