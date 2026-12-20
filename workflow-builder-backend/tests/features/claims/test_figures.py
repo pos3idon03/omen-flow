@@ -7,7 +7,7 @@ from datetime import date
 
 import pytest
 
-from app.features.claims import check, comparisons, figures, plans
+from app.features.claims import check, comparisons, figures, own_tables, plans
 from app.features.claims.figures import Sentence, not_given
 
 TODAY = date(2026, 12, 16)
@@ -290,11 +290,11 @@ HOSTILE = {
 def test_no_text_takes_long_to_read(name):
     """Each pattern of the package, as it is used: these few only on a whole label or cell."""
     text = HOSTILE[name]
-    for module in (figures, comparisons, check, plans):
+    for module in (figures, comparisons, check, plans, own_tables):
         for key, pattern in vars(module).items():
             if isinstance(pattern, re.Pattern):
                 begun = time.monotonic()
-                for _ in () if key in ("_CELL", "_IN_LIST", "_ONE", "_TOTAL", "_VALUE") else pattern.finditer(text):
+                for _ in () if key in ("_CELL", "_HEAD", "_IN_LIST", "_ONE", "_TOTAL", "_VALUE") else pattern.finditer(text):
                     pass
                 pattern.fullmatch(text)
                 assert time.monotonic() - begun < 0.5, f"{module.__name__}.{key}"

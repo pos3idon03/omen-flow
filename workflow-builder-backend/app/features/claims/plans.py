@@ -2,12 +2,13 @@
 
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from typing import Any
 
 from app.features.claims.figures import Sentence
 
 # They choose how something looks, or say again what stands beside them.
-_NO_TEXT = frozenset({
+NO_TEXT = frozenset({
     "type", "kind", "chart", "illustration", "unit", "image_path", "icon", "style", "width", "emphasis", "highlight", "level",
 })
 # Before a figure only after a whole word, so "EUR 2.75 bn. 2025", "3rd qu. 2026" and "νόμος Ν. 5100" stay together.
@@ -21,7 +22,7 @@ def _read(value: Any, where: str, group: int, unit: Any = "") -> Iterator[Senten
     if isinstance(value, dict):
         unit = value.get("unit", unit)
         for key, inner in value.items():
-            if key not in _NO_TEXT:
+            if key not in NO_TEXT:
                 yield from _read(inner, f"{where} {key}", group, unit)
     elif isinstance(value, list):
         for number, inner in enumerate(value, 1):
@@ -34,7 +35,7 @@ def _read(value: Any, where: str, group: int, unit: Any = "") -> Iterator[Senten
 
 def _of_part(part: Any, name: str, group: int) -> Iterator[Sentence]:
     for key, value in part.items() if isinstance(part, dict) else ():
-        if key not in _NO_TEXT:
+        if key not in NO_TEXT:
             yield from _read(value, f"{name}, {key}", group, part.get("unit", ""))
 
 
@@ -80,7 +81,7 @@ def changes(part: str, whole: str, *, by_change: bool = False) -> Callable[..., 
 
 # What is no sentence in a sheet, a block or a change: data of the user, formulas, names of columns, tables and files, labels,
 # and what is read on its own. All other texts are checked, so one that the Excel service takes in future is too.
-_NOT_WORDS = _NO_TEXT | {
+_NOT_WORDS = NO_TEXT | {
     "name", "label", "value", "formula", "rows", "columns", "items", "options", "source_filename", "source_sheet", "group_by", "period",
     "sort_by", "table", "labels", "series", "results", "action", "theme", "sheet", "block",
 }
@@ -126,12 +127,47 @@ def of_a_new_workbook(arguments: dict[str, Any]) -> Sentences:
     )]
 
 
+def cells_of_a_workbook(arguments: dict[str, Any]) -> Sentences:
+    """The rows that the agent typed. They are data and no sentences, but sentences can rest on them."""
+    if _takes_a_file(arguments.get("sheets")) or _takes_a_file(arguments.get("changes")):
+        return []
+    found: Sentences = []
+    for number, sheet in _dicts(arguments.get("sheets")):
+        found += _cells_of_sheet(sheet, f"Sheet {number}", number)
+    for at, change in _dicts(arguments.get("changes")):
+        name = _name_of_change(change)
+        found += _cells_of_sheet(change.get("sheet"), name, at)
+        found += _cells(change.get("block"), f"{name} new block", at)
+    return found
+
+
+def _cells_of_sheet(sheet: Any, name: str, group: int) -> Iterator[Sentence]:
+    rows = sheet.get("rows") if isinstance(sheet, dict) else None
+    for row, blocks in enumerate(rows if isinstance(rows, list) else [], 1):
+        for place, block in _dicts(blocks):
+            yield from _cells(block, f"{name} row {row} place {place}", group)
+
+
+def _cells(block: Any, name: str, group: int) -> Iterator[Sentence]:
+    if not isinstance(block, dict) or block.get("kind") != "table":
+        return
+    columns = [one if isinstance(one, dict) else {} for one in block["columns"]] if isinstance(block.get("columns"), list) else []
+    heads = [f"{one.get('name')} = {one['formula']}" if one.get("formula") else one.get("name") for one in columns]
+    units = {str(at): one["unit"] for at, one in enumerate(columns, 1) if isinstance(one.get("unit"), str)}
+    for cell in _of_part({"columns": heads, "rows": block.get("rows")}, name, group):
+        yield replace(cell, unit=units.get(cell.where.rpartition(" ")[2], ""))
+
+
+def _name_of_change(change: dict[str, Any]) -> str:
+    number = change.get("number")
+    return f"Sheet {number}" if number else f"New sheet after {change['after']}" if "after" in change else "Workbook"
+
+
 def of_changes_to_a_workbook(arguments: dict[str, Any]) -> Sentences:
     from_file = _takes_a_file(arguments.get("changes"))
     found: Sentences = []
     for at, change in _dicts(arguments.get("changes")):
-        number = change.get("number")
-        name = f"Sheet {number}" if number else f"New sheet after {change['after']}" if "after" in change else "Workbook"
+        name = _name_of_change(change)
         found += _of_whole({"theme": change.get("theme")}, "Workbook")
         found += _of_block(change, name, at, from_file=from_file)
         found += _of_sheet(change.get("sheet"), name, at, from_file=from_file)
