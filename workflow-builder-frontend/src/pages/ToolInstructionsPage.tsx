@@ -9,6 +9,7 @@ import {
   getMcpToolSchema,
   invokeMcpTool,
   prettifyInstructions,
+  draftInstructions,
 } from '../api/tools';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
@@ -23,6 +24,7 @@ import {
   FileJson,
   PlusCircle,
   Sparkles,
+  Wand2,
   Save,
 } from 'lucide-react';
 import type { McpToolInfo, ToolResponse, ToolSchemaResponse } from '../types/tool';
@@ -61,6 +63,8 @@ export default function ToolInstructionsPage() {
   const [prettifyOpen, setPrettifyOpen] = useState(false);
   const [prettifyResult, setPrettifyResult] = useState('');
   const [prettifying, setPrettifying] = useState(false);
+  /** The review is of a draft from the tools of the server, not of the skill text made tidy. */
+  const [drafted, setDrafted] = useState(false);
 
   // Saving state
   const [saving, setSaving] = useState(false);
@@ -165,6 +169,23 @@ export default function ToolInstructionsPage() {
       setPrettifying(false);
     }
   }, [id, skillText, mcpTools, addToast]);
+
+  const handleDraft = useCallback(async () => {
+    if (!id) return;
+    setDrafted(true);
+    setPrettifyResult('');
+    setPrettifyOpen(true);
+    setPrettifying(true);
+    try {
+      const res = await draftInstructions(id);
+      setPrettifyResult(res.formatted_text);
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+      setPrettifyOpen(false);
+    } finally {
+      setPrettifying(false);
+    }
+  }, [id, addToast]);
 
   const handleUpdateInstructions = useCallback(
     async (text: string) => {
@@ -339,14 +360,25 @@ export default function ToolInstructionsPage() {
           />
           {canBuild ? (
             <div className="flex items-center justify-between">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setPrettifyOpen(true)}
-                disabled={!skillText.trim()}
-              >
-                <Sparkles size={14} /> Prettify Skill
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => { setDrafted(false); setPrettifyOpen(true); }}
+                  disabled={!skillText.trim()}
+                >
+                  <Sparkles size={14} /> Prettify Skill
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleDraft}
+                  disabled={prettifying}
+                  title="Write a first version from the names, descriptions and inputs of the server's tools"
+                >
+                  <Wand2 size={14} /> Draft from the tools
+                </Button>
+              </div>
               <Button
                 size="sm"
                 onClick={() => handleUpdateInstructions(skillText)}
@@ -370,7 +402,7 @@ export default function ToolInstructionsPage() {
       <Modal
         open={prettifyOpen}
         onClose={() => setPrettifyOpen(false)}
-        title="Prettify Skill"
+        title={drafted ? 'Draft from the tools' : 'Prettify Skill'}
         size="large"
       >
         <div className="flex flex-col gap-4">
@@ -391,7 +423,7 @@ export default function ToolInstructionsPage() {
             <div className="flex items-center justify-center py-12">
               <Loader2 className="animate-spin text-spotify-green" size={32} />
               <span className="ml-3 text-sm text-spotify-silver">
-                Formatting with LLM...
+                {drafted ? 'Reading the tools and drafting...' : 'Formatting with LLM...'}
               </span>
             </div>
           )}

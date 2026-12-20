@@ -185,6 +185,7 @@ TABLE = {
         DELETE /tools/{tool_id}
         POST /tools/{tool_id}/instructions/mcp-tools/invoke
         POST /tools/{tool_id}/instructions/prettify
+        POST /tools/{tool_id}/instructions/draft
         POST /tools/{tool_id}/playground
         POST /code-steps/generate
         POST /code-steps/test
@@ -201,6 +202,7 @@ TABLE = {
         POST /skills
         POST /skills/upload
         POST /skills/import
+        POST /skills/draft
         PUT /skills/{skill_id}
         DELETE /skills/{skill_id}
         POST /rag

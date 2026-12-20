@@ -38,6 +38,24 @@ class ImportSkillRequest(BaseModel):
     )
 
 
+class DraftSkillRequest(BaseModel):
+    request: str = Field(
+        ..., min_length=1, max_length=4000, description="What the skill should teach an agent to do",
+        examples=["Write the weekly sales report from the spreadsheet, with a chart and three key points"],
+    )
+    tool_ids: list[str] = Field(
+        default_factory=list, max_length=20, description="Toolkits the agent will have, which the skill may name",
+    )
+
+
+class DraftSkillResponse(BaseModel):
+    """A draft that follows every rule of a skill. It is not saved."""
+
+    name: str
+    description: str
+    body: str
+
+
 class SkillSummary(BaseModel):
     id: str
     name: str

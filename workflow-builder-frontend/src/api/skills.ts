@@ -1,6 +1,7 @@
 import apiClient from './client';
 import type {
   CreateSkillRequest,
+  SkillDraft,
   SkillListResponse,
   SkillResponse,
   UpdateSkillRequest,
@@ -34,6 +35,12 @@ export async function uploadSkill(file: File): Promise<SkillResponse> {
 /** A folder of a public GitHub repository. */
 export async function importSkill(url: string): Promise<SkillResponse> {
   const { data } = await apiClient.post('/skills/import', { url });
+  return data;
+}
+
+/** A skill drafted by the system model. It follows the rules of a skill and is not saved. */
+export async function draftSkill(request: string, toolIds: string[]): Promise<SkillDraft> {
+  const { data } = await apiClient.post('/skills/draft', { request, tool_ids: toolIds });
   return data;
 }
 

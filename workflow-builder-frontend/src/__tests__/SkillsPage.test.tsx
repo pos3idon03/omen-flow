@@ -6,6 +6,7 @@ import SkillsPage from '../pages/SkillsPage';
 import * as api from '../api/skills';
 import { useSkillStore } from '../stores/skillStore';
 import { useUIStore } from '../stores/uiStore';
+import { useToolStore } from '../stores/toolStore';
 import type { SkillResponse, SkillSummary } from '../types/skill';
 import { asRole } from './asRole';
 
@@ -46,6 +47,13 @@ beforeEach(() => {
   useSkillStore.setState(useSkillStore.getInitialState(), true);
   useUIStore.setState({ toasts: [], addToast });
   vi.spyOn(window, 'confirm').mockReturnValue(true);
+  useToolStore.setState({
+    tools: [{
+      id: 't1', name: 'Excel', description: '', instructions: '', source_tool: 'excel_toolkit', url: '', transport: 'http',
+      has_api_key: false, tool_type: 'mcp', is_builtin: true, auth_method: 'none',
+    }],
+    fetchTools: vi.fn().mockResolvedValue(undefined),
+  });
 });
 
 describe('the library of skills', () => {
@@ -148,6 +156,40 @@ describe('adding a skill', () => {
     await user.click(screen.getByRole('button', { name: 'Import' }));
     expect(await screen.findByText('Only public repositories can be imported.')).toBeInTheDocument();
     expect(screen.getByLabelText('Folder link')).toBeInTheDocument();
+  });
+});
+
+describe('a skill drafted with AI', () => {
+  async function draft(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByText('tavily-search');
+    await user.click(screen.getByRole('button', { name: /Add skill/ }));
+    await user.click(screen.getByRole('button', { name: 'Draft with AI' }));
+    expect(screen.getByRole('button', { name: 'Draft' })).toBeDisabled();
+    await user.type(screen.getByLabelText('What should the skill do?'), 'The weekly sales report');
+    await user.click(screen.getByRole('checkbox', { name: 'Excel' }));
+    await user.click(screen.getByRole('button', { name: 'Draft' }));
+  }
+
+  it('opens in the editor for review, and is saved only then', async () => {
+    vi.mocked(api.draftSkill).mockResolvedValue({ name: 'weekly-report', description: 'Writes it.', body: '# Steps' });
+    vi.mocked(api.createSkill).mockResolvedValue(full({ ...REPORT, id: 's6' }));
+    const user = show();
+    await draft(user);
+    expect(api.draftSkill).toHaveBeenCalledWith('The weekly sales report', ['t1']);
+    expect(await screen.findByLabelText('Name')).toHaveValue('weekly-report');
+    expect(screen.getByLabelText('Instructions')).toHaveValue('# Steps');
+    expect(api.createSkill).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('Instructions'), '\n1. Check.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(api.createSkill).toHaveBeenCalledWith({ name: 'weekly-report', description: 'Writes it.', body: '# Steps\n1. Check.' });
+  });
+
+  it('keeps what was asked when the model fails', async () => {
+    vi.mocked(api.draftSkill).mockRejectedValue(new Error("The model's draft did not follow the rules of a skill. Please try again."));
+    const user = show();
+    await draft(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Please try again.');
+    expect(screen.getByLabelText('What should the skill do?')).toHaveValue('The weekly sales report');
   });
 });
 

@@ -34,6 +34,12 @@ export interface CreateSkillRequest {
   body?: string;
 }
 
+export interface SkillDraft {
+  name: string;
+  description: string;
+  body: string;
+}
+
 export interface UpdateSkillRequest {
   name?: string;
   description?: string;

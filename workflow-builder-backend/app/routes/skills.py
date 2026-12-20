@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 from app.dal import skill_dal, tool_dal
 from app.dtos.skill_dto import (
     CreateSkillRequest,
+    DraftSkillRequest,
+    DraftSkillResponse,
     ImportSkillRequest,
     SkillListResponse,
     SkillResponse,
@@ -16,7 +18,7 @@ from app.dtos.skill_dto import (
     UpdateSkillRequest,
 )
 from app.features.auth.dependencies import require_builder_dep
-from app.features.skills import github, package
+from app.features.skills import drafting, github, package
 from app.features.skills.package import SkillPackage
 from app.routes.refusal import Refusal
 from app.utils.errors import SkillNotFoundError, WorkflowBuilderError
@@ -69,6 +71,16 @@ async def import_skill(request: ImportSkillRequest):
     except WorkflowBuilderError as e:
         raise Refusal(e) from None
     return await _save(skill, "github", request.url.strip())
+
+
+@router.post("/draft", response_model=DraftSkillResponse, dependencies=_BUILDER)
+async def draft_skill(request: DraftSkillRequest):
+    """A skill drafted by the primary model, for the builder to review and then save. Nothing is saved here."""
+    try:
+        skill = await drafting.draft_skill(request.request, request.tool_ids)
+    except WorkflowBuilderError as e:
+        raise Refusal(e) from None
+    return DraftSkillResponse(name=skill.name, description=skill.description, body=skill.body)
 
 
 @router.put("/{skill_id}", response_model=SkillResponse, dependencies=_BUILDER)
