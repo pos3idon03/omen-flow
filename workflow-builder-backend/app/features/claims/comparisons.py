@@ -30,6 +30,11 @@ Found = tuple[float, list[figures.Reading], str] | None
 Row = tuple[str, str, Found]  # the name and the figure as they are written, and what the figure means
 
 
+def is_about_the_others(label: str) -> bool:
+    """Whether a row with this name is a total, a tax or an average of the other rows."""
+    return bool(_TOTAL.fullmatch(label))
+
+
 def of_tables(texts: Iterable[str]) -> list[str]:
     """Of the tables that a program worked out from a file. A table that was cut can have a larger row."""
     found = [
@@ -102,7 +107,7 @@ def _compared(head: str, rows: list[Row], *, added: bool, totals: bool = True) -
         return ""
     given = [(_short(label, _LONGEST_NAME), _short(text, _LONGEST_NAME), value) for (label, text, _), value in zip(rows, values)]
     said = ""
-    about = [one for one in given if totals and _TOTAL.fullmatch(one[0])]
+    about = [one for one in given if totals and is_about_the_others(one[0])]
     if about:
         given = [one for one in given if one not in about]
         if len(given) < 2:

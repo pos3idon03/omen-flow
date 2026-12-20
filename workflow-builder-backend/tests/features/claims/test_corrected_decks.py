@@ -388,8 +388,26 @@ async def test_the_user_is_told_of_the_slide_and_not_of_the_change(changes, plac
     assert said.endswith(check.PARTLY_CHECKED.format(place))
 
 
-async def nobody_looked(self, sentences, to_ask, document, compared):
+async def nobody_looked(self, sentences, to_ask, document, compared, tables):
     return check._Verdict(True, False, set(), set(), {at for at, one in enumerate(sentences) if "notes" in one.where})
+
+
+def test_a_block_or_a_slide_with_nothing_left():
+    grid = "Slide 3 rows"
+    made = whole(fix(f"{grid} 1 1 items", None), messages=told())["args"]
+    assert [[block["kind"] for block in row] for row in made["slides"][2]["rows"]] == [["table"]]
+    made = whole(fix(f"{grid} 1 1 items 1", None), fix(f"{grid} 1 1 items 2", None), messages=told())["args"]
+    assert len(made["slides"][2]["rows"]) == 1
+    assert "Slide 3 would have nothing left" in why(fix(f"{grid} 1", None), fix(f"{grid} 2", None), messages=told())
+    assert "Slide 2 would have nothing left" in why(fix("Slide 2 figures 1", None), fix("Slide 2 figures 2", None), messages=told())
+    assert "notes" not in whole(fix("Slide 1 notes", None), messages=told())["args"]["slides"][0]
+
+
+def test_a_picture_without_its_title_stays():
+    args = plan()
+    picture = {"kind": "image", "image_path": "a.png", "title": "The house"}
+    args["slides"][2]["rows"].append([picture])
+    assert whole(fix("Slide 3 rows 3 1 title", None), messages=told(args))["args"]["slides"][2]["rows"][2] == [{"kind": "image", "image_path": "a.png"}]
 
 
 # -- the loader and the service ----------------------------------------------------------------------------------------
