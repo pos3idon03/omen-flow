@@ -231,8 +231,7 @@ def with_a_manual(monkeypatch, team) -> None:  # noqa: F811
         metadata = [{"tool_id": "web", "name": "searxng_search", "source_tool": "searxng_search", "tool_names": ["searxng_search"],
                      "description": "Finds pages", "reference": "Give it words."},
                     {"tool_id": "excel", "name": "Excel", "source_tool": "excel_toolkit", "tool_names": [], "reference": "Name the cell."}]
-        skill = "---\nname: tool-0\ndescription: A skill for lamps\n---\nSwitch it on."
-        return team.tools, [skill], metadata, {"searxng_search": "web"}, []
+        return team.tools, [], metadata, {"searxng_search": "web"}, []
 
     in_agent_node(monkeypatch, load_tools_and_instructions=load)
 
@@ -251,7 +250,7 @@ async def test_what_only_the_first_attempt_has(agent, team, judged, monkeypatch)
     monkeypatch.setattr(memory_retriever, "retrieve_relevant_memories", notes)
     with_a_manual(monkeypatch, team)
     agent.form["steps"] = ["Search the web"]
-    for mode, sign in (("deep_agent", "Ann prefers tea."), ("deep_agent", "A skill for lamps")):
+    for mode, sign in (("deep_agent", "Ann prefers tea."), ("deep_agent", "How to use the tools of Excel.")):
         judged.append(False)
         team.model.seen.clear()
         team.says(*["Bad."] * CALLS[mode], *["Good."] * CALLS[mode])

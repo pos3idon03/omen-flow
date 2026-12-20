@@ -32,3 +32,8 @@ async def update_skill(skill_id: str, data: dict[str, Any]) -> Optional[dict[str
 async def delete_skill(skill_id: str) -> bool:
     result = db_manager.table(TABLE).delete().eq("id", skill_id).execute()
     return len(result.data) > 0
+
+
+async def get_skills_by_ids(skill_ids: list[str]) -> list[dict[str, Any]]:
+    result = db_manager.table(TABLE).select("*").in_("id", skill_ids).execute()
+    return result.data
