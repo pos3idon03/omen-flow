@@ -353,7 +353,8 @@ export default function ToolsPage() {
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* relative: the hidden button labels (sr-only) stay inside this box, so the page does not scroll sideways. */}
+              <div className="relative overflow-x-auto">
                 <table className="table-cards w-full text-sm text-left">
                   <thead>
                     <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
