@@ -47,7 +47,10 @@ class Bot:
 
 
 @pytest.fixture(params=["telegram", "slack"])
-def bot(request, fake_db, fake_redis, gateway, telegram_channel, slack_channel, monkeypatch) -> Bot:
+def bot(
+    request, fake_db, fake_redis, gateway, telegram_channel, slack_channel, monkeypatch, no_decision_model,
+) -> Bot:
+    """The liaison model chooses: the settings choose no decision model."""
     kind = request.param
     sender = {"telegram": "42", "slack": "U9"}[kind]
     row = {"telegram": telegram_channel, "slack": slack_channel}[kind]

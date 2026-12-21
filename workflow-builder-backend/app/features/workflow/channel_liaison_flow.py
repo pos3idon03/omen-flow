@@ -10,6 +10,7 @@ from app.dal import pending_route_selection_dal
 from app.features.auth import owner_rights, ownership
 from app.features.auth.context import AuthContext
 from app.features.channels import channel_replier
+from app.features.decisions.decision_service import DecisionFailedError, NoDecisionModelError
 from app.features.workflow import run_origin, workflow_executor
 from app.features.workflow.agent_text import NOTHING_TO_SHOW
 from app.features.workflow.workflows_liaison_internal import (
@@ -19,9 +20,10 @@ from app.features.workflow.workflows_liaison_internal import (
     route_with_liaison_llm,
     to_liaison_refs,
 )
+from app.features.workflow.workflows_liaison_internal import decision_route
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
 from app.utils.answer_words import DECLINES, STARTS
-from app.utils.errors import RunStoppedError
+from app.utils.errors import PIIDetectedError, RunStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -240,30 +242,50 @@ async def propose_route_and_persist(
     rights: AuthContext,
     workflows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run liaison LLM over what ``rights`` allow, persist awaiting_confirm, notify user. Returns status dict.
+    """Choose a workflow of what ``rights`` allow, persist awaiting_confirm, notify user. Returns status dict.
+
+    The decision model of the settings chooses, also between one workflow and none. Without one, or when it fails,
+    the liaison LLM of the channel chooses. Without that too the status is ``no_model``. When the guard blocks the
+    message it is ``blocked``: no other model gets it.
 
     ``workflows`` are the candidates when the caller fetched them already.
+    Without a workflow for it, the result holds the ``message`` and ``attachments``, for whoever answers it instead.
+    The caller tells the sender why nothing was proposed.
     """
+    def no_route(status: str) -> dict[str, Any]:
+        return {"status": status, "matched": [], "message": message, "attachments": attachments}
+
     if workflows is None:
         workflows = await fetch_candidate_workflows(channel_type, rights.runnable_workflow_ids())
     if not workflows:
-        return {"status": "no_workflows", "matched": []}
+        return no_route("no_workflows")
 
-    refs = to_liaison_refs(workflows)
-    llm_cfg = channel.get("llm_config_id")
-    result = await route_with_liaison_llm(
-        channel=channel_type,
-        user_message=message,
-        workflows=refs,
-        llm_config_id=str(llm_cfg) if llm_cfg else None,
-        attachment_summaries=attachment_summary,
-        routing_context=routing_context,
-        activity_source="routing",
-        activity_actor="routing_agent",
-    )
+    try:
+        result = await decision_route.route_with_decision_model(workflows, message)
+        logger.info("Routing by the decision model: channel=%s workflow=%s", channel_id, result.primary_workflow_id)
+    except PIIDetectedError:
+        logger.warning("Routing refused, the guard blocks the message: channel=%s", channel_id)
+        return no_route("blocked")
+    except (NoDecisionModelError, DecisionFailedError) as exc:
+        log = logger.info if isinstance(exc, NoDecisionModelError) else logger.warning
+        log("Routing by the liaison LLM: channel=%s (%s)", channel_id, type(exc).__name__)
+        llm_cfg = channel.get("llm_config_id")
+        if not llm_cfg:
+            logger.warning("Channel %s has no LLM config; cannot route", channel_id)
+            return no_route("no_model")
+        result = await route_with_liaison_llm(
+            channel=channel_type,
+            user_message=message,
+            workflows=to_liaison_refs(workflows),
+            llm_config_id=str(llm_cfg),
+            attachment_summaries=attachment_summary,
+            routing_context=routing_context,
+            activity_source="routing",
+            activity_actor="routing_agent",
+        )
     matched, alts = liaison_result_to_matches(workflows, result)
     if not matched:
-        return {"status": "no_match", "matched": []}
+        return no_route("no_match")
 
     payload: dict[str, Any] = {
         "primary": matched,

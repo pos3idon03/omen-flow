@@ -5,7 +5,9 @@ from typing import Any
 import pytest
 
 from app.features.agents.general_agent import _SOURCES, GENERAL_AGENT_ID
+from app.features.decisions.decision_service import NoDecisionModelError
 from app.features.workflow import agent_tester, pause_gate
+from app.features.workflow.workflows_liaison_internal import decision_route
 
 
 class Assistant:
@@ -55,3 +57,12 @@ def assistant(fake_db, fake_redis, monkeypatch) -> Assistant:
     monkeypatch.setattr(agent_tester, "run_standalone_agent_stream", it)
     monkeypatch.setattr(pause_gate, "end_questions", end_questions)
     return it
+
+
+@pytest.fixture
+def no_decision_model(monkeypatch) -> None:
+    """The settings choose no decision model, as ``decide`` says then: the liaison model routes."""
+    async def decide(*_args, **_kwargs):
+        raise NoDecisionModelError()
+
+    monkeypatch.setattr(decision_route, "decide", decide)

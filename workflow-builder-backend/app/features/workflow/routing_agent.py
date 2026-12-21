@@ -2,9 +2,9 @@
 
 1. What waits for the sender: a question of a workflow (resume), or a pending route
    selection / attachment summary (liaison HITL). With more than one the sender says which.
-2. A bot with no workflow to run here answers with the General Assistant.
+2. A bot with no workflow to run here, or none that fits the message, answers with the General Assistant.
 3. Attachment summary gate when files are present.
-4. Liaison LLM proposes one workflow; user confirms on-channel before execute.
+4. The decision model (else the liaison LLM) proposes one workflow; user confirms on-channel before execute.
 5. Routing log entry.
 """
 
@@ -16,6 +16,7 @@ from typing import Any
 from app.dal import trigger_channel_dal, routing_log_dal, pending_interrupt_dal
 from app.features.agents import general_agent
 from app.features.agents.general_agent import GENERAL_AGENT_ID
+from app.features.approvals.approval_formatter import TOOL_FAILURE
 from app.features.auth import owner_rights, ownership
 from app.features.workflow import (
     agent_tester, channel_liaison_flow, pause_gate, run_origin, sender_answers, thread_lock, workflow_executor,
@@ -62,6 +63,14 @@ NO_MODEL_MESSAGE = (
     "Ask whoever set it up to choose a model for it."
 )
 ASSISTANT_FAILED_MESSAGE = "Sorry, I couldn't answer that just now. Please try again in a moment."
+APPROVAL_MESSAGE = "That needs an approval, which can't be given here. Please ask for it in the app."
+QUESTION_MESSAGE = "I can't finish that here: it needs an answer in the app."
+TOOL_FAILED_MESSAGE = "A tool failed while answering. Please try again later or ask in the app."
+BLOCKED_MESSAGE = "That message can't be sent on because it holds personal data."
+# What the sender reads when the General Assistant stops for an interrupt of this type. Any other one is a question.
+_INTERRUPT_MESSAGES = {"guard": APPROVAL_MESSAGE, TOOL_FAILURE: TOOL_FAILED_MESSAGE}
+# Why no workflow is proposed, when the General Assistant cannot answer either.
+_NO_ROUTE_MESSAGES = {"no_model": NO_MODEL_MESSAGE, "blocked": BLOCKED_MESSAGE}
 ASSISTANT_BUSY_MESSAGE = "I'm still answering your previous message. Please wait for that answer, then write again."
 CUT_OFF_NOTE = "(This answer was cut off before its end.)"
 
@@ -147,16 +156,6 @@ async def route_incoming_message(
         )
         return gate
 
-    if not channel.get("llm_config_id"):
-        logger.warning("Channel %s has no LLM config; cannot route", channel["id"])
-        await _create_log(
-            channel_id, channel_type, message, sender_info, [], [],
-        )
-        await channel_replier.send_channel_message(
-            channel, channel_type, NO_MODEL_MESSAGE, event_payload,
-        )
-        return {"status": "no_match", "matched": [], "detail": "channel_llm_not_configured"}
-
     proposal = await propose_route_and_persist(
         channel=channel,
         channel_id=channel_id,
@@ -171,11 +170,32 @@ async def route_incoming_message(
         workflows=workflows,
     )
 
-    await _maybe_log_hitl(
-        channel_id, channel_type, message, sender_info, proposal,
-    )
-    await _tell_no_route(channel, channel_type, event_payload, proposal)
-    return proposal
+    return await _after_proposal(channel, channel_type, sender_key, message, sender_info, event_payload, proposal)
+
+
+async def _after_proposal(
+    channel: dict[str, Any],
+    channel_type: str,
+    sender_key: str,
+    message: str,
+    sender_info: dict[str, Any],
+    event_payload: dict[str, Any],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """Log what ``message`` led to. Without a workflow for it the General Assistant answers, or the sender reads why not.
+
+    A message that the guard blocks stays out of the log.
+    """
+    await _maybe_log_hitl(channel["id"], channel_type, message, sender_info, result)
+    status = result.get("status")
+    if status in {"no_match", "no_workflows"}:
+        return await _answer_with_general_assistant(
+            channel, channel_type, sender_key, result["message"], event_payload, result["attachments"],
+        )
+    if status in _NO_ROUTE_MESSAGES:
+        await channel_replier.send_channel_message(channel, channel_type, _NO_ROUTE_MESSAGES[status], event_payload)
+        return {"status": status, "matched": []}
+    return result
 
 
 async def _answer_with_general_assistant(
@@ -190,19 +210,23 @@ async def _answer_with_general_assistant(
 
     It works for the owner of the bot, for nobody on a shared one, and reads the files sent to this bot.
 
-    Only with the tools it was seeded with: else the sender is told that there is no workflow, as before.
-    Without an answer (an error, a question, a run that went idle) the sender reads ``ASSISTANT_FAILED_MESSAGE``,
-    and its question is closed, so that the next message is answered. The log holds only the kind of error.
+    A personal bot answers only its owner, so there it runs with all its tools and skills.
+    A shared bot runs it only with the tools it was seeded with: else the sender is told that there is no workflow.
+    Without an answer (an error, a run that went idle) the sender reads ``ASSISTANT_FAILED_MESSAGE``.
+    A question, an approval or a failed tool is closed, so that the next message is answered: nobody can answer it here.
+    The sender reads that it needs the app, not to try again, which would only ask again. A failed tool may work later.
+    The log holds only the kind of error.
     """
     async def tell(text: str) -> None:
         await channel_replier.send_channel_message(channel, channel_type, text, event_payload)
 
-    if not await general_agent.reaches_only_its_tools():
+    owner = channel.get("user_id")  # nobody for a shared bot
+    # Only the owner reaches a personal bot: ``pairing.may_write`` lets nobody else write to it.
+    if not owner and not await general_agent.reaches_only_its_tools():
         logger.warning("General Assistant not used: it has more than its own tools now: channel=%s", channel["id"])
         await tell(NO_WORKFLOW_MESSAGE)
         return {"status": "no_workflows", "matched": []}
 
-    owner = channel.get("user_id")  # nobody for a shared bot
     thread_id = channel_thread_id(channel["id"], sender_key)
     await ownership.record(thread_id, owner)
     if await ownership.owner_of(thread_id) != (owner or ownership.NOBODY):
@@ -242,6 +266,8 @@ async def _answer_with_general_assistant(
         return {"status": "general_assistant", "matched": []}
     if kind == "interrupt":
         await _close_question(thread_id)
+        await tell(_INTERRUPT_MESSAGES.get(last.get("interrupt_type"), QUESTION_MESSAGE))
+        return {"status": "general_assistant_interrupted", "matched": []}
     logger.warning("General Assistant gave no answer: channel=%s end=%s", channel["id"], kind or "none")
     await tell(ASSISTANT_FAILED_MESSAGE)
     return {"status": "general_assistant_failed", "matched": []}
@@ -266,19 +292,6 @@ async def _close_question(thread_id: str) -> None:
         logger.error("Question of the General Assistant not closed: thread=%s error=%s", thread_id, type(exc).__name__)
 
 
-async def _tell_no_route(
-    channel: dict[str, Any],
-    channel_type: str,
-    event_payload: dict[str, Any],
-    result: dict[str, Any],
-) -> None:
-    """Say so when no workflow matched, instead of staying silent."""
-    if result.get("status") in {"no_match", "no_workflows"}:
-        await channel_replier.send_channel_message(
-            channel, channel_type, NO_WORKFLOW_MESSAGE, event_payload,
-        )
-
-
 async def _maybe_log_hitl(
     channel_id: str,
     channel_type: str,
@@ -299,7 +312,7 @@ async def _maybe_log_hitl(
                 "status": "success" if exec_part.get("response") else "error",
             }],
         )
-    elif status in {"no_match", "no_workflows"}:
+    elif status in {"no_match", "no_workflows", "no_model"}:
         await _create_log(channel_id, channel_type, message, sender_info, [], [])
 
 
@@ -375,11 +388,9 @@ async def _answer_what_waits(
     hitl = await handle_pending_selection(
         channel, channel_id, channel_type, sender_key, chosen.row, answer, event_payload, by_code=by_code,
     )
-    if hitl is not None:
-        if hitl.get("status") == "routed":
-            await _maybe_log_hitl(channel_id, channel_type, message, sender_info, hitl)
-        await _tell_no_route(channel, channel_type, event_payload, hitl)
-    return hitl
+    if hitl is None:
+        return None
+    return await _after_proposal(channel, channel_type, sender_key, message, sender_info, event_payload, hitl)
 
 
 async def _resume_interrupt(

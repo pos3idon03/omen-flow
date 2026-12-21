@@ -54,6 +54,7 @@ async def seed_general_agent() -> None:
 async def reaches_only_its_tools() -> bool:
     """Whether the general agent may answer where nobody signed in: it has none but the tools it was seeded with.
 
+    It gates only shared bots. A personal bot answers only its owner, so there it has all its tools.
     Builders may change it. A tool more, a reviewer for a tool, other agents, or a skill, and it may not: a skill may
     hold what is only for the people of the organization.
     """
