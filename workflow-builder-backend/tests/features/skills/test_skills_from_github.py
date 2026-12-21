@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from app.features.skills import github, package
-from app.features.skills.github import fetch_skill, parse_folder_link
+from app.features.skills.github import FolderLink, fetch_skill, parse_folder_link
 from app.utils.errors import SkillPackageError
 
 SKILL_MD = "---\nname: tavily-search\ndescription: Searches the web. Use for current facts.\n---\n# Search\n"
@@ -55,6 +55,17 @@ async def test_a_link_to_the_skill_md_itself_is_taken_too(asked):
 
 
 @pytest.mark.parametrize("link", [
+    "https://github.com/acme/skills/tree/main/skills/hr-candidate-assess",
+    "https://github.com/acme/skills/tree/main/skills%2Fhr-candidate-assess",  # as GitHub writes some links
+    "https://github.com/acme/skills/tree/main/skills%2fhr-candidate-assess",
+    "https://github.com/acme/skills/tree/main/skills/hr-candidate-assess/",
+    "https://github.com/acme/skills/blob/main/skills%2Fhr-candidate-assess%2FSKILL.md",
+])
+def test_a_link_as_it_is_copied_from_github(link):
+    assert parse_folder_link(link) == FolderLink("acme", "skills", "main", "skills/hr-candidate-assess")
+
+
+@pytest.mark.parametrize("link", [
     "https://evil.example/acme/skills/tree/main/x",
     "http://github.com/acme/skills/tree/main/x",
     "https://github.com.evil.example/acme/skills/tree/main/x",
@@ -64,6 +75,9 @@ async def test_a_link_to_the_skill_md_itself_is_taken_too(asked):
     "https://github.com/acme/skills/tree/main",
     "https://github.com/acme/skills/tree/main/../../x",
     "https://github.com/acme/skills/tree/main/a/%2e%2e/b",
+    "https://github.com/acme/skills/tree/main/a%2F..%2Fb",
+    "https://github.com/acme/skills/tree/main/a%252Fb",
+    "https://github.com/acme%2Fother/skills/tree/main/x",
     "https://github.com/ac me/skills/tree/main/x",
     "https://github.com/acme/skills/pulls/main/x",
     "file:///etc/passwd",
