@@ -450,8 +450,8 @@ async def test_nothing_secret_or_private_is_logged(slack, fake_redis, caplog, sl
 # -- the conversation: suggest, confirm, run, reply ----------------------------------------------
 
 @pytest.fixture
-def routed(monkeypatch):
-    """One candidate workflow, and a run that answers ``Memo done``."""
+def routed(monkeypatch, no_decision_model):
+    """One candidate workflow, the liaison model proposes it, and a run that answers ``Memo done``."""
     ran: list = []
 
     async def candidates(channel_type, allowed):

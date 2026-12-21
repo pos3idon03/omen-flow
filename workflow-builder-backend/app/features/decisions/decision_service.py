@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx2
+from langchain_core.messages import convert_to_messages
 from system_one_adapter import AsyncSystemOneAdapterClient
 from system_one_adapter.providers.base import Message, ProviderResult
 from typesafe_sdk import AsyncTypeSafeClient, Noul, Question, SystemOneResponse, TypeSafeError
@@ -30,7 +31,7 @@ from app.features.workflow.llm_provider import (
     init_chat_llm_from_db,
     key_for,
 )
-from app.utils.errors import LLMConnectionError, WorkflowBuilderError
+from app.utils.errors import LLMConnectionError, PIIDetectedError, WorkflowBuilderError
 from app.utils.llm_compat import adapter_for
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -64,6 +65,8 @@ async def decide(
     for row in rows:
         try:
             return await asyncio.wait_for(_ask(row, state, questions, pii_guard_config), TIMEOUT_SECONDS)
+        except PIIDetectedError:  # the guard blocks it for every model
+            raise
         except Exception as exc:  # the next one may answer
             logger.warning("Decision model %s failed: %s", _extract_model_string(row), type(exc).__name__)
     raise DecisionFailedError()
@@ -126,7 +129,8 @@ class _ChatModel:
     model_name: str
 
     async def request(self, messages: list[Message], *, schema: dict[str, Any], structured: bool) -> ProviderResult:
-        reply = await self.llm.ainvoke([(message.role, message.content) for message in messages])
+        # Messages, not pairs: the guard scans only the messages of a person.
+        reply = await self.llm.ainvoke(convert_to_messages([(message.role, message.content) for message in messages]))
         usage = getattr(reply, "usage_metadata", None) or {}
         return ProviderResult(extract_text_content(reply.content), usage.get("input_tokens"), usage.get("output_tokens"))
 

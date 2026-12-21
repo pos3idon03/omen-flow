@@ -23,6 +23,9 @@ NO_WORKFLOW = "I couldn't find a workflow for that. Try describing it another wa
 NO_MODEL = "This bot isn't ready to run workflows yet. Ask whoever set it up to choose a model for it."
 FAILED = "Sorry, I couldn't answer that just now. Please try again in a moment."
 BUSY = "I'm still answering your previous message. Please wait for that answer, then write again."
+APPROVAL = "That needs an approval, which can't be given here. Please ask for it in the app."
+QUESTION = "I can't finish that here: it needs an answer in the app."
+TOOL_FAILED = "A tool failed while answering. Please try again later or ask in the app."
 OWNER = "00000000-0000-0000-0000-00000000000a"
 PAYLOADS = {
     "telegram": {"chat_id": "1001", "chat_type": "private", "from_id": "42", "from": "alice", "message_id": "7"},
@@ -100,18 +103,55 @@ async def test_a_shared_bot_without_workflows_answers_too(fake_db, sent, assista
 
 
 @pytest.mark.parametrize("owner", [OWNER, None], ids=["personal", "shared"])
-async def test_when_no_workflow_fits_the_bot_says_so(fake_db, sent, assistant, workflows, monkeypatch, owner):
+async def test_when_no_workflow_fits_the_general_assistant_answers(
+    fake_db, sent, assistant, workflows, monkeypatch, no_decision_model, owner,
+):
     seed(fake_db, "slack", owner=owner)
     workflows.append({"id": "wf-1", "name": "A", "description": ""})
+    no_workflow_fits(monkeypatch)
+    assert (await hears("slack"))["status"] == "general_assistant"
+    assert sent == ["Hello there"] and len(assistant.calls) == 1
+    assert fake_db.rows("routing_logs"), "the message is logged as before"
 
-    async def liaison(**kwargs):
-        return None
+
+def no_workflow_fits(monkeypatch) -> None:
+    """The liaison model finds none. Only with ``no_decision_model``: else the decision model chooses."""
+    async def liaison(**_):
+        return {}
 
     monkeypatch.setattr(channel_liaison_flow, "to_liaison_refs", lambda w: w)
     monkeypatch.setattr(channel_liaison_flow, "route_with_liaison_llm", liaison)
     monkeypatch.setattr(channel_liaison_flow, "liaison_result_to_matches", lambda w, r: (None, []))
-    assert (await hears("slack"))["status"] == "no_match"
-    assert sent == [NO_WORKFLOW] and assistant.calls == []
+
+
+def waits(fake_db, state: str, **payload) -> None:
+    """A proposal of the liaison that waits for the sender on the Telegram bot."""
+    fake_db.seed("pending_route_selections", {
+        "id": "pending-1", "channel_id": "chan-telegram", "channel_type": "telegram",
+        "sender_key": channel_replier.extract_sender_key("telegram", PAYLOADS["telegram"]),
+        "state": state, "resolved": False, "expires_at": "2999-01-01T00:00:00+00:00",
+        "payload": {"event_payload": PAYLOADS["telegram"], "attachments": [{"original_name": "a.pdf"}], **payload},
+    })
+
+
+@pytest.mark.parametrize("state,payload,reply,routed", [
+    ("awaiting_attachment_summary", {"draft_message": "file it"}, "an invoice",
+     "file it\n\nAttachment summary:\nan invoice"),
+    ("awaiting_confirm", {"primary": {"id": "wf-1", "name": "A"}, "original_message": "file it"},
+     "clarify: it is an invoice", "file it\n\nClarification: it is an invoice"),
+], ids=["a description of the files", "a clarification"])
+async def test_when_no_workflow_fits_after_a_reply_the_general_assistant_answers(
+    fake_db, sent, assistant, workflows, monkeypatch, no_decision_model, state, payload, reply, routed,
+):
+    seed(fake_db, "telegram")
+    workflows.append({"id": "wf-1", "name": "A", "description": ""})
+    no_workflow_fits(monkeypatch)
+    waits(fake_db, state, **payload)
+    assert (await hears("telegram", reply))["status"] == "general_assistant"
+    assert sent == ["Hello there"]
+    [call] = assistant.calls
+    assert call["message"] == routed and call["attachments"] == [{"original_name": "a.pdf"}]
+    assert [row["incoming_message"] for row in fake_db.rows("routing_logs")] == [reply], "logged as a first message is"
 
 
 async def test_a_bot_without_a_model_and_without_workflows_answers(fake_db, sent, assistant, workflows):
@@ -120,10 +160,12 @@ async def test_a_bot_without_a_model_and_without_workflows_answers(fake_db, sent
     assert sent == ["Hello there"]
 
 
-async def test_a_bot_without_a_model_but_with_workflows_says_it_needs_one(fake_db, sent, assistant, workflows):
+async def test_a_bot_without_a_model_but_with_workflows_says_it_needs_one(
+    fake_db, sent, assistant, workflows, no_decision_model,
+):
     seed(fake_db, "telegram", llm=None)
     workflows.append({"id": "wf-1", "name": "A", "description": ""})
-    assert (await hears("telegram"))["detail"] == "channel_llm_not_configured"
+    assert (await hears("telegram"))["status"] == "no_model"
     assert sent == [NO_MODEL] and assistant.calls == []
 
 
@@ -133,14 +175,22 @@ async def test_a_bot_without_a_model_but_with_workflows_says_it_needs_one(fake_d
     {"execution_mode": "crew"},
     {"library_skills": ["00000000-0000-0000-0000-0000000000a1"]},
 ], ids=["another tool", "a reviewer", "other agents", "a skill"])
-async def test_a_general_assistant_with_more_reach_is_not_used(fake_db, sent, assistant, workflows, change):
-    """Nobody signed in to a bot: it gets only the tools that the General Assistant was seeded with."""
+@pytest.mark.parametrize("owner,status,answer", [
+    (None, "no_workflows", NO_WORKFLOW), (OWNER, "general_assistant", "Hello there"),
+], ids=["shared", "personal"])
+async def test_a_general_assistant_with_more_reach_answers_only_on_a_personal_bot(
+    fake_db, sent, assistant, workflows, change, owner, status, answer,
+):
+    """Nobody signed in to a shared bot: it gets only the tools that the General Assistant was seeded with.
+
+    A personal bot answers only its owner, so there it has all its tools.
+    """
     fake_db.seed("tools", {"id": "tool-mail", "name": "mail", "source_tool": "gmail_send"})
     [row] = fake_db.rows("standalone_agents")
     row["config"] = {**row["config"], **change}
-    seed(fake_db, "telegram")
-    assert (await hears("telegram"))["status"] == "no_workflows"
-    assert sent == [NO_WORKFLOW] and assistant.calls == []
+    seed(fake_db, "telegram", owner=owner)
+    assert (await hears("telegram"))["status"] == status
+    assert sent == [answer] and len(assistant.calls) == (1 if owner else 0)
 
 
 # -- what the sender reads -----------------------------------------------------------------------------------------------
@@ -169,16 +219,22 @@ async def test_when_the_assistant_fails_the_sender_gets_a_plain_sentence(
     assert "secret" not in caplog.text
 
 
-async def test_after_a_question_of_the_assistant_the_next_message_is_answered(fake_db, sent, assistant, workflows):
-    """Nobody on the channel can answer it, so it is closed."""
+@pytest.mark.parametrize("asked,told", [
+    ({"interrupt_prompt": "Which one?", "interrupt_type": "clarification"}, QUESTION),
+    ({"interrupt_prompt": "Which one?"}, QUESTION),
+    ({"interrupt_prompt": "Send the mail?", "interrupt_type": "guard", "tool_name": "gmail_send"}, APPROVAL),
+    ({"interrupt_prompt": "gmail_send failed", "interrupt_type": "tool_failure", "tool_name": "gmail_send"}, TOOL_FAILED),
+], ids=["a question", "a question of no type", "an approval", "a failed tool"])
+async def test_after_a_question_of_the_assistant_the_next_message_is_answered(
+    fake_db, sent, assistant, workflows, asked, told,
+):
+    """Nobody on the channel can answer it, so it is closed. The sender is not told to try again: that asks again."""
     seed(fake_db, "telegram")
-    assistant.ends = [
-        {"type": "guard_pending", "question": "Which one?"}, {"type": "interrupt", "question": "Which one?"},
-    ]
-    assert (await hears("telegram"))["status"] == "general_assistant_failed"
+    assistant.ends = [{"type": "guard_pending", **asked}, {"type": "interrupt", **asked}]
+    assert (await hears("telegram"))["status"] == "general_assistant_interrupted"
     assistant.ends = [{"type": "done", "response": "Hello there"}]
     assert (await hears("telegram"))["status"] == "general_assistant"
-    assert sent == [FAILED, "Hello there"]
+    assert sent == [told, "Hello there"]
 
 
 async def test_a_message_while_the_last_one_is_answered_is_told_to_wait(fake_db, sent, assistant, workflows):

@@ -34,6 +34,7 @@ from tests.features.approvals.test_stop_and_shutdown import shut_down
 from tests.features.channels.test_failed_runs import PAYLOAD, reply_job
 from tests.features.channels.test_slack_events import pending_row, routed  # noqa: F401
 from tests.features.channels.test_slack_restarts import interrupt_row  # noqa: F401
+from tests.features.channels.conftest import no_decision_model  # noqa: F401
 
 MAIL, NOTE = call("send_mail", "c1", to="a@example.com"), call("create_note", "n1", text="x")
 NOTED, SENT = ("create_note", {"text": "x"}), ("send_mail", {"to": "a@example.com"})

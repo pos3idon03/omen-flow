@@ -19,7 +19,7 @@ from app.features.decisions import decision_service
 from app.features.decisions.decision_service import DecisionFailedError, NoDecisionModelError, decide
 from app.features.settings import settings_manager
 from app.features.workflow import workflow_compiler
-from app.utils.errors import WorkflowBuilderError, WorkflowCompilationError
+from app.utils.errors import PIIDetectedError, WorkflowBuilderError, WorkflowCompilationError
 
 ROUTE = {"route": Choice(criteria={"billing": "Money matters", "support": "Anything else"})}
 OPENROUTER = {"vendor_name": "openrouter", "name": "typesafe/jev-1.16"}
@@ -204,6 +204,18 @@ async def test_the_secondary_model_answers_when_the_primary_one_fails(models, ch
     answer = (await decide("Refund", ROUTE)).answers["route"]
 
     assert answer.choice == "billing" and len(typesafe) == 1
+
+
+async def test_a_blocked_text_is_not_sent_to_the_next_model(models, chat, typesafe, fake_db):
+    """The guard blocks the text for every model, so none of them gets it."""
+    models({"vendor_name": "openrouter", "name": "cheap", "api_key": "k", "type": "read_only"},
+           {"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"})
+    guard = {"enabled": True, "pii_types": ["email"], "strategy": "block"}
+
+    with pytest.raises(PIIDetectedError):
+        await decide("Refund ann@example.com", ROUTE, pii_guard_config=guard)
+
+    assert chat == [] and typesafe == []
 
 
 async def test_without_a_decision_model_it_says_so(models, fake_db):
