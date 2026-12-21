@@ -116,6 +116,25 @@ UPDATE public.tools SET transport = 'http' WHERE transport NOT IN ('http', 'sse'
 ALTER TABLE public.tools
     DROP CONSTRAINT IF EXISTS tools_transport_check,
     ADD CONSTRAINT tools_transport_check CHECK (transport IN ('http', 'sse', 'stdio'));
+-- OAuth for MCP servers, one connection per person and tool: migrations/091_mcp_oauth.sql
+ALTER TABLE public.tools
+    ADD COLUMN IF NOT EXISTS oauth_client_id     text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS oauth_client_secret text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS oauth_scopes        text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS oauth_client        text NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS public.tool_oauth_connections (
+    tool_id    uuid NOT NULL REFERENCES public.tools(id) ON DELETE CASCADE,
+    user_id    uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    tokens     text NOT NULL,
+    expires_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tool_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_oauth_connections_user_id
+    ON public.tool_oauth_connections(user_id);
 
 -- 1g. prompts
 CREATE TABLE IF NOT EXISTS public.prompts (
@@ -360,6 +379,8 @@ CREATE TABLE IF NOT EXISTS public.workflow_schedules (
 );
 ALTER TABLE public.workflow_schedules ADD COLUMN IF NOT EXISTS prompt text NOT NULL DEFAULT '';
 ALTER TABLE public.workflow_schedules ADD COLUMN IF NOT EXISTS created_by text;
+-- The workflow as the schedule was saved, for one with an OAuth tool: migrations/091_mcp_oauth.sql
+ALTER TABLE public.workflow_schedules ADD COLUMN IF NOT EXISTS workflow_fingerprint text NOT NULL DEFAULT '';
 
 -- ============================================================
 -- 7. System settings
