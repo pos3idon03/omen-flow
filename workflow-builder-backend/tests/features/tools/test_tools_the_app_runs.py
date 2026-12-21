@@ -18,7 +18,7 @@ ID = "11111111-1111-4111-8111-111111111111"
 
 
 async def load(source, tool_type="langchain"):
-    return await tool_manager._load_tool_from_config({"source_tool": source, "tool_type": tool_type})
+    return await tool_manager._load_tool_from_config({"source_tool": source, "tool_type": tool_type}, user_id="")
 
 
 @pytest.mark.parametrize("tool_type", ["library", "langchain", "mcp"])
@@ -78,7 +78,7 @@ async def test_a_server_with_an_address_is_not_taken_for_one(tool_type):
 
 async def test_an_agent_does_not_begin_when_its_only_server_is_down(fake_db, monkeypatch):
     """One that somebody added by its address. A tool without any address is no server that can be down, see below."""
-    async def down(_cfg):
+    async def down(_cfg, **_):
         return None
 
     team = Team()

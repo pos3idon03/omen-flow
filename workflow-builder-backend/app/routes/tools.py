@@ -2,11 +2,18 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
-from app.dal import tool_dal
+from app.dal import tool_dal, tool_oauth_dal
 from app.dtos.tool_dto import (
     CreateToolRequest,
+    OAuthConnection,
+    OAuthConnectionsResponse,
+    OAuthFinishRequest,
+    OAuthFinishResponse,
+    OAuthRedirectUris,
+    OAuthStartRequest,
+    OAuthStartResponse,
     UpdateToolRequest,
     ToolResponse,
     ToolListResponse,
@@ -15,7 +22,8 @@ from app.dtos.tool_dto import (
 )
 from app.features.auth import AuthContext
 from app.features.auth.dependencies import get_auth_context, require_builder_dep
-from app.features.tools.connection import NO_AUTH_METHOD, address, connection_fields
+from app.features.tools.connection import NO_AUTH_METHOD, address, connection_fields, leads_elsewhere
+from app.features.tools.oauth import flow as oauth_flow
 from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.tools.tool_tester import test_tool_connection
 from app.features.versioning import version_service
@@ -63,6 +71,9 @@ async def create_tool(
             "tool_type": request.tool_type.value,
             "auth_method": request.auth_method.value,
             "deep_agents": request.deep_agents,
+            "oauth_client_id": request.oauth_client_id.strip(),
+            "oauth_client_secret": request.oauth_client_secret,
+            "oauth_scopes": request.oauth_scopes.strip(),
         }
         sent = {**data, "command": request.command, "args": request.args, "env": request.env, "headers": request.headers}
         data |= connection_fields({}, sent, builtin=request.source_tool in BUILTIN_BY_SOURCE)
@@ -72,7 +83,7 @@ async def create_tool(
         await version_service.snapshot_tool(
             row["id"], row, ctx.user_id, "Initial version",
         )
-        return _to_response(row, ctx)
+        return _to_response(row, ctx, set())
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
@@ -81,7 +92,59 @@ async def create_tool(
 async def list_tools(ctx: AuthContext = Depends(get_auth_context)):
     """List all registered tool integrations. How they are reached by a command or with headers is for builders only."""
     rows = await tool_dal.list_tools()
-    return ToolListResponse(tools=[_to_response(r, ctx) for r in rows], total=len(rows))
+    connected = await _connected(ctx)
+    return ToolListResponse(tools=[_to_response(r, ctx, connected) for r in rows], total=len(rows))
+
+
+async def _connected(ctx: AuthContext) -> set[str]:
+    return {str(c["tool_id"]) for c in await tool_oauth_dal.list_for_user(ctx.user_id)} if ctx.user_id else set()
+
+
+def _refusal(e: WorkflowBuilderError) -> HTTPException:
+    return HTTPException(status_code=e.status_code, detail=e.message)
+
+
+# Static paths first: "/oauth/..." must not be read as a tool id.
+@router.get("/oauth/redirect-uris", response_model=OAuthRedirectUris)
+async def oauth_redirect_uris(ctx: AuthContext = Depends(require_builder_dep)):
+    """The callback addresses to register at a provider, for a client that the builder registers there."""
+    return OAuthRedirectUris(**oauth_flow.redirect_uris())
+
+
+@router.post("/oauth/finish", response_model=OAuthFinishResponse)
+async def oauth_finish(request: OAuthFinishRequest, ctx: AuthContext = Depends(get_auth_context)):
+    """What the provider gave the callback page: the code becomes tokens of the person who started the sign-in."""
+    try:
+        return OAuthFinishResponse(**await oauth_flow.finish(
+            request.state, ctx.user_id or "", request.code, request.error, request.iss,
+        ))
+    except WorkflowBuilderError as e:
+        raise _refusal(e)
+
+
+@router.get("/oauth/connections", response_model=OAuthConnectionsResponse)
+async def oauth_connections(ctx: AuthContext = Depends(get_auth_context)):
+    """One row per OAuth tool: whether the current user has connected an account to it."""
+    return OAuthConnectionsResponse(
+        connections=[OAuthConnection(**c) for c in await oauth_flow.connections_of(ctx.user_id or "")],
+    )
+
+
+@router.post("/{tool_id}/oauth/start", response_model=OAuthStartResponse)
+async def oauth_start(tool_id: str, request: OAuthStartRequest, ctx: AuthContext = Depends(get_auth_context)):
+    """Where the browser signs in, to connect the current user's account to this tool."""
+    try:
+        return OAuthStartResponse(authorization_url=await oauth_flow.start(tool_id, ctx.user_id or "", request.app))
+    except WorkflowBuilderError as e:
+        raise _refusal(e)
+
+
+@router.delete("/{tool_id}/oauth/connection", status_code=204)
+async def oauth_disconnect(tool_id: str, ctx: AuthContext = Depends(get_auth_context)):
+    """Forget the current user's tokens for this tool. The provider may still list the app until they revoke it there."""
+    if ctx.user_id:
+        await tool_oauth_dal.delete_connection(tool_id, ctx.user_id)
+    return Response(status_code=204)
 
 
 @router.put("/{tool_id}", response_model=ToolResponse)
@@ -102,6 +165,9 @@ async def update_tool(
             updates["tool_type"] = updates["tool_type"].value
         if "auth_method" in updates:
             updates["auth_method"] = updates["auth_method"].value
+        for field in ("oauth_client_id", "oauth_scopes"):
+            if field in updates:
+                updates[field] = updates[field].strip()
         existing = await tool_dal.get_tool(tool_id)
         if not existing:
             raise ToolNotFoundError(tool_id)
@@ -110,13 +176,17 @@ async def update_tool(
         updates |= connection_fields(existing, updates, builtin=not sources.isdisjoint(BUILTIN_BY_SOURCE))
         if updates.get("url"):
             check_service_url(updates["url"])
+        if reset := leads_elsewhere(existing, updates):
+            updates["oauth_client"] = ""
         row = await tool_dal.update_tool(tool_id, updates)
         if not row:
             raise ToolNotFoundError(tool_id)
+        if reset:  # tokens of one server or client must not reach another
+            await tool_oauth_dal.delete_connections(tool_id)
         await version_service.snapshot_tool(
             tool_id, row, ctx.user_id, request.change_summary or "",
         )
-        return _to_response(row, ctx)
+        return _to_response(row, ctx, await _connected(ctx))
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
@@ -130,7 +200,7 @@ async def test_tool(
     """Test connectivity for a tool integration."""
     try:
         api_key = request.api_key if request else None
-        result = await test_tool_connection(tool_id, api_key)
+        result = await test_tool_connection(tool_id, api_key, user_id=ctx.user_id or "")
         return TestToolResponse(**result)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
@@ -161,7 +231,8 @@ async def delete_tool(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-def _to_response(row: dict, ctx: AuthContext) -> ToolResponse:
+def _to_response(row: dict, ctx: AuthContext, connected: set[str]) -> ToolResponse:
+    """``connected``: the ids of the tools that the current user has connected an account to."""
     tool_type = row.get("tool_type", "mcp")
     if tool_type == "library":  # of old rows and of restored versions
         tool_type = "langchain"
@@ -182,5 +253,9 @@ def _to_response(row: dict, ctx: AuthContext) -> ToolResponse:
         is_builtin=bool(row.get("source_tool")),
         auth_method=auth_method,
         deep_agents=bool(row.get("deep_agents")),
+        oauth_client_id=row.get("oauth_client_id") or "",
+        has_oauth_client_secret=bool(row.get("oauth_client_secret")),
+        oauth_scopes=row.get("oauth_scopes") or "",
+        oauth_connected=str(row["id"]) in connected,
         **connection,
     )

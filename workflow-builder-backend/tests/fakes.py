@@ -69,6 +69,7 @@ def _read(row: dict[str, Any], column: str) -> Any:
 _UUID_COLUMNS = {
     "approvals": {"requested_by", "resolved_by", "operational_role_id"},
     "operational_role_members": {"user_id", "role_id"},
+    "tool_oauth_connections": {"tool_id", "user_id"},
 }
 
 
@@ -461,6 +462,11 @@ class FakeRedis:
     async def get(self, key: str) -> Any:
         self._purge(key)
         return self.store.get(key)
+
+    async def getdel(self, key: str) -> Any:
+        self._purge(key)
+        self.expiry.pop(key, None)
+        return self.store.pop(key, None)
 
     async def delete(self, *keys: str) -> int:
         removed = 0

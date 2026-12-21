@@ -54,6 +54,7 @@ class AuthMethod(str, Enum):
     NONE = "none"
     BEARER = "bearer"
     API_KEY_QUERY = "api_key_query"
+    OAUTH = "oauth"  # each person signs in with an account of their own
 
 
 class ToolType(str, Enum):

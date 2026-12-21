@@ -27,6 +27,12 @@ class AgentTools:
     reviewed_sources: set[str | None]
     deep_review: Callable  # ``review_tool`` with the guards of a deep agent, which has more of them
     dry_run: bool
+    reuse: dict[str, Any] = field(default_factory=dict, repr=False)  # the loaded tools that are the same for everybody
+
+    @property
+    def per_user(self) -> bool:
+        """Whether a tool signs in with the account of each person, so each run needs its own of it."""
+        return any(m.get("per_user") for m in self.metadata)
 
     def usable(self, tools: list[Any], source: str = "") -> list[Any]:
         """These tools, or in a run of the simulator their mocks. No tool may reach the model another way."""
@@ -54,9 +60,16 @@ def _missing(metadata: list[dict[str, Any]], failed_sources: list[str]) -> list[
     return named + [(source, _label(source)) for source in failed_sources if source not in sources]
 
 
-async def load_agent_tools(settings: AgentSettings) -> AgentTools:
+async def load_agent_tools(
+    settings: AgentSettings, *, user_id: str, reuse: dict[str, Any] | None = None,
+) -> AgentTools:
+    """``user_id``: whom the run acts for. Without one, a tool that signs in per person is not configured.
+
+    ``reuse``: the ``reuse`` of the tools of the same agent, whose shared tools are then not loaded again.
+    """
+    reuse = {} if reuse is None else reuse
     tools, instructions, metadata, skill_ids, failed_sources = await load_tools_and_instructions(
-        settings.skills, workflow_id=settings.workflow_id, node_name=settings.node_name,
+        settings.skills, workflow_id=settings.workflow_id, node_name=settings.node_name, user_id=user_id, reuse=reuse,
     )
     # A mock does nothing, so nobody has to approve it.
     approvals = {} if settings.dry_run else settings.skill_approval_configs
@@ -82,6 +95,7 @@ async def load_agent_tools(settings: AgentSettings) -> AgentTools:
             node_name=settings.node_name,
         ),
         dry_run=settings.dry_run,
+        reuse=reuse,
     )
 
 

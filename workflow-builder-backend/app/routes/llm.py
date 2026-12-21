@@ -13,6 +13,7 @@ from app.dtos.llm_dto import (
     TestLLMConnectionResponse,
 )
 from app.dtos.llm_compare_dto import LLMCompareRequest
+from app.features.auth import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.features.decisions.decision_service import test_decision_connection
 from app.features.llm_compare.llm_compare_manager import stream_llm_compare
@@ -209,8 +210,8 @@ async def test_llm_connection(config_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/configs/compare/stream", dependencies=_builder)
-async def compare_stream(request: LLMCompareRequest):
+@router.post("/configs/compare/stream")
+async def compare_stream(request: LLMCompareRequest, ctx: AuthContext = Depends(require_builder_dep)):
     """SSE endpoint that streams an LLM response for a single config."""
     return StreamingResponse(
         stream_llm_compare(
@@ -220,6 +221,7 @@ async def compare_stream(request: LLMCompareRequest):
             prompt_id=request.prompt_id,
             attachments=[a.model_dump() for a in request.attachments] if request.attachments else None,
             tool_ids=request.tool_ids,
+            user_id=ctx.user_id or "",
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},

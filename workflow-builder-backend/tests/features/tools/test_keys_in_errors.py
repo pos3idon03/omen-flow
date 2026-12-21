@@ -61,7 +61,7 @@ def clean(*texts: str) -> None:
 
 
 async def test_loading_does_not_show_it(server, caplog):
-    assert await mcp.load_mcp_tool({"name": "CRM", "url": URL, "api_key": KEY}) is None
+    assert await mcp.load_mcp_tool({"name": "CRM", "url": URL, "api_key": KEY}, user_id="") is None
     clean(caplog.text)
     assert "401 Unauthorized" in caplog.text
 
@@ -88,7 +88,7 @@ async def test_the_page_of_tool_instructions_does_not_show_it(client, server, ca
 
 async def test_a_run_does_not_show_it(server, caplog):
     server["loads"] = True
-    [tool] = await mcp.load_mcp_tool({"name": "CRM", "url": URL, "api_key": KEY})
+    [tool] = await mcp.load_mcp_tool({"name": "CRM", "url": URL, "api_key": KEY}, user_id="")
     call = {"name": "ask", "args": {}, "id": "c1", "type": "tool_call"}
     [message] = await execute_tool_calls([call], {"ask": tool}, "Mailer")
     clean(message.content, caplog.text)
@@ -96,13 +96,13 @@ async def test_a_run_does_not_show_it(server, caplog):
 
 
 async def test_the_rest_of_the_error_stays(server, caplog):
-    assert await mcp.load_mcp_tool({"name": "CRM", "url": "https://mcp.example/mcp?v=1", "api_key": KEY}) is None
+    assert await mcp.load_mcp_tool({"name": "CRM", "url": "https://mcp.example/mcp?v=1", "api_key": KEY}, user_id="") is None
     assert "401 Unauthorized" in caplog.text and "https://mcp.example/mcp?***" in caplog.text
 
 
 async def test_what_a_tool_says_itself_stays(server):
     server.update(loads=True, error=ToolException("No such customer"))
-    [tool] = await mcp.load_mcp_tool({"name": "CRM", "url": URL, "api_key": KEY})
+    [tool] = await mcp.load_mcp_tool({"name": "CRM", "url": URL, "api_key": KEY}, user_id="")
     with pytest.raises(ToolException, match="^No such customer$"):
         await tool.ainvoke({})
 

@@ -292,12 +292,12 @@ def test_an_export_has_no_secrets_of_a_tool_inside_it():
 
 
 async def test_a_custom_server_that_names_a_source_is_tested_at_its_address(saved, monkeypatch):
-    async def tools(cfg):
+    async def tools(cfg, **_):
         return []
 
     monkeypatch.setattr("app.features.tools.tool_tester.get_custom_tools", tools)
     await saved(**HTTP, source_tool="google_search")
-    assert (await try_tool(ID))["success"]
+    assert (await try_tool(ID, user_id=""))["success"]
 
 
 def test_the_runner_is_no_address_for_a_tool(monkeypatch):

@@ -15,14 +15,16 @@ logger = get_logger(__name__)
 TABLE = "tools"
 
 _SECRET_DICTS = ("env", "headers")  # a JSON object of texts, encrypted as a whole
+_SECRET_TEXTS = ("oauth_client_secret", "oauth_client")  # the client of an OAuth tool, the second as JSON
 _TRANSPORTS = frozenset(kind.value for kind in TransportType)
 
 
 def _encrypt_secrets(data: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy with api_key, env and headers encrypted (those that are present and not empty)."""
+    """Return a copy with api_key, env, headers and the OAuth client encrypted (those that are present and not empty)."""
     secure = dict(data)
-    if secure.get("api_key"):
-        secure["api_key"] = encrypt_value(secure["api_key"])
+    for field in ("api_key", *_SECRET_TEXTS):
+        if secure.get(field):
+            secure[field] = encrypt_value(secure[field])
     for field in _SECRET_DICTS:
         if field in secure:
             secure[field] = encrypt_value(json.dumps(secure[field])) if secure[field] else ""
@@ -43,6 +45,15 @@ def _read_dict(row: dict[str, Any], field: str) -> dict[str, str] | None:
     return None
 
 
+def _read_text(row: dict[str, Any], field: str) -> str:
+    """Empty for what cannot be decrypted: the builder enters the secret again, or the client is registered again."""
+    try:
+        return decrypt_value(row.get(field) or "")
+    except Exception:
+        logger.warning("Cannot decrypt a field of a tool: tool=%s field=%s", row.get("id"), field)
+        return ""
+
+
 def _readable(row: dict[str, Any]) -> dict[str, Any]:
     """A row as the app uses it: secrets decrypted, and a transport that exists (rows once said 'grpc' and used http).
 
@@ -51,6 +62,7 @@ def _readable(row: dict[str, Any]) -> dict[str, Any]:
     values = {field: _read_dict(row, field) for field in _SECRET_DICTS}
     return {
         **_decrypt_api_key(row),
+        **{field: _read_text(row, field) for field in _SECRET_TEXTS},
         **{field: value or {} for field, value in values.items()},
         "unreadable": [field for field, value in values.items() if value is None],
         "args": row.get("args") or [],

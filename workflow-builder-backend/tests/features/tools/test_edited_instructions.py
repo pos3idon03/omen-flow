@@ -14,12 +14,12 @@ OFFICE = ["excel_toolkit", "word_toolkit", "powerpoint_toolkit", "pdf_toolkit"] 
 @pytest.fixture
 def told(monkeypatch):
     """What the prompt of an agent says about this tool."""
-    async def none(_cfg):
+    async def none(_cfg, **_):
         return []
 
     async def go(ref) -> str:
         monkeypatch.setattr(tool_manager, "_load_tool_from_config", none)
-        _, _, metadata, _, _ = await tool_manager.get_tools_and_instructions_for_node([ref])
+        _, _, metadata, _, _ = await tool_manager.get_tools_and_instructions_for_node([ref], user_id="")
         return build_tool_instructions(metadata)
 
     return go

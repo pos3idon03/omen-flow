@@ -105,7 +105,13 @@ class ScheduleResponse(BaseModel):
     last_run_at: Optional[datetime] = Field(None, description="Most recent fire time (UTC), if any")
     created_by: Optional[str] = Field(
         None,
-        description="User ID of the schedule creator",
+        description="User ID of whoever last saved the schedule: scheduled runs act for this person",
+    )
+    runs_as: Optional[str] = Field(None, description="Name of whom scheduled runs act for, when known")
+    needs_resave: bool = Field(
+        False,
+        description="The workflow uses a tool that signs in per person and changed since the schedule was saved: "
+        "it does not run until the schedule is saved again",
     )
     created_at: datetime = Field(..., description="Creation timestamp (UTC)")
     updated_at: Optional[datetime] = Field(None, description="Last-update timestamp (UTC)")

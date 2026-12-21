@@ -22,7 +22,7 @@ def _tool(name: str) -> StructuredTool:
 
 @pytest.fixture
 def loaded(monkeypatch):
-    async def _custom_mcp(cfg):
+    async def _custom_mcp(cfg, **_):
         return [_tool("crm_create_record"), _tool("crm_list_records")]
 
     async def _builtin(cfg):
@@ -40,7 +40,7 @@ def loaded(monkeypatch):
              "source_tool": "word_toolkit"},
         ]
         tools, _i, _m, name_to_skill, failed = (
-            await tool_manager.get_tools_and_instructions_for_node(refs)
+            await tool_manager.get_tools_and_instructions_for_node(refs, user_id="")
         )
         assert failed == []
         flat = tool_manager.flatten_tools(tools)

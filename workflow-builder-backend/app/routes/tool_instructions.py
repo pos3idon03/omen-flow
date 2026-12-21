@@ -11,6 +11,7 @@ from app.dtos.tool_instruction_dto import (
     PrettifyResponse,
     ToolSchemaResponse,
 )
+from app.features.auth import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.features.tools.tool_instructions import (
     get_tool_schema,
@@ -37,12 +38,11 @@ def _refused(tool_id: str, exc: Exception) -> HTTPException:
 @router.get(
     "/{tool_id}/instructions/mcp-tools",
     response_model=ListMcpToolsResponse,
-    dependencies=[Depends(require_builder_dep)],
 )
-async def list_tools_endpoint(tool_id: str):
+async def list_tools_endpoint(tool_id: str, ctx: AuthContext = Depends(require_builder_dep)):
     """List all tools exposed by the MCP server behind this tool."""
     try:
-        tools = await list_mcp_tools(tool_id)
+        tools = await list_mcp_tools(tool_id, user_id=ctx.user_id or "")
         return ListMcpToolsResponse(
             tools=[McpToolInfo(**t) for t in tools],
         )
@@ -53,12 +53,11 @@ async def list_tools_endpoint(tool_id: str):
 @router.get(
     "/{tool_id}/instructions/mcp-tools/{tool_name}/schema",
     response_model=ToolSchemaResponse,
-    dependencies=[Depends(require_builder_dep)],
 )
-async def get_schema_endpoint(tool_id: str, tool_name: str):
+async def get_schema_endpoint(tool_id: str, tool_name: str, ctx: AuthContext = Depends(require_builder_dep)):
     """Return the input schema for a specific MCP tool."""
     try:
-        schema = await get_tool_schema(tool_id, tool_name)
+        schema = await get_tool_schema(tool_id, tool_name, user_id=ctx.user_id or "")
         return ToolSchemaResponse(**schema)
     except Exception as e:
         raise _refused(tool_id, e)
@@ -67,13 +66,12 @@ async def get_schema_endpoint(tool_id: str, tool_name: str):
 @router.post(
     "/{tool_id}/instructions/mcp-tools/invoke",
     response_model=InvokeMcpToolResponse,
-    dependencies=[Depends(require_builder_dep)],
 )
-async def invoke_tool_endpoint(tool_id: str, request: InvokeMcpToolRequest):
+async def invoke_tool_endpoint(tool_id: str, request: InvokeMcpToolRequest, ctx: AuthContext = Depends(require_builder_dep)):
     """Invoke a specific tool on the MCP server."""
     try:
         result = await invoke_mcp_tool(
-            tool_id, request.tool_name, request.input_data,
+            tool_id, request.tool_name, request.input_data, user_id=ctx.user_id or "",
         )
         return InvokeMcpToolResponse(**result)
     except Exception as e:

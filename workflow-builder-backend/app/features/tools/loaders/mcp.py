@@ -17,11 +17,13 @@ from app.features.claims.check import keep_to_material
 from app.features.shared_files import names
 from app.features.tools.connection import VALUES_UNREADABLE
 from app.features.tools.loaders import mcp_runner
+from app.features.tools.oauth import runtime as oauth_runtime
+from app.models.enums import AuthMethod
 from app.utils.config import get_env_int, get_mcp_call_timeout
 from app.utils.errors import ToolNotConfiguredError, WorkflowBuilderError
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import OWN_FILES
-from app.utils.url_validator import check_service_url, checked_transport
+from app.utils.url_validator import check_service_url, checked_client
 
 logger = get_logger(__name__)
 # The MCP library says at each call of ``_look_at`` that its tool is not listed, which it is not on purpose.
@@ -220,16 +222,9 @@ def build_mcp_url(base_url: str, api_key: str = "") -> str:
     return base_url
 
 
-def checked_client(
-    headers: dict[str, str] | None = None, timeout: httpx.Timeout | None = None, auth: httpx.Auth | None = None,
-) -> httpx.AsyncClient:
-    """The client for a custom server. It connects only to an address that was checked."""
-    return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth, transport=checked_transport())
-
-
 def build_mcp_connection(
     url: str, api_key: str = "", auth_method: str = "api_key_query", *,
-    transport: str = "http", headers: dict[str, str] | None = None,
+    transport: str = "http", headers: dict[str, str] | None = None, auth: httpx.Auth | None = None,
 ) -> dict[str, Any]:
     """Build a MultiServerMCPClient connection dict for a custom server, respecting auth_method.
 
@@ -242,6 +237,8 @@ def build_mcp_connection(
     if transport == "sse":
         # As long as for streamable HTTP, where the library waits longer by itself.
         conn |= {"transport": "sse", "timeout": 30.0}
+    if auth:
+        conn["auth"] = auth
     if auth_method == "bearer" and api_key:
         conn["headers"] = {**(headers or {}), "Authorization": f"Bearer {api_key}"}
     elif auth_method == "api_key_query" and api_key:
@@ -273,19 +270,27 @@ def _secret_texts(values: dict[str, str]) -> tuple[str, ...]:
     })
 
 
-async def get_custom_tools(cfg: dict[str, Any]) -> list[Any]:
-    """The tools of a custom MCP server: the one way from the row of a tool to what agents call."""
+async def get_custom_tools(cfg: dict[str, Any], *, user_id: str) -> list[Any]:
+    """The tools of a custom MCP server: the one way from the row of a tool to what agents call.
+
+    ``user_id`` is whom the tools act for: an OAuth tool uses that person's account, and no other.
+    """
     name = cfg.get("name") or "mcp_tool"
     if not has_server(cfg):
         raise WorkflowBuilderError(f"Tool '{name}' has no MCP URL or command configured", status_code=400)
     if ("env" if cfg.get("transport") == "stdio" else "headers") in cfg.get("unreadable", ()):
         raise ToolNotConfiguredError(VALUES_UNREADABLE)
     if cfg.get("transport") != "stdio":
+        auth, tokens = None, ()
+        if cfg.get("auth_method") == AuthMethod.OAUTH:
+            auth = await oauth_runtime.auth_for(cfg, user_id)
+            cfg, tokens = {**auth.tool, "api_key": ""}, auth.secrets()
         api_key, headers = cfg.get("api_key") or "", cfg.get("headers") or {}
         conn = build_mcp_connection(
-            cfg["url"], api_key, cfg.get("auth_method") or "api_key_query", transport=cfg.get("transport") or "http", headers=headers,
+            cfg["url"], api_key, cfg.get("auth_method") or "api_key_query", transport=cfg.get("transport") or "http",
+            headers=headers, auth=auth,
         )
-        return await tools_of(name, conn, api_key, _secret_texts(headers))
+        return await tools_of(name, conn, api_key, (*_secret_texts(headers), *tokens))
 
     env = cfg.get("env") or {}
     secrets = _secret_texts(env)
@@ -372,14 +377,14 @@ async def tools_of(
     return tools
 
 
-async def load_mcp_tool(cfg: dict[str, Any]) -> Any | None:
+async def load_mcp_tool(cfg: dict[str, Any], *, user_id: str) -> Any | None:
     if not has_server(cfg):
         logger.warning("Tool '%s' has no URL or command, skipping", cfg.get("name"))
         return None
 
     try:
         name = cfg.get("name", "mcp_tool")
-        loaded = await load_mcp_tools_with_retry(name, functools.partial(get_custom_tools, cfg))
+        loaded = await load_mcp_tools_with_retry(name, functools.partial(get_custom_tools, cfg, user_id=user_id))
         logger.info("Loaded %d tools from MCP server '%s'", len(loaded), name)
         return loaded
     except ToolNotConfiguredError:  # the agent and people are told why

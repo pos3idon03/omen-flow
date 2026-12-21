@@ -7,15 +7,17 @@ variables, which the runner service starts. No text here repeats a value that so
 import re
 from typing import Any
 
+from app.models.enums import AuthMethod
 from app.utils.errors import WorkflowBuilderError
 
 NO_AUTH_METHOD = "api_key_query"  # what a row without one counts as
+_OAUTH_PARTS = ("transport", "auth_method", "oauth_client_id", "oauth_client_secret", "oauth_scopes")
 
 _OF_AN_ADDRESS: dict[str, Any] = {"url": None, "api_key": "", "headers": {}}
 _OF_A_COMMAND: dict[str, Any] = {"command": None, "args": [], "env": {}}
 
 # Only a saved tool can have these: no tool that is written into a workflow or an agent.
-ONLY_OF_SAVED_TOOLS = ("headers", *_OF_A_COMMAND)
+ONLY_OF_SAVED_TOOLS = ("headers", *_OF_A_COMMAND, "oauth_client_secret", "oauth_client")
 
 VALUES_UNREADABLE = "The saved values of this tool cannot be read. Please enter them again."
 
@@ -60,10 +62,11 @@ def _check_env(env: dict[str, str | None]) -> None:
             _refuse(f"The value of the environment variable '{name}' has a character that cannot be used.")
 
 
-def _ensure_key_stays(existing: dict[str, Any], api_key: str | None) -> None:
-    """Refuse a new address for a saved key, unless an ``api_key`` is sent too, or ``""`` to remove it."""
-    if existing.get("api_key") and api_key != "" and not (api_key or "").strip():
-        _refuse("The URL was changed, so the saved API key was not used for it. Please enter the API key for the new one.")
+def _ensure_secret_stays(existing: dict[str, Any], sent: dict[str, Any], field: str, what: str) -> None:
+    """Refuse a new address for a saved secret, unless the secret is sent too, or ``""`` to remove it."""
+    value = sent.get(field)
+    if existing.get(field) and value != "" and not (value or "").strip():
+        _refuse(f"The URL was changed, so the saved {what} was not used for it. Please enter the {what} for the new one.")
 
 
 def _merged(saved: dict[str, str], sent: dict[str, str | None] | None, moved: bool, why: str) -> dict[str, str]:
@@ -94,6 +97,11 @@ def connection_fields(existing: dict[str, Any], sent: dict[str, Any], *, builtin
         )
     after = {**existing, **{k: v for k, v in sent.items() if k not in ("env", "headers")}, **foreign}
     fields: dict[str, Any] = {"transport": kind, **foreign}
+    oauth = after.get("auth_method") == AuthMethod.OAUTH
+    if oauth and (builtin or kind == "stdio"):
+        _refuse("Only a custom tool with a URL can sign in with OAuth.")
+    if oauth:
+        fields["api_key"] = ""  # each person's own token goes there, and a key saved before must go nowhere
 
     if kind == "stdio":
         args = after.get("args") or []
@@ -124,7 +132,9 @@ def connection_fields(existing: dict[str, Any], sent: dict[str, Any], *, builtin
     _check_headers(sent.get("headers") or {})
     moved = url != address(existing.get("url"))
     if moved:
-        _ensure_key_stays(existing, sent.get("api_key"))
+        if not oauth:  # an OAuth tool sends no key, and has just lost it
+            _ensure_secret_stays(existing, sent, "api_key", "API key")
+        _ensure_secret_stays(existing, sent, "oauth_client_secret", "client secret")
         if "headers" not in sent and "headers" in existing.get("unreadable", ()):
             _refuse(VALUES_UNREADABLE)
     headers = _merged(
@@ -134,3 +144,10 @@ def connection_fields(existing: dict[str, Any], sent: dict[str, Any], *, builtin
     if after.get("api_key") and after.get("auth_method") == "bearer" and "authorization" in map(str.lower, headers):
         _refuse("The API key is already sent as the header 'Authorization'. Please remove the key or this header.")
     return {**fields, **({"headers": headers} if moved or "headers" in sent else {})}
+
+
+def leads_elsewhere(existing: dict[str, Any], updates: dict[str, Any]) -> bool:
+    """Whether OAuth connections and the registered client of the saved row would now be used for another server or client."""
+    return address(updates.get("url", existing.get("url"))) != address(existing.get("url")) or any(
+        field in updates and (updates[field] or "") != (existing.get(field) or "") for field in _OAUTH_PARTS
+    )

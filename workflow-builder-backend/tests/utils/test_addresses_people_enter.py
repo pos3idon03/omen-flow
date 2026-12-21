@@ -332,11 +332,11 @@ async def test_a_tool_is_not_saved_tested_or_used_with_it(client, fake_db, monke
         raise AssertionError("the address was called")
 
     monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", asked)
-    tested = await tool_tester.test_tool_connection("t")
+    tested = await tool_tester.test_tool_connection("t", user_id="")
     assert tested["success"] is False and "ALLOWED_PRIVATE_HOSTS" in tested["message"]
-    assert await mcp.load_mcp_tool({"name": "x", "url": BAD}) is None
+    assert await mcp.load_mcp_tool({"name": "x", "url": BAD}, user_id="") is None
     with pytest.raises(AddressNotAllowedError):
-        await tool_instructions.list_mcp_tools("t")
+        await tool_instructions.list_mcp_tools("t", user_id="")
 
 
 async def test_the_bundled_services_are_not_affected(fake_db, monkeypatch):
@@ -350,7 +350,7 @@ async def test_the_bundled_services_are_not_affected(fake_db, monkeypatch):
     called = []
     monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
     fake_db.seed("tools", {"id": "t", "name": "x", "source_tool": "excel_toolkit", "url": "", "api_key": ""})
-    assert await tool_instructions.list_mcp_tools("t") == [] and await mcp.load_excel_toolkit({}) == []
+    assert await tool_instructions.list_mcp_tools("t", user_id="") == [] and await mcp.load_excel_toolkit({}) == []
     assert called == [mcp.REMOTE_MCP_SERVERS["excel"]] * 2
 
 

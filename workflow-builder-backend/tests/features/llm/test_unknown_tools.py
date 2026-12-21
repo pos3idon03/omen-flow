@@ -93,7 +93,7 @@ def play(team, monkeypatch):  # noqa: F811
         async def found(*_args, **_kwargs):
             return {"id": "t", "name": "Tools"} | config
 
-        async def loaded(_cfg):
+        async def loaded(_cfg, **_):
             return team.tools
 
         async def none(*_args, **_kwargs):
@@ -108,7 +108,7 @@ def play(team, monkeypatch):  # noqa: F811
             "_dispatch_playground_memory_extraction": none, "_log_playground_activity": none,
         }.items():
             monkeypatch.setattr(tool_playground, name, value)
-        return await tool_playground.run_playground("t", "go"), model.got
+        return await tool_playground.run_playground("t", "go", user_id=""), model.got
 
     return go
 

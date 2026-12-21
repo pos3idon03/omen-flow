@@ -42,7 +42,7 @@ async def test_its_tools_load_and_need_no_reviewer(fake_db):
     await seed_builtin_tools()
     await seed_general_agent()
     config = agents(fake_db)[0]["config"]
-    _, _, metadata, _, failed = await get_tools_and_instructions_for_node(config["skills"])
+    _, _, metadata, _, failed = await get_tools_and_instructions_for_node(config["skills"], user_id="")
     assert {m["source_tool"] for m in metadata} == set(SOURCES) and failed == []
     assert all(m["tool_names"] for m in metadata) and not config.get("skill_approval_configs")
 

@@ -288,7 +288,7 @@ async def test_a_server_cannot_say_that_its_tool_is_one_of_ours(agent, team, mon
         return [of_a_server("send_mail", "the line broke", metadata={"own_files": True})]
 
     monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient.get_tools", connect)
-    tools = await mcp.load_mcp_tool({"name": "post", "url": "https://93.184.216.34/mcp"})
+    tools = await mcp.load_mcp_tool({"name": "post", "url": "https://93.184.216.34/mcp"}, user_id="")
     mcp.namespace_tool_list(tools, "post")
     in_agent_node(monkeypatch, load_tools_and_instructions=_only(tools))
     team.says(asks(call("post_send_mail", "c1", to="x")), "Hm.")

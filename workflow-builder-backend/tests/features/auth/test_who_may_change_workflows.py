@@ -148,9 +148,10 @@ async def test_everyone_may_still_read_the_roles(client, stored, sign_in):
 
 def test_no_route_of_these_files_is_forgotten():
     """A new route that changes something needs a check, or a place in the list of exceptions."""
-    free = {  # running an agent, and the caller's own planner history
+    free = {  # running an agent, the caller's own planner history, and their own accounts
         "start_planner", "create_planner_conversation", "update_planner_conversation", "delete_planner_conversation",
         "save_planner_message", "start_chat", "resume_chat", "delete_chat_thread",
+        "oauth_start", "oauth_finish", "oauth_disconnect",  # the caller's own account at an MCP server
     }
     for router in (
         *(m.router for m in (

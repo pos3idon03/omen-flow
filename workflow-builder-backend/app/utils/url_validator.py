@@ -193,3 +193,18 @@ class _CheckedTransport(httpx.AsyncHTTPTransport):
 def checked_transport() -> httpx.AsyncHTTPTransport | None:
     """For a client that calls an address which somebody entered. None behind a proxy, which looks names up itself."""
     return None if getproxies().keys() & {"http", "https", "all"} else _CheckedTransport()
+
+
+def checked_client(
+    headers: dict[str, str] | None = None, timeout: httpx.Timeout | None = None, auth: httpx.Auth | None = None,
+) -> httpx.AsyncClient:
+    """The client for an address that somebody entered, such as a custom MCP server. It connects only to one that was checked."""
+    return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth, transport=checked_transport())
+
+
+def check_secure_url(url: str) -> None:
+    """``check_service_url``, and https unless the host is one of ALLOWED_PRIVATE_HOSTS: what passes there are secrets."""
+    check_service_url(url)
+    parsed = urlparse(url)
+    if parsed.scheme != "https" and (parsed.hostname or "").lower().rstrip(".") not in _named_hosts():
+        raise AddressNotAllowedError("This sign-in server must use https.")

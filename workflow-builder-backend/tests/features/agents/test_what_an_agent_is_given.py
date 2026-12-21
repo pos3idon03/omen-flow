@@ -488,7 +488,7 @@ async def test_only_a_call_that_certainly_did_not_run_is_left_out(team, monkeypa
 @pytest.mark.parametrize("dry_run", [True, False])
 async def test_a_tool_of_a_new_kind_is_a_mock_in_a_simulation_too(team, dry_run):  # noqa: F811
     """Whoever adds one needs not think of it."""
-    own = await load_agent_tools(read_settings({"_simulator_dry_run": dry_run}, OPENAI))
+    own = await load_agent_tools(read_settings({"_simulator_dry_run": dry_run}, OPENAI), user_id="")
     model = AgentModel(llm=team.model, adapter=adapter_for(OPENAI), must_call=False)
     bound = model.bind(own.tools)
     run = RunTools(own=own, model=model, bound=bound, tool_map=dict(bound.tool_map), max_tool_rounds=1, prompt="")  # noqa: F811

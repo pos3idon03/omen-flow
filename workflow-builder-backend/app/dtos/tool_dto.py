@@ -53,7 +53,7 @@ class CreateToolRequest(BaseModel):
     )
     auth_method: AuthMethod = Field(
         AuthMethod.BEARER,
-        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query'",
+        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account)",
     )
     deep_agents: bool = Field(
         False,
@@ -76,6 +76,9 @@ class CreateToolRequest(BaseModel):
         default_factory=dict,
         description="Headers sent to an 'http' or 'sse' server (values are never returned)",
     )
+    oauth_client_id: str = Field("", description="OAuth client ID. Empty: the app registers itself at the server")
+    oauth_client_secret: str = Field("", description="OAuth client secret (never returned)")
+    oauth_scopes: str = Field("", description="OAuth scopes, separated by spaces. Empty: those the server names")
 
 
 class UpdateToolRequest(BaseModel):
@@ -119,7 +122,7 @@ class UpdateToolRequest(BaseModel):
     )
     auth_method: Optional[AuthMethod] = Field(
         None,
-        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query'",
+        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account)",
     )
     deep_agents: Optional[bool] = Field(
         None,
@@ -141,6 +144,9 @@ class UpdateToolRequest(BaseModel):
         None,
         description="All headers sent to an 'http' or 'sse' server. null for a name keeps its saved value",
     )
+    oauth_client_id: Optional[str] = Field(None, description="OAuth client ID. Empty: the app registers itself at the server")
+    oauth_client_secret: Optional[str] = Field(None, description='OAuth client secret (never returned). "" removes it')
+    oauth_scopes: Optional[str] = Field(None, description="OAuth scopes, separated by spaces")
     change_summary: Optional[str] = Field(
         None,
         exclude=True,
@@ -185,7 +191,7 @@ class ToolResponse(BaseModel):
     )
     auth_method: AuthMethod = Field(
         ...,
-        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query'",
+        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account)",
     )
     deep_agents: bool = Field(
         ...,
@@ -201,6 +207,48 @@ class ToolResponse(BaseModel):
         default_factory=list,
         description="Names of the saved headers (values are never returned)",
     )
+    oauth_client_id: str = Field("", description="OAuth client ID that the builder entered")
+    has_oauth_client_secret: bool = Field(False, description="Whether an OAuth client secret is saved (never returned)")
+    oauth_scopes: str = Field("", description="OAuth scopes, separated by spaces")
+    oauth_connected: bool = Field(False, description="Whether the current user has connected an account to this tool")
+
+
+class OAuthStartRequest(BaseModel):
+    app: Literal["builder", "chat"] = Field(..., description="Which page the provider sends the browser back to")
+
+
+class OAuthStartResponse(BaseModel):
+    authorization_url: str = Field(..., description="Where the browser signs in")
+
+
+class OAuthFinishRequest(BaseModel):
+    """What the provider gave the callback page: a code, or an error."""
+
+    state: str = Field(..., min_length=1, max_length=200)
+    code: Optional[str] = Field(None, max_length=4096)
+    error: Optional[str] = Field(None, max_length=200)
+    iss: Optional[str] = Field(None, max_length=500, description="The issuer that the provider gave the callback (RFC 9207)")
+
+
+class OAuthFinishResponse(BaseModel):
+    tool_id: str
+    tool_name: str
+
+
+class OAuthRedirectUris(BaseModel):
+    builder: str
+    chat: str
+
+
+class OAuthConnection(BaseModel):
+    tool_id: str
+    tool_name: str
+    connected: bool
+    expires_at: Optional[str] = None
+
+
+class OAuthConnectionsResponse(BaseModel):
+    connections: list[OAuthConnection]
 
 
 class ToolListResponse(BaseModel):

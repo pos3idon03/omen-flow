@@ -212,7 +212,7 @@ async def test_an_approval_after_rejections_still_counts(deep, team, rows, answe
 
 @pytest.mark.parametrize("guarded", ["first", "second"])
 async def test_a_name_from_two_skills_is_guarded_when_one_of_them_is(flow, team, rows, answer, monkeypatch, guarded):
-    async def tools_of(cfg):
+    async def tools_of(cfg, **_):
         async def run(to: str = "") -> str:
             team.ran.append(cfg["id"])
             return "ok"
@@ -231,11 +231,11 @@ async def test_a_name_from_two_skills_is_guarded_when_one_of_them_is(flow, team,
 
 
 async def test_the_skill_of_a_name_is_the_one_whose_tool_is_kept(monkeypatch, fake_db):
-    async def tools_of(cfg):
+    async def tools_of(cfg, **_):
         return [StructuredTool.from_function(func=lambda: cfg["id"], name="send_message", description=cfg["id"])]
 
     monkeypatch.setattr(tool_manager, "_load_tool_from_config", tools_of)
-    tools, _, _, names, _ = await llm_setup.load_tools_and_instructions([{"id": "first"}, {"id": "second"}])
+    tools, _, _, names, _ = await llm_setup.load_tools_and_instructions([{"id": "first"}, {"id": "second"}], user_id="")
     assert [t.description for t in tools] == ["first"] and names == {"send_message": "first"}
 
 
@@ -259,7 +259,7 @@ async def test_an_address_waits_for_the_reviewer(flow, team, rows, answer, monke
         team.ran.append((name, given))
         return "worked"
 
-    real = await tool_manager._load_tool_from_config({"source_tool": source, "tool_type": "langchain"})
+    real = await tool_manager._load_tool_from_config({"source_tool": source, "tool_type": "langchain"}, user_id="")
     tool = StructuredTool(name=name, description="d", args_schema=real.args_schema, coroutine=ran)
 
     async def load(*a, **k):
