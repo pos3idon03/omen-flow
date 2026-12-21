@@ -40,7 +40,7 @@ def quick(monkeypatch):
 
 async def test_an_agent_can_use_it(runner, fake_db):
     await tool_dal.create_tool(CFG)
-    [[tool]], _, [meta], _, failed = await tool_manager.get_tools_and_instructions_for_node([ID])
+    [[tool]], _, [meta], _, failed = await tool_manager.get_tools_and_instructions_for_node([ID], user_id="")
     assert runner.put == [{"command": "uvx", "args": ["shop-mcp"], "env": CFG["env"]}]
     assert "Ordered tea" in str(await tool.ainvoke({"item": "tea"}))
     assert runner.ran == ["tea"] and failed == [] and meta["tool_names"] == ["order"] and meta["has_no_loader"] is False
@@ -58,14 +58,14 @@ async def test_the_test_and_the_page_of_instructions_use_it_too(runner, fake_db,
 
 @pytest.mark.parametrize("when", ["initialize", "tools/call"])
 async def test_a_call_after_a_restart_is_made_once_more(runner, when):
-    [tool] = await mcp.load_mcp_tool(CFG)
+    [tool] = await mcp.load_mcp_tool(CFG, user_id="")
     runner.forget_at = (when,)
     assert "Ordered tea" in str(await tool.ainvoke({"item": "tea"}))
     assert runner.ran == ["tea"] and len(runner.put) == 2
 
 
 async def test_it_is_made_only_once_more(runner):
-    [tool] = await mcp.load_mcp_tool(CFG)
+    [tool] = await mcp.load_mcp_tool(CFG, user_id="")
     runner.restart()
     runner.ID = "another"  # so that the address of the tool stays unknown
     runner.requests.clear()
@@ -76,7 +76,7 @@ async def test_it_is_made_only_once_more(runner):
 
 @pytest.mark.parametrize("status", [400, 403, 500, 502, 503])
 async def test_no_other_failure_is_tried_again(runner, status):
-    [tool] = await mcp.load_mcp_tool(CFG)
+    [tool] = await mcp.load_mcp_tool(CFG, user_id="")
     runner.status_at = {"tools/call": status}
     runner.requests.clear()
     with pytest.raises(Exception, match=str(status)):
@@ -86,7 +86,7 @@ async def test_no_other_failure_is_tried_again(runner, status):
 
 async def test_a_restart_after_the_order_places_no_second_one(runner):
     """The library asks for the list of tools after the call, to check the answer. That 404 says nothing about the call."""
-    [tool] = await mcp.load_mcp_tool(CFG)
+    [tool] = await mcp.load_mcp_tool(CFG, user_id="")
     runner.forget_at = ("tools/call after",)
     runner.requests.clear()
     with pytest.raises(Exception):
@@ -96,7 +96,7 @@ async def test_a_restart_after_the_order_places_no_second_one(runner):
 
 async def test_what_the_tool_says_is_clean_and_starts_nothing_again(runner, caplog):
     runner.fails_with = f"Session terminated 404 {SECRET} 1 of 21"
-    [tool] = await mcp.load_mcp_tool(CFG)
+    [tool] = await mcp.load_mcp_tool(CFG, user_id="")
     tool.handle_tool_error = False
     with pytest.raises(Exception) as error:
         await tool.ainvoke({"item": "tea"})
@@ -108,7 +108,7 @@ async def test_what_the_tool_says_is_clean_and_starts_nothing_again(runner, capl
 async def test_an_answer_that_ends_without_a_word_holds_up_nobody_and_is_not_asked_for_again(runner, monkeypatch, method):
     """The MCP library swallows the end of the stream, and would wait for ever."""
     monkeypatch.setattr(mcp, "get_mcp_call_timeout", lambda: 0.5)
-    [tool] = await mcp.get_custom_tools(CFG)
+    [tool] = await mcp.get_custom_tools(CFG, user_id="")
     runner.silent_at = method
     runner.requests.clear()
     with pytest.raises(TimeoutError, match="did not answer"):
@@ -133,9 +133,9 @@ async def test_no_command_runs_while_anybody_can_sign_a_token(runner, quick, mon
     monkeypatch.setenv("JWT_SECRET", secret)
     monkeypatch.delenv("AUTH_JWT_SECRET", raising=False)
     with pytest.raises(mcp_runner.RunnerError, match="openssl rand -hex 32.*sign in again") as error:
-        await mcp.get_custom_tools(CFG)
+        await mcp.get_custom_tools(CFG, user_id="")
     assert error.value.final and "JWT_SECRET" in str(error.value)
-    assert await mcp.load_mcp_tool(CFG) is None and runner.put == []
+    assert await mcp.load_mcp_tool(CFG, user_id="") is None and runner.put == []
 
 
 def test_the_public_secret_is_the_one_of_the_compose_file():
@@ -153,7 +153,7 @@ async def test_values_that_cannot_be_read_start_nothing(runner, fake_db, client)
     for answer in (await client.post(f"/tools/{ID}/test"), await client.get(page),
                    await client.post(f"{page}/invoke", json={"tool_name": "order", "input_data": {}})):
         assert told in answer.text
-    tools, _, [meta], _, _ = await tool_manager.get_tools_and_instructions_for_node([ID])
+    tools, _, [meta], _, _ = await tool_manager.get_tools_and_instructions_for_node([ID], user_id="")
     assert tools == [] and meta["not_configured"] == told and runner.put == []
     assert (await client.put(f"/tools/{ID}", json={"env": CFG["env"]})).status_code == 200
     assert (await client.post(f"/tools/{ID}/test")).json()["success"]
@@ -163,7 +163,7 @@ async def test_values_that_cannot_be_read_start_nothing(runner, fake_db, client)
 async def test_a_server_that_does_not_start(runner, quick, caplog, status, times):
     caplog.set_level(logging.DEBUG)
     runner.answer = (status, {"detail": f"No package. {SECRET} and s3cret%20key/%2B1 and 1"})
-    assert await mcp.load_mcp_tool(CFG) is None
+    assert await mcp.load_mcp_tool(CFG, user_id="") is None
     assert len(runner.put) == times and "s3cret" not in caplog.text
     assert ("MCP_RUNNER_API_KEY" if status == 403 else "No package. ***") in caplog.text
 
@@ -183,7 +183,7 @@ async def test_without_the_service_people_are_told_what_to_turn_on(runner, quick
     told = [(await client.post(f"/tools/{ID}/test")).text, (await client.get(f"/tools/{ID}/instructions/mcp-tools")).text]
     assert all("profile 'mcp-runner'" in text and "MCP_RUNNER_API_KEY" in text for text in told)
     caplog.clear()
-    assert await mcp.load_mcp_tool(CFG) is None
+    assert await mcp.load_mcp_tool(CFG, user_id="") is None
     assert caplog.text.count("MCP tool load 'Shop' failed") == (tries if tries > 1 else 0)
     assert "MCP_RUNNER_API_KEY" in caplog.text and runner.put == []
 
@@ -194,7 +194,7 @@ async def test_the_service_gets_more_time_than_it_takes_itself():
 
 async def test_a_workflow_cannot_bring_a_command_or_secrets_of_its_own(runner, fake_db):
     ref = {**CFG, "id": "inline", "source_tool": ""}
-    loaded, _, [meta], _, _ = await tool_manager.get_tools_and_instructions_for_node([ref])
+    loaded, _, [meta], _, _ = await tool_manager.get_tools_and_instructions_for_node([ref], user_id="")
     assert loaded == [] and meta["has_no_loader"] is True and runner.put == []
     [config] = await tool_manager._resolve_tool_refs([{"id": "i", "url": "https://x.example", "headers": {"A": "b"}, "env": {"A": "b"}}])
     assert config.keys() == {"id", "url"}

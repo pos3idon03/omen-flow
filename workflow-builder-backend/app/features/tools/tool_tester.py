@@ -21,10 +21,10 @@ logger = get_logger(__name__)
 async def test_tool_connection(
     tool_id: str,
     api_key_override: str | None = None,
+    *,
+    user_id: str,
 ) -> dict[str, Any]:
-    """Run a live connectivity test for a tool and return the result.
-
-    """
+    """Run a live connectivity test for a tool and return the result. An OAuth tool uses the account of ``user_id``."""
     tool = await tool_dal.get_tool(tool_id)
     if not tool:
         raise ToolNotFoundError(tool_id)
@@ -37,7 +37,7 @@ async def test_tool_connection(
             if source == google_maps.SOURCE:
                 return await _test_google_maps(effective_key)
             return await _dispatch_builtin_test(source)
-        return await _test_mcp({**tool, "api_key": effective_key})
+        return await _test_mcp({**tool, "api_key": effective_key}, user_id=user_id)
 
 
 async def _dispatch_builtin_test(source_tool: str) -> dict[str, Any]:
@@ -108,11 +108,11 @@ _BUILTIN_TESTERS: dict[str, Any] = {
 }
 
 
-async def _test_mcp(tool: dict[str, Any]) -> dict[str, Any]:
+async def _test_mcp(tool: dict[str, Any], *, user_id: str) -> dict[str, Any]:
     if not has_server(tool):
         return _fail("MCP tool has no URL or command configured")
     try:
-        tools = await get_custom_tools(tool)
+        tools = await get_custom_tools(tool, user_id=user_id)
         return _success(
             f"Connected to MCP server, found {len(tools)} tool(s)",
             {"tool_count": len(tools), "tools": _tools_info(tools)},

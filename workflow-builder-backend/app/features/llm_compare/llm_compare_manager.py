@@ -126,7 +126,7 @@ def _build_human_message(
 # Tool loading helpers
 # ---------------------------------------------------------------------------
 
-async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any], Callable[[str], str | None], list[str]]:
+async def _load_tools(tool_ids: list[str], *, user_id: str) -> tuple[list[Any], dict[str, Any], Callable[[str], str | None], list[str]]:
     """Load tools by their IDs and return ``(tool_list, tool_map, refused, not_used)``.
 
     ``refused`` is from ``why_not_run``. ``not_used`` has a sentence for each tool that is not configured.
@@ -139,7 +139,7 @@ async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any], C
     )
 
     raw_tools, _instructions, metadata, _name_map, _failed = (
-        await get_tools_and_instructions_for_node(tool_ids)
+        await get_tools_and_instructions_for_node(tool_ids, user_id=user_id)
     )
     tools = flatten_tools(raw_tools)
 
@@ -183,6 +183,8 @@ async def stream_llm_compare(
     prompt_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     tool_ids: list[str] | None = None,
+    *,
+    user_id: str,
 ) -> AsyncIterator[str]:
     """Stream an LLM response for a single config as SSE events.
 
@@ -207,7 +209,7 @@ async def stream_llm_compare(
         tool_map: dict[str, Any] = {}
         not_used: list[str] = []
         if tool_ids:
-            tools, tool_map, refused, not_used = await _load_tools(tool_ids)
+            tools, tool_map, refused, not_used = await _load_tools(tool_ids, user_id=user_id)
             llm = adapter_for(row).bind_tools(llm, tools)
 
         messages: list[Any] = []

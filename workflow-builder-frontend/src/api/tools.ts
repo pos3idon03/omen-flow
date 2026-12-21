@@ -11,6 +11,7 @@ import type {
   PrettifyResponse,
   McpToolInfo,
   PlaygroundResponse,
+  OAuthRedirectUris,
 } from '../types/tool';
 
 export async function listTools(): Promise<ToolListResponse> {
@@ -147,4 +148,28 @@ export async function deleteToolMemory(
   memoryId: string,
 ): Promise<void> {
   await apiClient.delete(`/tools/${toolId}/memories/${memoryId}`);
+}
+
+/** Where the OAuth provider sends the browser back, to enter at the provider. */
+export async function getOAuthRedirectUris(): Promise<OAuthRedirectUris> {
+  const { data } = await apiClient.get('/tools/oauth/redirect-uris');
+  return data;
+}
+
+/** The address of the provider's sign-in page, where this person connects their own account. */
+export async function startOAuth(toolId: string): Promise<string> {
+  const { data } = await apiClient.post(`/tools/${toolId}/oauth/start`, { app: 'builder' });
+  return data.authorization_url;
+}
+
+/** Sends what the provider gave back. An error from the provider is refused with a readable message. */
+export async function finishOAuth(
+  body: { code: string; state: string } | { error: string; state: string },
+): Promise<{ tool_id: string; tool_name: string }> {
+  const { data } = await apiClient.post('/tools/oauth/finish', body);
+  return data;
+}
+
+export async function disconnectOAuth(toolId: string): Promise<void> {
+  await apiClient.delete(`/tools/${toolId}/oauth/connection`);
 }

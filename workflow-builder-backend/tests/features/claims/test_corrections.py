@@ -473,13 +473,13 @@ async def test_the_comparison_of_models_takes_corrections_too(monkeypatch):
     async def row(*_):
         return agent_kit.OPENAI
 
-    async def tools(_):
+    async def tools(*_, **__):
         return [design], {DESIGN: design}, lambda name: None, []
 
     monkeypatch.setattr(llm_compare_manager.llm_dal, "get_llm_config", row)
     monkeypatch.setattr(llm_compare_manager, "init_chat_llm_from_db", lambda *_: model)
     monkeypatch.setattr(llm_compare_manager, "_load_tools", tools)
     with material_of_run(model, [HumanMessage(FACTS)]):
-        events = [json.loads(event[6:]) async for event in llm_compare_manager.stream_llm_compare("m", FACTS, tool_ids=["t"])]
+        events = [json.loads(event[6:]) async for event in llm_compare_manager.stream_llm_compare("m", FACTS, tool_ids=["t"], user_id="")]
     assert design.metadata["ran"] == [plan(title=FINE)]
     assert [(e["name"], e["args"]) for e in events if e["type"] == "tool_call"] == [(DESIGN, plan()), (DESIGN, plan(title=FINE))]

@@ -296,6 +296,7 @@ async def run_scheduled_workflow(
     result, so the first try looks for the mark too.
     """
     from app.features.auth import ownership
+    from app.features.scheduler import scheduler
     from app.features.workflow import workflow_executor
     from app.features.workflow.run_event_stream import begun_thread, secret_of_job
 
@@ -312,6 +313,10 @@ async def run_scheduled_workflow(
         return {"status": await _record_cut_off(ctx, run_id, workflow_id, thread_id)}
 
     try:
+        if why := await scheduler.why_not_run(workflow_id, created_by):
+            logger.warning("Scheduled run not started, schedule not saved for it: workflow=%s schedule=%s", workflow_id, schedule_id)
+            await _record_failed_start(run_id, workflow_id, thread_id, why)
+            return {"status": "error", "detail": why}
         await ownership.record(thread_id, None)
         result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow(
             workflow_id,

@@ -279,8 +279,9 @@ async def run_playground(
     prompt: str,
     *,
     attachments: list[dict[str, Any]] | None = None,
+    user_id: str,
 ) -> dict[str, Any]:
-    """Execute a playground session: CoT planning + tool execution.
+    """Execute a playground session: CoT planning + tool execution. An OAuth tool uses the account of ``user_id``.
 
     Supports all tool types.
 
@@ -305,7 +306,7 @@ async def run_playground(
     llm_row = await get_system_llm_config()
 
     try:
-        raw = await _load_tool_from_config(cfg)
+        raw = await _load_tool_from_config(cfg, user_id=user_id)
         tools = flatten_tools([raw] if raw is not None else [])
     except Exception as exc:
         logger.error("Failed to load tools for %s: %s", tool_id, type(exc).__name__)

@@ -110,8 +110,9 @@ export function connectionProblem(c: Connection, authMethod: AuthMethod): Connec
     if (!name) return { at: row.id, text: `Enter a name for each ${noun}, or remove the empty row.` };
     if (seen.has(key)) return { at: row.id, text: `There are two rows for the ${noun} ${name}. Remove one.` };
     if (!row.saved && !row.value) return { at: row.id, text: `Enter a value for ${name}, or remove the row.` };
-    if (key === 'authorization' && !isStdio && authMethod === 'bearer') {
-      return { at: row.id, text: 'The bearer token is sent as the Authorization header. Remove that row, or choose the auth method None.' };
+    if (key === 'authorization' && !isStdio && (authMethod === 'bearer' || authMethod === 'oauth')) {
+      const token = authMethod === 'oauth' ? 'OAuth' : 'bearer';
+      return { at: row.id, text: `The ${token} token is sent as the Authorization header. Remove that row, or choose the auth method None.` };
     }
     seen.add(key);
   }

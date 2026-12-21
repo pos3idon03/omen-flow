@@ -631,7 +631,7 @@ RUNS = {
 
 
 TESTS = {
-    "playground": lambda sent, who: tool_playground.run_playground("w-1", "go", attachments=sent),
+    "playground": lambda sent, who: tool_playground.run_playground("w-1", "go", attachments=sent, user_id=""),
 }
 
 

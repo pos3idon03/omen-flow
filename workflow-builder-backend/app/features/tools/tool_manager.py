@@ -5,6 +5,7 @@ from typing import Any
 from app.dal import tool_dal
 from app.features.tools.connection import ONLY_OF_SAVED_TOOLS
 from app.features.tools.loaders import crawl4ai, files, google_maps, mcp, sandbox, searxng
+from app.models.enums import AuthMethod
 from app.utils.errors import ToolNotConfiguredError
 from app.utils.logger import get_logger
 
@@ -45,8 +46,12 @@ async def get_tools_and_instructions_for_node(
     *,
     workflow_id: str = "",
     node_name: str = "",
+    user_id: str,
+    reuse: dict[str, Any] | None = None,
 ) -> tuple[list[Any], list[str], list[dict[str, Any]], dict[str, str], list[str]]:
-    """Load tools and collect their instruction texts.
+    """Load tools and collect their instruction texts, for ``user_id``: an OAuth tool uses that person's account.
+
+    *reuse* keeps what was loaded of the other tools, by tool id: whoever loads again for another person passes it back.
 
     *tool_refs* are ids of tools, or whole config dicts (legacy path).
     *workflow_id* and *node_name* only label the warning logged when a
@@ -59,8 +64,8 @@ async def get_tools_and_instructions_for_node(
     LangChain tool name back to the parent skill UUID. When several skills
     provide a name it is the first one, whose tool ``flatten_tools`` keeps.
     A tool that lacks what somebody has to enter first is in *tool_metadata*
-    with the reason in ``not_configured``. One that names neither a source nor an
-    address or a command can never be loaded: ``has_no_loader``.
+    with the reason in ``not_configured``. ``per_user`` marks a tool that signs in with the account of each person.
+    One that names neither a source nor an address or a command can never be loaded: ``has_no_loader``.
     """
     from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 
@@ -76,15 +81,21 @@ async def get_tools_and_instructions_for_node(
     for cfg in configs:
         skill_id = str(cfg.get("id", ""))
         source = cfg.get("source_tool") or ""  # NULL for a server that somebody added by its address
+        per_user = {"per_user": True} if cfg.get("auth_method") == AuthMethod.OAUTH else {}
         try:
-            tool = await _load_tool_from_config(cfg)
+            if not per_user and reuse is not None and skill_id in reuse:
+                tool = reuse[skill_id]
+            else:
+                tool = await _load_tool_from_config(cfg, user_id=user_id)
+                if not per_user and reuse is not None:
+                    reuse[skill_id] = tool
         except ToolNotConfiguredError as exc:
             # No failure that passes by itself: the agent works without the tool, and can tell people why.
             logger.warning("Workflow '%s' node '%s' runs without %s: %s", workflow_id, node_name, source, exc)
             tool_metadata.append({
                 "tool_id": skill_id, "name": cfg.get("name", ""), "summary": f"Not available. {exc} {TELL_WITHOUT}", "description": "",
                 "instructions": "", "reference": "", "source_tool": source, "tool_names": [],
-                "not_configured": str(exc),
+                "not_configured": str(exc), **per_user,
             })
             continue
         tool_names = _names_of(tool) if tool else []
@@ -119,6 +130,7 @@ async def get_tools_and_instructions_for_node(
             "source_tool": source,
             "tool_names": tool_names,
             "has_no_loader": not source and not mcp.has_server(cfg),
+            **per_user,
         })
 
     if failed_sources:
@@ -187,12 +199,12 @@ def _is_gone(cfg: dict[str, Any]) -> bool:
     return bool(source) and source not in BUILTIN_LOADERS and not mcp.has_server(cfg)
 
 
-async def _load_tool_from_config(cfg: dict[str, Any]) -> Any | None:
-    """The source decides, not the type in the row, which can be an old one."""
+async def _load_tool_from_config(cfg: dict[str, Any], *, user_id: str) -> Any | None:
+    """The source decides, not the type in the row, which can be an old one. ``user_id``: whom a custom tool acts for."""
     _register_builtin_loaders()
     if loader := BUILTIN_LOADERS.get(cfg.get("source_tool")):
         return await loader(cfg)
-    return await mcp.load_mcp_tool(cfg)
+    return await mcp.load_mcp_tool(cfg, user_id=user_id)
 
 
 def flatten_tools(nested: list[Any]) -> list[Any]:

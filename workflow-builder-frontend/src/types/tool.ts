@@ -7,7 +7,7 @@ export const STDIO_COMMANDS = [
 export type StdioCommand = (typeof STDIO_COMMANDS)[number]['value'];
 export const isStdioCommand = (command: string): command is StdioCommand => STDIO_COMMANDS.some((c) => c.value === command);
 export type ToolType = 'mcp' | 'langchain';
-export type AuthMethod = 'none' | 'bearer' | 'api_key_query';
+export type AuthMethod = 'none' | 'bearer' | 'api_key_query' | 'oauth';
 
 export interface ToolResponse {
   id: string;
@@ -29,6 +29,11 @@ export interface ToolResponse {
   /** Saved environment variables and headers. Their values are never sent here. */
   env_names?: string[];
   header_names?: string[];
+  /** OAuth. The secret is never sent here, and oauth_connected is about the person who is signed in. */
+  oauth_client_id?: string;
+  has_oauth_client_secret?: boolean;
+  oauth_scopes?: string;
+  oauth_connected?: boolean;
 }
 
 export interface CreateToolRequest {
@@ -46,6 +51,9 @@ export interface CreateToolRequest {
   args?: string[];
   env?: Record<string, string>;
   headers?: Record<string, string>;
+  oauth_client_id?: string;
+  oauth_client_secret?: string;
+  oauth_scopes?: string;
 }
 
 export interface UpdateToolRequest {
@@ -64,6 +72,10 @@ export interface UpdateToolRequest {
   /** The full set. Null keeps the saved value of that name, and without the field all are kept. */
   env?: Record<string, string | null>;
   headers?: Record<string, string | null>;
+  oauth_client_id?: string;
+  /** Write-only. Empty removes the saved one. */
+  oauth_client_secret?: string;
+  oauth_scopes?: string;
   change_summary?: string;
 }
 
@@ -145,10 +157,16 @@ export function isGoogleMaps(tool: ToolResponse): boolean {
   return tool.is_builtin && tool.source_tool === 'google_maps_toolkit';
 }
 
-/** Whether the tool has what it needs to run. */
+/** Whether the tool has what it needs to run. Each person connects their own account to an OAuth tool. */
 export function isToolAuthorized(tool: ToolResponse): boolean {
   if (isGoogleMaps(tool)) return tool.has_api_key;
-  return tool.is_builtin || tool.transport === 'stdio' || tool.auth_method === 'none' || tool.has_api_key;
+  return tool.is_builtin || tool.transport === 'stdio' || tool.auth_method === 'none' || tool.auth_method === 'oauth'
+    || tool.has_api_key;
+}
+
+export interface OAuthRedirectUris {
+  builder: string;
+  chat: string;
 }
 
 export interface PrettifyRequest {

@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
 from langgraph.types import Overwrite
 
-from app.dal import llm_dal, settings_dal
+from app.dal import llm_dal, settings_dal, tool_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.shared_files import names
@@ -49,6 +49,7 @@ from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.graph.nodes.node_utils import open_tasks
 from app.graph.state import IN_APP
+from app.models.enums import AuthMethod
 from app.utils.actions_begun import CHECK_FIRST, cut_off, cut_off_in_run
 from app.utils.errors import (
     ApprovalOutOfDateError,
@@ -521,15 +522,34 @@ def _extract_tool_map_from_manifest(manifest: dict[str, Any]) -> dict[str, str]:
     return tool_map
 
 
-async def _get_or_compile(workflow_id: str) -> tuple[Any, dict[str, Any]]:
+def _digest(parts: list[Any]) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+async def _manifest_and_tools(workflow_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     from app.features.workflow.workflow_manager import get_manifest
 
     manifest = await get_manifest(workflow_id)
+    return manifest, await tool_dal.get_tools_by_ids(sorted(_extract_tool_map_from_manifest(manifest)))
+
+
+async def workflow_fingerprint(workflow_id: str) -> tuple[str, bool]:
+    """A hash of the workflow and its tools, and whether one of the tools signs in per person.
+
+    The part of the hash of ``_get_or_compile`` that the workflow itself holds: a change of the models or the
+    settings of the app is no change of the instructions that a scheduled run gives with somebody's account.
+    """
+    manifest, tools = await _manifest_and_tools(workflow_id)
+    # Where a step stands on the canvas changes nothing that runs.
+    nodes = [{**n, "config": {k: v for k, v in (n.get("config") or {}).items() if k != "position"}} for n in manifest["nodes"]]
+    return _digest([{**manifest, "nodes": nodes}, tools]), any(tool.get("auth_method") == AuthMethod.OAUTH for tool in tools)
+
+
+async def _get_or_compile(workflow_id: str) -> tuple[Any, dict[str, Any]]:
+    manifest, tools = await _manifest_and_tools(workflow_id)
     # With the saved models and which is the primary one: a compiled workflow keeps them, with their addresses and keys.
-    parts = [manifest, await llm_dal.list_llm_configs(), await settings_dal.get_settings()]
-    manifest_hash = hashlib.sha256(
-        json.dumps(parts, sort_keys=True, default=str).encode()
-    ).hexdigest()[:16]
+    # And its tools: each process compiles anew once a tool was saved, such as one that now signs in per person.
+    manifest_hash = _digest([manifest, await llm_dal.list_llm_configs(), await settings_dal.get_settings(), tools])
 
     cached = _compiled_cache.get(workflow_id)
     if cached and cached[2] == manifest_hash:

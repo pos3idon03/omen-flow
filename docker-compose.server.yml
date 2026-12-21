@@ -57,6 +57,8 @@ services:
       SANDBOX_API_KEY: ${SANDBOX_API_KEY:?see deploy/server.env.example}
       CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-}
       MCP_RUNNER_API_KEY: ${MCP_RUNNER_API_KEY:-}
+      FRONTEND_URL: ${FRONTEND_URL:?see deploy/server.env.example}
+      CHAT_FRONTEND_URL: ${CHAT_FRONTEND_URL:?see deploy/server.env.example}
 
   workflow-worker:
     environment:

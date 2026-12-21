@@ -128,17 +128,17 @@ async def test_what_goes_wrong_is_logged_without_what_was_said(fake_db, monkeypa
             return self
 
     if what == "instructions":
-        async def tools(_cfg):
+        async def tools(_cfg, *, user_id):
             return await Broken().get_tools()
 
         monkeypatch.setattr(tool_instructions, "_get_tool_config", row)
         monkeypatch.setattr(tool_instructions, "_get_mcp_tools", tools)
-        assert not (await tool_instructions.invoke_mcp_tool(WORD, "send", {"text": SECRET}))["success"]
+        assert not (await tool_instructions.invoke_mcp_tool(WORD, "send", {"text": SECRET}, user_id=""))["success"]
     elif what in ("tools", "model"):
         async def planned(**_kwargs):
             return "plan"
 
-        async def loaded(_cfg):
+        async def loaded(_cfg, **_):
             return await Broken().get_tools()
 
         async def none(*_args, **_kwargs):
@@ -151,7 +151,7 @@ async def test_what_goes_wrong_is_logged_without_what_was_said(fake_db, monkeypa
         monkeypatch.setattr(tool_playground, "get_fallback_llm_configs", none)
         monkeypatch.setattr(tool_playground, "_generate_plan", planned)
         monkeypatch.setattr(tool_playground, "invoke_model", fails)
-        assert not (await tool_playground.run_playground(WORD, SECRET))["success"]
+        assert not (await tool_playground.run_playground(WORD, SECRET, user_id=""))["success"]
     elif what == "memories":
         monkeypatch.setattr("app.features.workflow.memory_extractor.serialize_messages", lambda _: _raise())
         await tool_playground._dispatch_playground_memory_extraction(tool_id=WORD, tool_name="W", thread_id="t", messages=[])
@@ -162,7 +162,7 @@ async def test_what_goes_wrong_is_logged_without_what_was_said(fake_db, monkeypa
         )
     else:
         monkeypatch.setattr(llm_compare_manager.llm_dal, "get_llm_config", fails)
-        _ = [e async for e in llm_compare_manager.stream_llm_compare("m", SECRET)]
+        _ = [e async for e in llm_compare_manager.stream_llm_compare("m", SECRET, user_id="")]
     assert "ValueError" in caplog.text and SECRET not in caplog.text
 
 

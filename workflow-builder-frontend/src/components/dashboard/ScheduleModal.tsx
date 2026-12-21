@@ -3,7 +3,7 @@ import Modal from '../shared/Modal';
 import Select from '../shared/Select';
 import Input from '../shared/Input';
 import Button from '../shared/Button';
-import { Info } from 'lucide-react';
+import { AlertTriangle, Info } from 'lucide-react';
 import type { IntervalPreset, UpsertScheduleRequest, WorkflowSchedule } from '../../types/schedule';
 
 const INTERVAL_OPTIONS: { value: IntervalPreset; label: string }[] = [
@@ -113,6 +113,16 @@ export default function ScheduleModal({
   return (
     <Modal open={open} onClose={onClose} title="Schedule Workflow">
       <div className="space-y-5">
+        {currentSchedule?.needs_resave && (
+          <p role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-400">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+            This workflow changed since the schedule was saved, so scheduled runs are paused. Save the schedule to run it
+            with your accounts.
+          </p>
+        )}
+        {currentSchedule?.runs_as && (
+          <p className="text-sm text-spotify-silver">Runs with the connected accounts of {currentSchedule.runs_as}</p>
+        )}
         <Select
           label="Run interval"
           options={INTERVAL_OPTIONS}

@@ -82,14 +82,14 @@ def google(monkeypatch, caplog):
     async def at_once(_):
         return None
 
-    monkeypatch.setattr(mcp, "checked_transport", lambda: httpx.MockTransport(server))
+    monkeypatch.setattr("app.utils.url_validator.checked_transport", lambda: httpx.MockTransport(server))
     monkeypatch.setattr(mcp.asyncio, "sleep", at_once)
     caplog.set_level(logging.DEBUG)
     return server
 
 
 async def load(key=KEY):
-    return await tool_manager._load_tool_from_config({"source_tool": "google_maps_toolkit", "api_key": key})
+    return await tool_manager._load_tool_from_config({"source_tool": "google_maps_toolkit", "api_key": key}, user_id="")
 
 
 async def ask(tools=None, name="google_maps_search_places", **args):
@@ -304,7 +304,7 @@ async def test_with_the_key_it_reads_the_manual(google, seen, mode):
 async def test_a_server_that_is_down_is_a_failed_source(google, fake_db, caplog):
     google.down = True
     ref = {"id": "m", "name": "Google Maps", "source_tool": "google_maps_toolkit", "api_key": KEY}
-    tools, _, _, _, failed = await tool_manager.get_tools_and_instructions_for_node([ref])
+    tools, _, _, _, failed = await tool_manager.get_tools_and_instructions_for_node([ref], user_id="")
     assert (tools, failed) == ([], ["google_maps_toolkit"]) and KEY not in caplog.text
 
 

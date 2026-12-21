@@ -64,7 +64,7 @@ def connect(fake_db):
     """The connection test of a built-in tool."""
     async def run(source):
         fake_db.seed("tools", {"id": source, "name": "x", "source_tool": source, "tool_type": "langchain"})
-        return await tool_tester.test_tool_connection(source)
+        return await tool_tester.test_tool_connection(source, user_id="")
 
     return run
 

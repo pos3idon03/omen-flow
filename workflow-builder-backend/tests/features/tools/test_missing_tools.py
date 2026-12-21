@@ -34,7 +34,7 @@ async def test_present_tool_is_resolved_without_warning(fake_db, caplog):
 async def test_tools_and_instructions_survive_a_missing_tool(fake_db):
     tools, instructions, metadata, mapping, failed = (
         await tool_manager.get_tools_and_instructions_for_node(
-            ["gone-123"], workflow_id="wf-1", node_name="Writer",
+            ["gone-123"], workflow_id="wf-1", node_name="Writer", user_id="",
         )
     )
     assert (tools, instructions, metadata, mapping, failed) == ([], [], [], {}, [])

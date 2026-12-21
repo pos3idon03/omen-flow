@@ -91,7 +91,7 @@ async def test_a_row_that_already_has_another_address_is_asked_at_google_only(cl
     answer = await client.post(f"{page}/invoke", json={"tool_name": NAMES[0], "input_data": {"textQuery": "x"}})
     assert answer.json()["success"] and "Place 0" in str(answer.json()["result"])
     assert (await client.post(f"/tools/{ID}/test")).json()["success"]
-    assert [t.name for t in await tool_manager._load_tool_from_config(await tool_dal.get_tool(ID))] == NAMES
+    assert [t.name for t in await tool_manager._load_tool_from_config(await tool_dal.get_tool(ID), user_id="")] == NAMES
     assert set(google.keys) == {KEY}
 
 

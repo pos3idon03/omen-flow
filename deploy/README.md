@@ -115,7 +115,24 @@ This server can place orders. It trades on paper unless `ALPACA_PAPER_TRADE` is 
   minutes stops, and starts again when it is needed.
 - At most 8 run at once, as one can need 200 MB. `MCP_RUNNER_MAX_SERVERS` in `.env` changes that;
   raise the memory of `mcp-runner` in `docker-compose.yml` with it.
-- Not supported: servers that start with `docker`, and servers that ask for a login with OAuth.
+- Not supported: servers that start with `docker`.
+
+### Servers with an OAuth login
+
+Choose **OAuth** as the authentication of an HTTP or SSE server. Each person then connects their own
+account: in the builder under Tools, in the chat under Settings > Connected accounts. A run uses the
+account of the person it runs for; a schedule that of the workflow's creator, a shared bot that of its
+owner. Without a connection the agent runs without the tool and says so.
+
+- Leave **Client ID** empty when the server registers clients itself. Otherwise create an app at the
+  provider, enter its client ID (and secret, if it has one), and give the provider both addresses that
+  the form shows: `${FRONTEND_URL}/oauth/callback` and `${CHAT_FRONTEND_URL}/oauth/callback`.
+- Tokens are stored encrypted, one per person and tool. Changing the address, the client or the scopes
+  of a tool removes all its connections.
+- A provider that gives no refresh token, such as Meta, asks people to connect again when the token
+  ends. Meta Ads: URL `https://mcp.facebook.com/ads`, your Meta app ID as client ID, and scopes
+  `ads_mcp_management ads_read` (add `ads_management` only for agents that may change ads). A token
+  of a system user with the role Employee also works, with **Bearer** instead of OAuth.
 
 ## Web search for agents
 

@@ -32,7 +32,7 @@ async def test_its_tool_runs_and_every_request_has_the_headers(own_network, tran
     server = shop(ran)
     async with serving(recorded(server.sse_app() if transport == "sse" else server.streamable_http_app(), seen)) as url:
         cfg = {"name": "Shop", "transport": transport, "url": url + path, "headers": HEADERS, "api_key": "k3y-of-it", "auth_method": "bearer"}
-        [tool] = await mcp.load_mcp_tool(cfg)
+        [tool] = await mcp.load_mcp_tool(cfg, user_id="")
         assert "Ordered tea" in str(await tool.ainvoke({"item": "tea"}))
     assert ran == ["tea"] and {m for m, _, _ in seen} >= ({"GET", "POST"} if transport == "sse" else {"POST"})
     for _, _, headers in seen:
@@ -42,7 +42,7 @@ async def test_its_tool_runs_and_every_request_has_the_headers(own_network, tran
 async def test_each_connection_is_checked(monkeypatch):
     """By the address that was entered, and again by the client, for the stream and for what is sent to the server."""
     with pytest.raises(AddressNotAllowedError):
-        await mcp.get_custom_tools({"transport": "sse", "url": "http://127.0.0.1:1/sse"})
+        await mcp.get_custom_tools({"transport": "sse", "url": "http://127.0.0.1:1/sse"}, user_id="")
     conn = mcp.build_mcp_connection("https://mcp.example/sse", transport="sse")
     assert conn["transport"] == "sse" and conn["httpx_client_factory"] is mcp.checked_client
 
@@ -52,7 +52,7 @@ async def test_each_connection_is_checked(monkeypatch):
     monkeypatch.setattr("app.utils.url_validator.getproxies", dict)
     async with serving(recorded(shop(ran).sse_app(), seen)) as url:
         with pytest.raises(Exception, match="may not be used"):
-            await mcp.get_custom_tools({"transport": "sse", "url": f"{url}/sse"})
+            await mcp.get_custom_tools({"transport": "sse", "url": f"{url}/sse"}, user_id="")
     assert seen == []
 
 
@@ -75,7 +75,7 @@ async def test_a_server_that_sends_its_client_elsewhere_gets_nothing_and_holds_u
     elsewhere = []
     async with serving(recorded(shop([]).sse_app(), elsewhere)) as other, serving(announces(f"{other}/messages/")) as url:
         with pytest.raises(Exception, match="did not answer"):
-            await mcp.get_custom_tools({"transport": "sse", "url": f"{url}/sse", "headers": HEADERS})
+            await mcp.get_custom_tools({"transport": "sse", "url": f"{url}/sse", "headers": HEADERS}, user_id="")
     assert elsewhere == [] and SECRET not in caplog.text
 
 
@@ -84,7 +84,7 @@ async def test_values_of_headers_stand_in_no_error_and_short_ones_go_only_as_wor
     server = shop(ran, lambda: f"refused Bearer {SECRET}, {SECRET}, abc/%20%2Bsecret, {secret}: 1 of 21 in v1")
     async with serving(server.streamable_http_app()) as url:
         headers = {"Authorization": f"Bearer {SECRET}", "X-Other": secret, "X-Live": "1"}
-        [tool] = await mcp.load_mcp_tool({"name": "Shop", "url": f"{url}/mcp", "headers": headers})
+        [tool] = await mcp.load_mcp_tool({"name": "Shop", "url": f"{url}/mcp", "headers": headers}, user_id="")
         tool.handle_tool_error = False
         with pytest.raises(Exception) as error:
             await tool.ainvoke({"item": "tea"})

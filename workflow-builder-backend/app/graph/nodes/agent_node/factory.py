@@ -20,7 +20,7 @@ others see of it in ``reporting``.
 
 import functools
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Callable
 
@@ -105,11 +105,13 @@ class _Agent:
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that executes an agent within the graph."""
-    agent = await _build(config)
-    settings = agent.settings
-    tool_names = {getattr(t, "name", "") for t in agent.tools.tools if hasattr(t, "name")}
+    built = await _build(config)
+    equipped: dict[tuple[str, str], _Agent] = {}  # by person and conversation: a loop visits the agent again
 
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
+        agent = await _for_run(built, state, equipped) if built.tools.per_user else built
+        settings = agent.settings
+        tool_names = {getattr(t, "name", "") for t in agent.tools.tools if hasattr(t, "name")}
         # For each run: an agent can live for days, and the shared folder does not keep the files of its templates so long.
         templates = settings.template_ids and await build_template_context(
             settings.template_ids, settings.node_name, available_tool_names=tool_names,
@@ -137,13 +139,38 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     return agent_node
 
 
+async def _for_run(built: _Agent, state: WorkflowState, equipped: dict[tuple[str, str], _Agent]) -> _Agent:
+    """``built`` with the tools of whom this run acts for. A compiled workflow serves everybody, and a tool that signs in
+    per person must use the account of this run. The model and the other tools stay those of ``built``."""
+    key = (state.get("requester_user_id") or "", state.get("thread_id") or "")
+    if key not in equipped:
+        if len(equipped) >= _EQUIPPED_KEPT:
+            equipped.pop(next(iter(equipped)))
+        tools = await load_agent_tools(built.settings, user_id=key[0], reuse=built.tools.reuse)
+        equipped[key] = replace(built, **_made_of(built.settings, built.model, tools))
+    return equipped[key]
+
+
+_EQUIPPED_KEPT = 64  # shortcut: the oldest goes first, whatever its age; a run longer than 64 others loads its tools again
+
+
+def _made_of(settings: AgentSettings, model: AgentModel, tools: AgentTools) -> dict[str, Any]:
+    """What an agent makes of its tools: the bound model, the prompt and the manuals."""
+    sop = settings.prompt_data.get("task", "") if settings.prompt_data else ""
+    relevant_sources = score_tool_relevance(sop, tools.metadata)
+    return {
+        "tools": tools, "bound": model.bind(tools.tools), "prompt": build_base_prompt(settings, tools.metadata, relevant_sources),
+        "manuals": manuals_of(tools.metadata, tools.skill_ids, relevant_sources),
+    }
+
+
 async def _build(config: dict[str, Any]) -> _Agent:
     llm_config = await model_in_use(config.get("llm_config"), may_make_images=True)
     settings = read_settings(config, llm_config)
     rag_runtime = await load_rag_config(config.get("rag_config"))
     vendor = detect_vendor(llm_config)
     adapter = adapter_for(llm_config)
-    tools = await load_agent_tools(settings)
+    tools = await load_agent_tools(settings, user_id="")  # nobody yet: each run equips its own per-user tools
     llm = await build_llm(
         llm_config,
         pii_guard_config=settings.pii_guard_config,
@@ -154,8 +181,6 @@ async def _build(config: dict[str, Any]) -> _Agent:
         exclude_vendor=settings.vendor_name,
         exclude_name=settings.model_name,
     )
-    sop = settings.prompt_data.get("task", "") if settings.prompt_data else ""
-    relevant_sources = score_tool_relevance(sop, tools.metadata)
     force_first_tool_call = get_env_bool("FORCE_FIRST_TOOL_CALL", True) and not settings.tools_optional
     model = AgentModel(
         llm=llm,
@@ -166,14 +191,11 @@ async def _build(config: dict[str, Any]) -> _Agent:
     return _Agent(
         settings=settings,
         reporter=reporter_of(config, settings),
-        tools=tools,
         model=model,
-        bound=model.bind(tools.tools),
         fallback_rows=fallback_rows or [],
-        prompt=build_base_prompt(settings, tools.metadata, relevant_sources),
-        manuals=manuals_of(tools.metadata, tools.skill_ids, relevant_sources),
         rag_runtime=rag_runtime,
         vendor=vendor,
+        **_made_of(settings, model, tools),
     )
 
 

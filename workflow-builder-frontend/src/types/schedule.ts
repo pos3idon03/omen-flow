@@ -25,6 +25,10 @@ export interface WorkflowSchedule {
   last_run_at: string | null;
   created_at: string;
   updated_at: string | null;
+  /** Whose connected OAuth accounts a scheduled run uses: whoever last saved the schedule. */
+  runs_as?: string | null;
+  /** The workflow or its tools changed since then, so scheduled runs are skipped until it is saved again. */
+  needs_resave?: boolean;
 }
 
 export interface UpsertScheduleRequest {

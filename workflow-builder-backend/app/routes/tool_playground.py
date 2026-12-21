@@ -7,6 +7,7 @@ from app.dtos.tool_playground_dto import (
     PlaygroundResponse,
     PlaygroundStep,
 )
+from app.features.auth import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.features.tools.tool_playground import run_playground
 from app.utils.errors import WorkflowBuilderError, text_for_people
@@ -19,11 +20,11 @@ router = APIRouter()
 @router.post(
     "/{tool_id}/playground",
     response_model=PlaygroundResponse,
-    dependencies=[Depends(require_builder_dep)],
 )
 async def playground_endpoint(
     tool_id: str,
     request: PlaygroundRequest,
+    ctx: AuthContext = Depends(require_builder_dep),
 ):
     """Run a playground session: LLM plans and executes MCP tool calls."""
     try:
@@ -34,7 +35,7 @@ async def playground_endpoint(
         )
         result = await run_playground(
             tool_id, request.prompt,
-            attachments=attachments,
+            attachments=attachments, user_id=ctx.user_id or "",
         )
         return PlaygroundResponse(
             thinking=result["thinking"],

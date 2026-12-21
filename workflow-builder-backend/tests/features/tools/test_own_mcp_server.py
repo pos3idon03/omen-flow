@@ -11,12 +11,12 @@ async def test_an_agent_can_use_it(fake_db, monkeypatch):
         "instructions": "Ask before you send.",
     }).execute()
 
-    async def load(_cfg):
+    async def load(_cfg, **_):
         return None
 
     monkeypatch.setattr(tool_manager, "_load_tool_from_config", load)
 
-    _, _, metadata, _, failed = await tool_manager.get_tools_and_instructions_for_node(["own-1"])
+    _, _, metadata, _, failed = await tool_manager.get_tools_and_instructions_for_node(["own-1"], user_id="")
 
     assert failed == []
     sources = score_tool_relevance("Send something", metadata)

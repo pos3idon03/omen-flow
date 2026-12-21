@@ -48,8 +48,11 @@ def _bundled_service(cfg: dict[str, Any]) -> str | None:
     return service if service in REMOTE_MCP_SERVERS else None
 
 
-async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
-    """Connect to the bundled MCP service or the custom server of a tool, and return the list of LangChain tools."""
+async def _get_mcp_tools(cfg: dict[str, Any], *, user_id: str) -> list[Any]:
+    """Connect to the bundled MCP service or the custom server of a tool, and return the list of LangChain tools.
+
+    An OAuth tool uses the account of ``user_id``, the builder on the page.
+    """
     name = cfg.get("name", "mcp_tool")
     if cfg.get("source_tool") == google_maps.SOURCE:  # never at the address of the row: the key is for Google only
         tools = await google_maps.load_google_maps_toolkit(cfg)
@@ -66,22 +69,22 @@ async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
             for tool in tools:
                 names.keep_to_own_files(tool)
         return tools
-    return await get_custom_tools(cfg)
+    return await get_custom_tools(cfg, user_id=user_id)
 
 
-async def list_mcp_tools(tool_id: str) -> list[dict[str, str]]:
+async def list_mcp_tools(tool_id: str, *, user_id: str) -> list[dict[str, str]]:
     """List all tools exposed by the MCP server behind *tool_id*."""
     cfg = await _get_tool_config(tool_id)
-    tools = await _get_mcp_tools(cfg)
+    tools = await _get_mcp_tools(cfg, user_id=user_id)
     return [{"name": t.name, "description": t.description} for t in tools]
 
 
 async def get_tool_schema(
-    tool_id: str, tool_name: str
+    tool_id: str, tool_name: str, *, user_id: str,
 ) -> dict[str, Any]:
     """Return the input schema and description for a specific MCP tool."""
     cfg = await _get_tool_config(tool_id)
-    tools = await _get_mcp_tools(cfg)
+    tools = await _get_mcp_tools(cfg, user_id=user_id)
 
     for t in tools:
         if t.name == tool_name:
@@ -137,10 +140,12 @@ async def invoke_mcp_tool(
     tool_id: str,
     tool_name: str,
     input_data: dict[str, Any],
+    *,
+    user_id: str,
 ) -> dict[str, Any]:
     """Invoke a specific tool on the MCP server and return the result."""
     cfg = await _get_tool_config(tool_id)
-    tools = await _get_mcp_tools(cfg)
+    tools = await _get_mcp_tools(cfg, user_id=user_id)
 
     for t in tools:
         if t.name == tool_name:

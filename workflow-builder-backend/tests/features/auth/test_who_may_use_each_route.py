@@ -101,6 +101,10 @@ TABLE = {
         GET /simulator/health/{entity_type}/{entity_id}
     """,
     "own": """
+        POST /tools/{tool_id}/oauth/start
+        POST /tools/oauth/finish
+        GET /tools/oauth/connections
+        DELETE /tools/{tool_id}/oauth/connection
         POST /threads/{thread_id}/terminate
         GET /threads/{thread_id}/history
         GET /workflows/{workflow_id}/my-latest-run
@@ -156,6 +160,7 @@ TABLE = {
         POST /user-triggers/{service}/deactivate
     """,
     "builder": """
+        GET /tools/oauth/redirect-uris
         GET /tools/{tool_id}/instructions/mcp-tools
         GET /tools/{tool_id}/instructions/mcp-tools/{tool_name}/schema
         GET /governance/health

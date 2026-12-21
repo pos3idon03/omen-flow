@@ -33,6 +33,8 @@ import FirstStartNote from '../components/tools/FirstStartNote';
 import NameValueRows from '../components/tools/NameValueRows';
 import PasteConfig from '../components/tools/PasteConfig';
 import ToolMemoriesModal from '../components/tools/ToolMemoriesModal';
+import OAuthFields, { type OAuthValues } from '../components/tools/OAuthFields';
+import OAuthConnection from '../components/tools/OAuthConnection';
 import BrandIcon from '../components/shared/BrandIcon';
 import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse } from '../types/tool';
 import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isGoogleMaps, isToolAuthorized } from '../types/tool';
@@ -76,8 +78,22 @@ function authBadge(tool: ToolResponse) {
   if (tool.transport === 'stdio') return { label: tool.env_names?.length ? 'Environment' : 'No Auth', classes };
   if (tool.auth_method === 'bearer') return { label: 'Bearer', classes };
   if (tool.auth_method === 'api_key_query') return { label: 'API Key', classes };
+  if (tool.auth_method === 'oauth') return { label: 'OAuth', classes };
   if (tool.header_names?.length) return { label: 'Headers', classes };
   return { label: 'No Auth', classes };
+}
+
+const savedOAuth = (t: ToolResponse | null): OAuthValues => ({
+  clientId: t?.oauth_client_id ?? '', secret: '', scopes: t?.oauth_scopes ?? '',
+});
+
+/** Only what changed, since the server forgets every connection to the tool when its client changes. */
+function oauthFields(o: OAuthValues, saved: OAuthValues) {
+  return {
+    ...(o.clientId.trim() !== saved.clientId ? { oauth_client_id: o.clientId.trim() } : {}),
+    ...(o.secret ? { oauth_client_secret: o.secret } : {}),
+    ...(o.scopes.trim() !== saved.scopes ? { oauth_scopes: o.scopes.trim() } : {}),
+  };
 }
 
 const REMOVE_KEY = 'Remove the saved key? Agents cannot use Google Maps until a new key is saved. '
@@ -105,6 +121,7 @@ export default function ToolsPage() {
   const [tried, setTried] = useState(false);
   const [authMethod, setAuthMethod] = useState<AuthMethod>('bearer');
   const [apiKey, setApiKey] = useState('');
+  const [oauth, setOAuth] = useState(() => savedOAuth(null));
   const [deepAgents, setDeepAgents] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -170,9 +187,11 @@ export default function ToolsPage() {
   const isStdio = !isBuiltin && connection.transport === 'stdio';
   const hasAuthMethod = !isBuiltin && !isStdio;
   const isBearer = !isBuiltin && authMethod === 'bearer';
+  const isOAuth = hasAuthMethod && authMethod === 'oauth';
+  const usesKey = hasAuthMethod && authMethod !== 'none' && !isOAuth;
   /** A saved key is for the address that it was typed for. */
   const keyStaysBehind = hasAuthMethod && !!editing?.has_api_key && asAddress(connection.url) !== asAddress(editing.url);
-  const needsKey = keyStaysBehind && authMethod !== 'none' && !apiKey.trim();
+  const needsKey = keyStaysBehind && usesKey && !apiKey.trim();
   const enterAgain = !isBuiltin && editing ? enterAgainReason(connection, editing) : '';
   const problem = !isBuiltin && tried ? connectionProblem(connection, authMethod) : null;
 
@@ -184,6 +203,7 @@ export default function ToolsPage() {
     setEditing(null);
     setName(''); setDescription(''); setInstructions('');
     setConnection(savedConnection(null)); setTried(false); setAuthMethod('bearer'); setApiKey('');
+    setOAuth(savedOAuth(null));
     setDeepAgents(false);
     setChangeSummary('');
     setSaveError('');
@@ -195,6 +215,7 @@ export default function ToolsPage() {
     setName(t.name); setDescription(t.description);
     setInstructions(t.instructions); setConnection(savedConnection(t)); setTried(false);
     setAuthMethod(t.auth_method ?? 'api_key_query'); setApiKey('');
+    setOAuth(savedOAuth(t));
     setDeepAgents(t.deep_agents ?? false);
     setChangeSummary('');
     setSaveError('');
@@ -235,7 +256,7 @@ export default function ToolsPage() {
               name, description, instructions,
               ...connectionFields(connection, editing),
               ...(isStdio ? {} : { auth_method: authMethod }),
-              ...apiKeyFields(connection, authMethod, apiKey, keyStaysBehind),
+              ...(isOAuth ? oauthFields(oauth, savedOAuth(editing)) : apiKeyFields(connection, authMethod, apiKey, keyStaysBehind)),
               ...optionalFields,
             };
         await updateTool(editing.id, payload);
@@ -245,7 +266,8 @@ export default function ToolsPage() {
           name, description, instructions,
           ...connectionFields(connection, null),
           deep_agents: deepAgents,
-          ...(isStdio ? {} : { auth_method: authMethod, ...(apiKey ? { api_key: apiKey } : {}) }),
+          ...(isStdio ? {} : { auth_method: authMethod }),
+          ...(isOAuth ? oauthFields(oauth, savedOAuth(null)) : !isStdio && apiKey ? { api_key: apiKey } : {}),
         });
         addToast('Tool created', 'success');
       }
@@ -395,11 +417,15 @@ export default function ToolsPage() {
                           ); })()}
                         </td>
                         <td className="py-3 px-4">
-                          <span className={`text-xs ${
-                            isToolAuthorized(t) ? 'text-spotify-green' : 'text-spotify-lightgray'
-                          }`}>
-                            {isToolAuthorized(t) ? 'Authorized' : 'Not Authorized'}
-                          </span>
+                          {!t.is_builtin && t.transport !== 'stdio' && t.auth_method === 'oauth' ? (
+                            <OAuthConnection tool={t} onChanged={fetchTools} />
+                          ) : (
+                            <span className={`text-xs ${
+                              isToolAuthorized(t) ? 'text-spotify-green' : 'text-spotify-lightgray'
+                            }`}>
+                              {isToolAuthorized(t) ? 'Authorized' : 'Not Authorized'}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           {/* Two rows of icons in a mid-sized window, so the last ones are not cut off. */}
@@ -455,6 +481,7 @@ export default function ToolsPage() {
       hasUnsavedInput={
         name !== (editing?.name ?? '') || description !== (editing?.description ?? '')
         || instructions !== (editing?.instructions ?? '') || connectionChanged(connection, editing) || !!apiKey
+        || Object.keys(oauthFields(oauth, savedOAuth(editing))).length > 0
         || deepAgents !== savedDeepAgents
       }
     >
@@ -516,11 +543,14 @@ export default function ToolsPage() {
                   { value: 'none', label: 'None' },
                   { value: 'bearer', label: 'Bearer Token' },
                   { value: 'api_key_query', label: 'API Key (query param)' },
+                  { value: 'oauth', label: 'OAuth' },
                 ]} />}
             </div>
           )}
 
-          {(googleMaps || (hasAuthMethod && authMethod !== 'none')) && (
+          {isOAuth && <OAuthFields value={oauth} onChange={setOAuth} hasSavedSecret={!!editing?.has_oauth_client_secret} />}
+
+          {(googleMaps || usesKey) && (
             <div ref={keyFieldRef} className="shrink-0 space-y-2">
               <Input
                 label={isBearer ? 'Bearer Token' : 'API Key'}

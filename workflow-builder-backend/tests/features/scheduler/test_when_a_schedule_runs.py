@@ -13,6 +13,8 @@ START = "2090-01-30T12:00:00Z"  # far away, so that the present time plays no pa
 
 @pytest.fixture
 def save(client, fake_db):
+    fake_db.seed("workflows", {"id": WF, "name": "Report"})
+
     async def put(interval: str = "1d", start_at: str = START, **more):
         return await client.put(
             f"/workflows/{WF}/schedule", json={"interval_preset": interval, "start_at": start_at, **more},

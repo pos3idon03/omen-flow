@@ -6,7 +6,7 @@ from typing import Optional
 from croniter import croniter
 from dateutil.relativedelta import relativedelta
 
-from app.dal import schedule_dal
+from app.dal import approval_dal, schedule_dal, tool_oauth_dal
 from app.dtos.schedule_dto import ScheduleResponse, UpsertScheduleRequest, as_utc
 from app.utils.logger import get_logger
 
@@ -86,20 +86,63 @@ async def upsert_schedule(
     }
     if created_by:
         data["created_by"] = created_by
+    data["workflow_fingerprint"], _ = await _fingerprint(workflow_id)
 
     row = await schedule_dal.upsert_schedule(workflow_id, data)
     logger.info(
         "Schedule upserted: workflow=%s preset=%s next_run=%s",
         workflow_id, request.interval_preset, next_run,
     )
-    return ScheduleResponse(**row)
+    return await _response(row)
 
 
 async def get_schedule(workflow_id: str) -> Optional[ScheduleResponse]:
     row = await schedule_dal.get_schedule(workflow_id)
     if not row:
         return None
-    return ScheduleResponse(**row)
+    return await _response(row)
+
+
+async def _fingerprint(workflow_id: str) -> tuple[str, bool]:
+    from app.features.workflow.workflow_executor import workflow_fingerprint
+
+    return await workflow_fingerprint(workflow_id)
+
+
+async def _needs_resave(row: dict[str, object]) -> bool:
+    """A run uses the tokens of whoever saved the schedule, so only for the workflow that person saw."""
+    fingerprint, signs_in = await _fingerprint(str(row["workflow_id"]))
+    return signs_in and fingerprint != row.get("workflow_fingerprint")
+
+
+async def _runs_as(row: dict[str, object]) -> str | None:
+    user_id = str(row.get("created_by") or "")
+    if not tool_oauth_dal.is_account_id(user_id):  # the dev user and mock users have no row to look up
+        return None
+    return (await approval_dal.get_usernames_for_user_ids([user_id])).get(user_id)
+
+
+async def _response(row: dict[str, object]) -> ScheduleResponse:
+    return ScheduleResponse(**row, runs_as=await _runs_as(row), needs_resave=await _needs_resave(row))
+
+
+async def why_not_run(workflow_id: str, created_by: str) -> str | None:
+    """Why a scheduled run for ``created_by`` must not start, or None. Asked before the run, never after it.
+
+    ``created_by`` is whom the job was queued for: the schedule may have been saved by another person since.
+    """
+    row = await schedule_dal.get_schedule(workflow_id)
+    if not row:
+        return None
+    fingerprint, signs_in = await _fingerprint(workflow_id)
+    if not signs_in:
+        return None
+    who = await _runs_as(row) or "whoever saves it"
+    if fingerprint != row.get("workflow_fingerprint"):
+        return f"The workflow changed after this schedule was saved. Save the schedule again to run it with the account of {who}."
+    if (row.get("created_by") or "") != created_by:
+        return f"The schedule was saved again after this run was queued. The next run uses the account of {who}."
+    return None
 
 
 async def delete_schedule(workflow_id: str) -> bool:

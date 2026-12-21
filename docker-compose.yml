@@ -114,6 +114,9 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       <<: *backend-env
+      # The callback pages of OAuth sign-ins of MCP tools, which providers send the browser back to.
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      CHAT_FRONTEND_URL: ${CHAT_FRONTEND_URL:-http://localhost:3001}
     volumes:
       - shared-files:/app/data/shared
       - file-storage:/app/data/files

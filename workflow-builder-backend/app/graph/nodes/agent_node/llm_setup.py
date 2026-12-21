@@ -50,6 +50,8 @@ async def load_tools_and_instructions(
     *,
     workflow_id: str = "",
     node_name: str = "",
+    user_id: str,
+    reuse: dict[str, Any] | None = None,
 ) -> tuple[list[Any], list[str], list[dict[str, str]], dict[str, str], list[str]]:
     if not skills_config:
         return [], [], [], {}, []
@@ -58,6 +60,8 @@ async def load_tools_and_instructions(
             skills_config,
             workflow_id=workflow_id,
             node_name=node_name,
+            user_id=user_id,
+            reuse=reuse,
         )
     )
     return flatten_tools(raw_tools), instructions, tool_metadata, tool_name_to_skill_id, failed_sources
