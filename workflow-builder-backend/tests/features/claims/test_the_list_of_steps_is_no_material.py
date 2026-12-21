@@ -95,7 +95,7 @@ async def test_the_marks_around_a_result_are_no_figures(monkeypatch):
     marks = re.findall(r"^--- begin (\S+) ---$", found, re.MULTILINE)
     assert set("".join(marks)) == set(web_tools._LETTERS) and not re.search(r"[\W\d_aeiouy]", "".join(marks))
     assert len(web_tools._LETTERS) ** len(marks[0]) >= 2 ** 32
-    assert figures._values(found) == [4.8] * len(marks), "a figure, or a unit of the one before it, is read nowhere else"
+    assert figures.values(found) == [4.8] * len(marks), "a figure, or a unit of the one before it, is read nowhere else"
     with material_of_run(Model(), [HumanMessage(found)]):
         assert "the figure 37 is not in your material" in await refused(tool(), slide("We looked at 37 towns."))
         await make(tool(), slide("Prices rose 4.8%."))

@@ -289,7 +289,8 @@ ALLOWED_PRIVATE_HOSTS=host.docker.internal,gpu.lan,192.168.1.20
 
 Nothing: by default it has no network at all. It cannot call web addresses or install
 packages. Python is there with pandas, numpy, scipy, matplotlib, openpyxl, XlsxWriter,
-python-docx and pypdf.
+python-docx, pypdf and yfinance. yfinance is installed, but it fetches prices from Yahoo,
+so it only gets data with `SANDBOX_NETWORK=bridge`.
 
 `SANDBOX_NETWORK=bridge` in the root `.env`, then `docker compose up -d`, gives it the internet.
 It stays cut off from Redis, the databases and `sandbox-service`, but the code, which a model

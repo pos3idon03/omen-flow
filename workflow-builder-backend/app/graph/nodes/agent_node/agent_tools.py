@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
+from app.features.skills.for_agents import load_skills
+from app.features.skills.package import SkillPackage
 from app.utils.llm_compat import VendorAdapter
 
 from .llm_setup import load_tools_and_instructions
@@ -27,6 +29,7 @@ class AgentTools:
     reviewed_sources: set[str | None]
     deep_review: Callable  # ``review_tool`` with the guards of a deep agent, which has more of them
     dry_run: bool
+    library: list[SkillPackage] = field(default_factory=list)  # its skills, which ``read_skill`` reads in each run
     reuse: dict[str, Any] = field(default_factory=dict, repr=False)  # the loaded tools that are the same for everybody
 
     @property
@@ -95,6 +98,7 @@ async def load_agent_tools(
             node_name=settings.node_name,
         ),
         dry_run=settings.dry_run,
+        library=await load_skills(settings.library_skills),
         reuse=reuse,
     )
 

@@ -460,6 +460,18 @@ class PromptNotFoundError(WorkflowBuilderError):
         super().__init__(f"Prompt '{prompt_id}' not found", status_code=404)
 
 
+class SkillNotFoundError(WorkflowBuilderError):
+    def __init__(self, skill_id: str):
+        super().__init__(f"Skill '{skill_id}' not found", status_code=404)
+
+
+class SkillPackageError(WorkflowBuilderError):
+    """A skill that was not taken: what is wrong with it, for the person who sent it."""
+
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message, status_code=status_code)
+
+
 class DepartmentNotFoundError(WorkflowBuilderError):
     def __init__(self, department_id: str):
         super().__init__(f"Department '{department_id}' not found", status_code=404)

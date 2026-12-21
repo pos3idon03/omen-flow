@@ -1,5 +1,6 @@
 """MCP interactions for the Tool Instructions Creator page."""
 
+import json
 import uuid
 from typing import Any
 
@@ -87,17 +88,40 @@ async def get_tool_schema(
 
     for t in tools:
         if t.name == tool_name:
-            schema = {}
-            if hasattr(t, "args_schema") and t.args_schema is not None:
-                raw = t.args_schema
-                schema = raw if isinstance(raw, dict) else raw.schema()
             return {
                 "tool_name": t.name,
-                "input_schema": schema,
+                "input_schema": _schema_of(t),
                 "description": t.description,
             }
 
     raise WorkflowBuilderError(f"Tool '{tool_name}' not found on the MCP server", status_code=404)
+
+
+def _schema_of(tool: Any) -> dict[str, Any]:
+    raw = getattr(tool, "args_schema", None)
+    if raw is None:
+        return {}
+    return raw if isinstance(raw, dict) else raw.schema()
+
+
+MAX_DESCRIBED_TOOLS = 60  # the others are named only
+MAX_SCHEMA_CHARS = 2000
+
+
+async def notes_from_the_tools(tool_id: str) -> str:
+    """Notes for a draft of the instructions, written from what the MCP server of *tool_id* says of its tools."""
+    tools = await _get_mcp_tools(await _get_tool_config(tool_id))
+    if not tools:
+        raise WorkflowBuilderError("The server offers no tools, so there is nothing to write instructions about.", 400)
+    parts = []
+    for tool in tools[:MAX_DESCRIBED_TOOLS]:
+        schema = json.dumps(_schema_of(tool), ensure_ascii=False)
+        if len(schema) > MAX_SCHEMA_CHARS:
+            schema = schema[:MAX_SCHEMA_CHARS] + " ... (cut short)"
+        parts.append(f"### {tool.name}\n{tool.description or ''}\nInput schema: {schema}")
+    if rest := tools[MAX_DESCRIBED_TOOLS:]:
+        parts.append("Other tools of this server: " + ", ".join(t.name for t in rest))
+    return "The tools of this MCP server, as the server describes them:\n\n" + "\n\n".join(parts)
 
 
 async def _refused(cfg: dict[str, Any], tool_name: str) -> str | None:
@@ -168,27 +192,26 @@ async def prettify_instructions(
     raw_text: str,
     tools_info: list[dict[str, str]],
 ) -> str:
-    """Use the primary model to reformat raw notes into a structured skill document.
-
-    The result takes the place of the notes, so it must not hold the marks that the guard puts in the place of
-    personal data. Where the guard would change anything, nothing is asked and ``WorkflowBuilderError`` is raised.
-    """
+    """Use the primary model to reformat raw notes into a structured skill document."""
     tools_block = ""
     if tools_info:
         lines = [f"- **{t['name']}**: {t['description']}" for t in tools_info]
         tools_block = "\n\nAvailable tools on this MCP server:\n" + "\n".join(lines)
+    return await ask_the_primary_model(
+        PRETTIFY_SYSTEM_PROMPT,
+        f"Raw notes:\n\n{raw_text}{tools_block}",
+        "These notes, or the descriptions of the tools, hold what looks like personal data, such as an e-mail address "
+        "or a phone number. The guard would remove it from the result, so nothing was changed.",
+    )
 
-    user_content = f"Raw notes:\n\n{raw_text}{tools_block}"
 
+async def ask_the_primary_model(system: str, content: str, holds_personal_data: str) -> str:
+    """The primary model's answer. It is kept by the builder, so it must not hold the marks that the guard puts in
+    the place of personal data: where the guard would change *content*, nothing is asked and ``WorkflowBuilderError``
+    with *holds_personal_data* is raised.
+    """
     llm = await build_llm_from_config_row(None)
-    if isinstance(llm, PIIGuardedChatModel) and llm.changes(user_content):
-        raise WorkflowBuilderError(
-            "These notes, or the descriptions of the tools, hold what looks like personal data, such as an e-mail address "
-            "or a phone number. The guard would remove it from the result, so nothing was changed.",
-            status_code=400,
-        )
-    response = await llm.ainvoke([
-        SystemMessage(content=PRETTIFY_SYSTEM_PROMPT),
-        HumanMessage(content=user_content),
-    ])
+    if isinstance(llm, PIIGuardedChatModel) and llm.changes(content):
+        raise WorkflowBuilderError(holds_personal_data, status_code=400)
+    response = await llm.ainvoke([SystemMessage(content=system), HumanMessage(content=content)])
     return extract_text_content(response.content)

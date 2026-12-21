@@ -128,6 +128,54 @@ def test_what_is_removed_and_changed_means_the_plan_as_it_was():
     assert log["rows"] == [["a.jpg", None], ["b.jpg", 2]] and log["columns"][1] == {"name": "P"}
 
 
+def test_a_block_goes_when_nothing_of_it_is_left():
+    made = whole(fix("Sheet 1 row 1 place 1, text", None), fix("Sheet 2 row 1 place 1, text", None))["args"]
+    expected = plan()
+    del expected["sheets"][0]["rows"][0], expected["sheets"][1]["rows"][0]
+    assert made == expected
+
+
+def test_what_only_dresses_a_block_does_not_keep_it():
+    args = plan()
+    args["sheets"][0]["rows"][0] = [{"kind": "text", "title": "Notes", "text": "x", "emphasis": True, "width": 2}, {"kind": "text", "text": "y"}]
+    args["sheets"][0]["rows"][1][0]["title"] = "In short"
+    items = "Sheet 1 row 2 place 1, items"
+    made = whole(fix("Sheet 1 row 1 place 1, text", None), fix("Sheet 1 row 1 place 1, emphasis", None), fix(f"{items} 1", None),
+                 fix(f"{items} 2 title", None), fix(f"{items} 2 text", None), messages=told(args))["args"]
+    assert made["sheets"][0]["rows"] == [[{"kind": "text", "text": "y"}]]
+
+
+def test_numbers_of_other_places_do_not_move_when_a_block_goes():
+    args = plan()
+    args["sheets"][0]["rows"][0] = [{"kind": "text", "text": "x"}, {"kind": "text", "text": "y"}, {"kind": "text", "text": "z"}]
+    row = "Sheet 1 row 1 place"
+    made = whole(fix(f"{row} 1", None), fix(f"{row} 2, text", None), fix(f"{row} 3, text", "new"), messages=told(args))["args"]
+    assert made["sheets"][0]["rows"][0] == [{"kind": "text", "text": "new"}]
+
+
+def test_a_block_that_still_shows_something_stays():
+    args = plan()
+    args["sheets"][1]["rows"].append([{"kind": "chart", "chart": "bar", "table": "T", "series": ["a"]}])
+    made = whole(fix("Sheet 2 row 3 place 1, series 1", None), fix("Sheet 1 row 2 place 1, items 1 text", None), messages=told(args))["args"]
+    assert made["sheets"][1]["rows"][2] == [{"kind": "chart", "chart": "bar", "table": "T"}]
+    assert made["sheets"][0]["rows"][1][0]["items"][0] == {"title": CLAIM}
+
+
+def test_a_sheet_with_nothing_left_is_named_at_once():
+    args = plan()
+    del args["sheets"][0]["rows"][1]
+    said = why(fix("Sheet 1 row 1 place 1, text", None), messages=told(args))
+    assert "Sheet 1 would have nothing left" in said and "Sheet 2" not in said
+    both = why(fix("Sheet 1", None), fix("Sheet 2", None))
+    assert "No sheet would be left" in both
+
+
+def test_an_empty_change_is_named_at_once():
+    args = {"filename": "a.xlsx", "changes": [{"action": "insert_block", "number": 2, "row": 1, "block": {"kind": "text", "text": CLAIM}}]}
+    messages = [asks(call(REVISE, "c1", **args)), refusal("Nothing was changed. These sentences x")]
+    assert "Change 1 block would have nothing left" in why(fix("Change 1 block text", None), messages=messages)
+
+
 def test_a_field_that_the_refusal_calls_missing():
     args = plan()
     del args["sheets"][0]["title"]

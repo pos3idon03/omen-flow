@@ -154,6 +154,29 @@ ALTER TABLE public.prompts ADD COLUMN IF NOT EXISTS examples text NOT NULL DEFAU
 
 CREATE INDEX IF NOT EXISTS idx_prompts_source ON public.prompts(source);
 
+-- 1h. skills (migration 091)
+CREATE TABLE IF NOT EXISTS public.skills (
+    id          uuid PRIMARY KEY,
+    name        text NOT NULL CONSTRAINT skills_name_key UNIQUE,
+    description text NOT NULL,
+    body        text NOT NULL DEFAULT '',
+    header      jsonb NOT NULL DEFAULT '{}',
+    files       jsonb NOT NULL DEFAULT '{}',
+    has_scripts boolean NOT NULL DEFAULT false,
+    source      text NOT NULL CONSTRAINT skills_source_check CHECK (source IN ('editor', 'upload', 'github')),
+    source_url  text,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz
+);
+
+-- Only the backend reads and writes skills: it reaches the database as service_role, which bypasses RLS.
+-- The default privileges of the local database grant anon and authenticated everything on a new table,
+-- so take that back, as 080 does. RLS without policies is the second lock.
+ALTER TABLE public.skills ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.skills FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.skills TO service_role;
+
 -- ============================================================
 -- 2. Chat tables
 -- ============================================================

@@ -77,7 +77,7 @@ class FirstAttempt:
 
     request_text: str
     workflow_id: str
-    tool_instructions: list[str]
+    tool_metadata: list[dict[str, Any]]  # a deep agent may get their manuals as skill files
     transcript: list[Any]  # what was said before a pause
     asked: list[Any]  # what a deep agent had asked when it paused, with the answers
 
@@ -218,7 +218,7 @@ async def _deep_agent(messages: list[Any], work: AgentWork, first: FirstAttempt 
             "workflow_id": first.workflow_id,
             "org_id": "default",
             "user_message": text_to_search_with(first.request_text, work.settings.pii_guard_config),
-            "tool_instructions": first.tool_instructions,
+            "tool_metadata": first.tool_metadata,
         }
     else:
         # No pause after the judge: it is asked again when the node continues, and may decide otherwise.

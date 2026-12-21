@@ -131,7 +131,8 @@ async def test_a_bot_without_a_model_but_with_workflows_says_it_needs_one(fake_d
     {"skills": ["tool-0", "tool-mail"]},
     {"skill_approval_configs": {"tool-0": {"enabled": True}}},
     {"execution_mode": "crew"},
-], ids=["another tool", "a reviewer", "other agents"])
+    {"library_skills": ["00000000-0000-0000-0000-0000000000a1"]},
+], ids=["another tool", "a reviewer", "other agents", "a skill"])
 async def test_a_general_assistant_with_more_reach_is_not_used(fake_db, sent, assistant, workflows, change):
     """Nobody signed in to a bot: it gets only the tools that the General Assistant was seeded with."""
     fake_db.seed("tools", {"id": "tool-mail", "name": "mail", "source_tool": "gmail_send"})

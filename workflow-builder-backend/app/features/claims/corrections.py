@@ -19,6 +19,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
 
+from app.features.claims.plans import NO_TEXT
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import not_allowed, outcome_of
 
@@ -45,6 +46,9 @@ _HOLD_MORE = frozenset({"sheets", "slides", "changes", "theme"})  # the argument
 _LISTS = {"sheets": "sheet", "slides": "slide", "changes": "change"}  # never replaced as a whole
 # What the service says of a slide beside its number: its type, and the change that it comes from.
 _OF_A_SLIDE = re.compile(r"^(slide \d+) \([\w -]*\)(?:, (change \d+ slide)\b)?", re.IGNORECASE)
+# What only dresses a block or names it: without a text, a list or a table beside it nothing is shown.
+_OF_A_BLOCK = NO_TEXT - {"image_path"} | {"title", "note", "name", "columns", "labels", "caption", "source"}
+_OF_A_PART = _OF_A_BLOCK | {"subtitle", "notes", "theme"}
 _MOST_CORRECTIONS = 100  # in a call. A refusal names at most 40 problems
 _MOST_WORK = 100_000  # entries of the plan that are looked at for one call, far less than a second. The largest workbook takes a third
 _LONGEST_PLACE = 200  # characters
@@ -192,12 +196,39 @@ def _corrected(arguments: dict[str, Any], changes: list[Any], answer: str) -> tu
     for path, value in found.items():
         if value is not None and not _is_several(path, value):
             _set(whole, path, value)
+    parts, touched = _parts(whole), set()
     for path in sorted((path for path, value in found.items() if value is None or _is_several(path, value)), reverse=True):
         if found[path] is None:  # the last first: numbers move
+            touched.add(id(_at(whole, path[:-1])))
             _remove(whole, path)
         else:
             whole["slides"][path[1]:path[1] + 1] = _read(found[path])
-    return whole, []
+    for name, part, frame in parts if touched else ():
+        if _without_what_is_empty(part, touched) and frame.issuperset(part):
+            wrong.append(f'{name} would have nothing left to show. Give it something new, or remove all of it with "value": null.')
+    wrong += [f"No {one} would be left." for key, one in _LISTS.items() if whole.get(key) == [] != arguments[key]]
+    return (arguments, wrong) if wrong else (whole, [])
+
+
+def _parts(whole: dict[str, Any]) -> list[tuple[str, dict[str, Any], frozenset[str]]]:
+    """The sheets or slides, as a place calls them, and what each can have without showing anything. Those of changes too."""
+    found = [(f"{one.capitalize()} {at}", part, _OF_A_PART) for key, one in _LISTS.items() if key != "changes"
+             for at, part in enumerate(whole.get(key) if isinstance(whole.get(key), list) else (), 1)]
+    for at, change in enumerate(whole.get("changes") if isinstance(whole.get("changes"), list) else (), 1):
+        found += [(f"Change {at} {key}", change[key], frame) for key, frame in (
+            ("sheet", _OF_A_PART), ("slide", _OF_A_PART), ("block", _OF_A_BLOCK)) if isinstance(change, dict) and key in change]
+    return [one for one in found if isinstance(one[1], dict)]
+
+
+def _without_what_is_empty(value: Any, touched: set[int]) -> bool:
+    """Takes out each list and object in it of which the corrections left nothing. Whether one was, or a block lost its text."""
+    lost = False
+    for key, inner in reversed(list(value.items() if isinstance(value, dict) else enumerate(value))):
+        if isinstance(inner, (dict, list)) and (_without_what_is_empty(inner, touched) or id(inner) in touched) and (
+                not inner or isinstance(inner, dict) and _OF_A_BLOCK.issuperset(inner) and "kind" in inner):
+            del value[key]
+            lost = True
+    return lost or id(value) in touched and isinstance(value, dict) and "kind" in value
 
 
 def _paths(arguments: dict[str, Any], place: str, work: "_Work") -> set[Path]:
@@ -314,8 +345,6 @@ def _remove(whole: dict[str, Any], path: Path) -> None:
         holder[key] = "-" if isinstance(holder, list) and {"slides", "slide"} & {*path} else None
         return
     del holder[key]
-    if len(path) > 2 and path[-3] == "rows" and not holder:  # a row of a sheet that has no block left
-        del _at(whole, path[:-2])[path[-2]]
 
 
 def _read(value: Any) -> Any:

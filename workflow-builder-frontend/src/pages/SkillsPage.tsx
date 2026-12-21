@@ -1,0 +1,182 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Edit2, Trash2, Loader2, Download, Eye } from 'lucide-react';
+import { useCanBuild } from '../hooks/useRole';
+import { useSkillStore } from '../stores/skillStore';
+import { useUIStore } from '../stores/uiStore';
+import TopBar from '../components/layout/TopBar';
+import Button from '../components/shared/Button';
+import SearchInput from '../components/shared/SearchInput';
+import SortableHeader from '../components/shared/SortableHeader';
+import AddSkillModal from '../components/skills/AddSkillModal';
+import SkillEditorModal from '../components/skills/SkillEditorModal';
+import { useTableSort } from '../hooks/useTableSort';
+import * as skillApi from '../api/skills';
+import type { SkillResponse, SkillSummary } from '../types/skill';
+
+const SOURCE_LABELS: Record<SkillSummary['source'], string> = {
+  editor: 'Editor',
+  upload: 'Upload',
+  github: 'GitHub',
+};
+
+function Source({ skill }: { skill: SkillSummary }) {
+  const label = SOURCE_LABELS[skill.source] ?? skill.source;
+  if (skill.source === 'github' && skill.source_url?.startsWith('https://github.com/')) {
+    return (
+      <a href={skill.source_url} target="_blank" rel="noopener noreferrer" className="text-spotify-green hover:underline">
+        {label}
+      </a>
+    );
+  }
+  return <span>{label}</span>;
+}
+
+export default function SkillsPage() {
+  const skills = useSkillStore((s) => s.skills);
+  const loading = useSkillStore((s) => s.loading);
+  const fetchSkills = useSkillStore((s) => s.fetchSkills);
+  const keep = useSkillStore((s) => s.keep);
+  const deleteSkill = useSkillStore((s) => s.deleteSkill);
+  const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
+
+  const [search, setSearch] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchSkills();
+  }, [fetchSkills]);
+
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    if (!q) return skills;
+    return skills.filter((s) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q));
+  }, [skills, search]);
+
+  const { sortedItems, sortKey, sortDirection, onSort } = useTableSort<SkillSummary>({
+    items: filtered,
+    defaultSortKey: 'name',
+    defaultDirection: 'asc',
+  });
+
+  const saved = (message: string) => (skill: SkillResponse) => {
+    keep(skill);
+    addToast(message, 'success');
+    for (const warning of skill.warnings) addToast(warning, 'info');
+  };
+
+  const handleDelete = async (skill: SkillSummary) => {
+    if (!confirm(`Delete the skill "${skill.name}"? Agents that use it will go on without it.`)) return;
+    try {
+      await deleteSkill(skill.id);
+      addToast('Skill deleted', 'success');
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+    }
+  };
+
+  const handleExport = async (skill: SkillSummary) => {
+    try {
+      await skillApi.exportSkill(skill.id, skill.name);
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+    }
+  };
+
+  return (
+    <>
+      <TopBar title="Skills">
+        {canBuild && <Button onClick={() => setAdding(true)}><Plus size={16} /> Add skill</Button>}
+      </TopBar>
+
+      <div className="flex-1 overflow-y-auto p-4 md:p-6">
+        <p className="text-sm text-spotify-silver mb-4 max-w-3xl">
+          A skill is a set of instructions for one kind of task, in the SKILL.md format. Agents read a skill when
+          their task calls for it, and the planner can give a step skills it needs. A skill gives no tools.
+        </p>
+        <div className="mb-4">
+          <SearchInput value={search} onChange={setSearch} placeholder="Search skills..." />
+        </div>
+
+        {loading && skills.length === 0 && (
+          <div className="flex items-center justify-center h-64">
+            <Loader2 className="animate-spin text-spotify-green" size={32} />
+          </div>
+        )}
+
+        {skills.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="table-cards w-full text-sm text-left">
+              <thead>
+                <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+                  <SortableHeader label="Name" sortKey="name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <SortableHeader label="Description" sortKey="description" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <SortableHeader label="Source" sortKey="source" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <th className="py-3 px-4">Names tools</th>
+                  <th className="py-3 px-4">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedItems.map((s) => (
+                  <tr key={s.id} className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors">
+                    <td className="py-3 px-4 text-spotify-white font-medium font-mono">
+                      {s.name}
+                      {s.has_scripts && (
+                        <span
+                          className="ml-2 rounded bg-yellow-500/15 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-yellow-400"
+                          title="It holds scripts. They are kept as text, and agents do not run them."
+                        >
+                          Scripts
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-spotify-silver max-w-[360px]">
+                      <span className="line-clamp-2">{s.description}</span>
+                    </td>
+                    <td className="py-3 px-4 text-spotify-silver"><Source skill={s} /></td>
+                    <td className="py-3 px-4">
+                      <div className="flex flex-wrap gap-1 max-w-[220px]">
+                        {s.required_tools.map((t) => (
+                          <span key={t} className="rounded bg-spotify-gray px-1.5 py-0.5 font-mono text-[11px] text-spotify-silver">{t}</span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex gap-2">
+                        {canBuild ? (
+                          <Button size="sm" variant="ghost" onClick={() => setOpenId(s.id)} title="Edit skill"><Edit2 size={12} /></Button>
+                        ) : (
+                          <Button size="sm" variant="ghost" onClick={() => setOpenId(s.id)} title="View skill"><Eye size={12} /></Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => handleExport(s)} title="Export skill"><Download size={12} /></Button>
+                        {canBuild && (
+                          <Button size="sm" variant="ghost" onClick={() => handleDelete(s)} title="Delete skill"><Trash2 size={12} /></Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!loading && skills.length === 0 && (
+          <div className="flex flex-col items-center justify-center h-64">
+            <p className="text-spotify-silver mb-4">No skills in the library yet.</p>
+            {canBuild && <Button onClick={() => setAdding(true)}><Plus size={16} /> Add skill</Button>}
+          </div>
+        )}
+      </div>
+
+      <AddSkillModal open={adding} onClose={() => setAdding(false)} onAdded={saved('Skill added')} />
+      <SkillEditorModal
+        skillId={openId}
+        readOnly={!canBuild}
+        onClose={() => setOpenId(null)}
+        onSaved={saved('Skill updated')}
+      />
+    </>
+  );
+}

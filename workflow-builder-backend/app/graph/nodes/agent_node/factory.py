@@ -28,6 +28,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from app.features.claims.check import add_to_material, material_of_run
+from app.features.skills.for_agents import READ_SKILL
 from app.features.workflow.agent_text import is_failed_text, is_incomplete, links_left_out, not_made, said_by_agent
 from app.features.workflow.live_status import agent_at_work, tell
 from app.features.workflow.llm_provider import fallback_models, model_in_use
@@ -253,7 +254,8 @@ async def _work_on(
         settings=settings, own=agent.tools, model=agent.model, bound=agent.bound, rag_runtime=agent.rag_runtime,
     )
     needs_tools = settings.execution_mode not in WITHOUT_TOOLS
-    if agent.tools.missing and needs_tools and not tools.tool_map and not asked:
+    # Skills are no tools to work with: with only them, the agent would claim what it cannot do.
+    if agent.tools.missing and needs_tools and not set(tools.tool_map) - {READ_SKILL} and not asked:
         return {"result": no_tools_result([name for _, name in agent.tools.missing], transcript, given.count, settings)}
 
     messages = given.messages
@@ -370,7 +372,7 @@ async def _first_attempt(
     first = FirstAttempt(
         request_text=request_text,
         workflow_id=state.get("workflow_id", ""),
-        tool_instructions=agent.tools.instructions,
+        tool_metadata=agent.tools.metadata,
         transcript=transcript,
         asked=asked,
     )

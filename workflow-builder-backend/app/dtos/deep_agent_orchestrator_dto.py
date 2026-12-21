@@ -71,6 +71,13 @@ class DeepAgentStepTool(BaseModel):
     name: str = Field("", description="Tool name, for display only", examples=["PowerPoint"])
 
 
+class DeepAgentStepSkill(BaseModel):
+    """An extra skill that a step gives its agent."""
+
+    id: str = Field(..., description="UUID of the skill. Only this counts")
+    name: str = Field("", description="Skill name, for display only", examples=["polite-mail"])
+
+
 class DeepAgentPlanStep(BaseModel):
     """One step in a deep-agent execution plan.
 
@@ -93,6 +100,10 @@ class DeepAgentPlanStep(BaseModel):
     tools: list[DeepAgentStepTool] = Field(
         default_factory=list,
         description="Extra tools for this step only, without those that the agent has already",
+    )
+    skills: list[DeepAgentStepSkill] = Field(
+        default_factory=list,
+        description="Extra skills for this step only, without those that the agent has already",
     )
 
     @field_validator("expected_input", mode="before")

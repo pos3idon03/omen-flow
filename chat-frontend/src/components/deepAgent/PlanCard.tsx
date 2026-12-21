@@ -14,10 +14,10 @@ function safeString(value: unknown): string {
   }
 }
 
-/** A tool without a name is shown too: it is approved with the plan. */
-function toolNames(tools: unknown): string {
-  if (!Array.isArray(tools)) return '';
-  return tools.map((t) => safeString(t?.name || t?.id || t)).filter(Boolean).join(', ');
+/** A tool or skill without a name is shown too: it is approved with the plan. */
+function namesOf(items: unknown): string {
+  if (!Array.isArray(items)) return '';
+  return items.map((t) => safeString(t?.name || t?.id || t)).filter(Boolean).join(', ');
 }
 
 interface PlanCardProps {
@@ -122,9 +122,14 @@ export default function PlanCard({ plan, isNewest, number = 0 }: PlanCardProps) 
                       Input: {safeString(step.expected_input)}
                     </p>
                   )}
-                  {toolNames(step.tools) && (
+                  {namesOf(step.tools) && (
                     <p className="text-xs text-spotify-silver mt-1 break-words">
-                      <span className="font-medium">Extra tools:</span> {toolNames(step.tools)}
+                      <span className="font-medium">Extra tools:</span> {namesOf(step.tools)}
+                    </p>
+                  )}
+                  {namesOf(step.skills) && (
+                    <p className="text-xs text-spotify-silver mt-1 break-words">
+                      <span className="font-medium">Extra skills:</span> {namesOf(step.skills)}
                     </p>
                   )}
                 </div>

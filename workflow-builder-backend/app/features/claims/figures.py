@@ -11,8 +11,9 @@ import itertools
 import math
 import re
 from bisect import bisect_left
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 # In "Q3 175,529" the 3 belongs to the Q.
@@ -20,6 +21,7 @@ _NUMBER = re.compile(r"(?:(?<![^\W\d_])|(?!\d{1,3}[ \u00a0\u202f]))\d{1,3}(?:[.,
 _DATE = re.compile(r"\b\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})\b|\b\d{4}-\d{2}-\d{2}\b")
 # What makes a figure of a small number: "3 steps" is none, "3%" and "3 million" are.
 _PERCENT = re.compile(r"\s?(?:%|percent\b|per cent\b|τοις εκατό\b)", re.IGNORECASE)
+_TO_A_PERCENT = re.compile(rf"\s?[–—-]\s?\d+(?:[.,]\d+)?{_PERCENT.pattern}", re.IGNORECASE)  # the first of "23.9-24.1%"
 _UNIT_AFTER = re.compile(
     r"\s?(?:[%€$£¥]|(?:percent|per cent|τοις εκατό|k|m|bn|mio|mln|mrd|εκ)\b|milli|billi|thousand|trilli|χιλ|εκατ|δισ|τρισ)",
     re.IGNORECASE,
@@ -59,6 +61,7 @@ class Sentence:
     is_data: bool = False  # a single number, such as a value of a chart
     from_file: bool = False  # its figures can come from a file of the user, which is not in the material
     unit: str = ""  # of a single number, where the plan says it beside the number
+    in_row: bool = False  # a cell of a table, whose ``group`` is its row: it may be worked out from the others there
 
 
 Reading = tuple[float, int]  # the value, and how many decimals it was written with
@@ -80,7 +83,7 @@ def _readings(written: str) -> list[Reading]:
     return [(float(digits), 0), as_decimal] if last == 3 else [as_decimal]
 
 
-def _values(text: str) -> list[float]:
+def values(text: str) -> list[float]:
     return [value for found in _NUMBER.finditer(text) for value, _ in _readings(found[0])]
 
 
@@ -96,7 +99,7 @@ def _figures(text: str) -> Iterator[tuple[re.Match[str], _Figure]]:
     for found in _NUMBER.finditer(text):
         if not re.search(r"[^\W\d_]-?$", text[max(0, found.start() - 2):found.start()]):  # Q3, COVID-19
             yield found, _Figure(
-                found[0], _readings(found[0]), bool(_PERCENT.match(text, found.end())), bool(_THOUSANDS.match(text, found.end())),
+                found[0], _readings(found[0]), bool(_PERCENT.match(text, found.end()) or _TO_A_PERCENT.match(text, found.end())), bool(_THOUSANDS.match(text, found.end())),
             )
 
 
@@ -118,9 +121,11 @@ def _is_count(found: re.Match[str]) -> bool:
 
 def _to_check(sentence: Sentence) -> Iterator[_Figure]:
     text = sentence.text if sentence.is_data else _DATE.sub(" ", sentence.text)
+    # A small number in a cell can be calculated with, also when it is written as a text.
+    is_number = sentence.is_data or sentence.in_row and value_and_unit(text) is not None
     for found, figure in _figures(text):
-        if sentence.is_data or _has_unit(text, found) or not _is_count(found):
-            yield figure
+        if is_number or _has_unit(text, found) or not _is_count(found):
+            yield replace(figure, is_share=True) if sentence.in_row and sentence.unit == "%" else figure
 
 
 class _Given:
@@ -591,23 +596,47 @@ def _digits(figure: _Figure) -> int:
     return len(re.sub(r"\D", "", figure.written).lstrip("0"))
 
 
+def rates(text: str) -> set[float]:
+    """The percentages that it names, such as that of a tax. None when there are many, as one of them would fit."""
+    found = {figure.readings[-1][0] / 100 for _, figure in _figures(text) if figure.is_share}
+    return found if len(found) <= _MOST_RATES else set()
+
+
+def stand_in(sentences: Iterable[Sentence], material: str) -> tuple[dict[int, set[float]], Counter[float]]:
+    """The figures of the material that each sentence has, by its place, also rounded, and how often each stands there. Not those that
+    stand nearly everywhere: short ones, and years."""
+    times = Counter(values(material))
+    ordered = sorted(times)
+    found: dict[int, set[float]] = {}
+    for at, sentence in enumerate(sentences):
+        for figure in _to_check(sentence):
+            value = figure.readings[0][0]
+            if _digits(figure) >= _ENOUGH_DIGITS and value != 100 and not is_year(value):
+                for reading, decimals in figure.readings:
+                    room = 0.5 * 10 ** -decimals * (1 + 1e-9)
+                    first = bisect_left(ordered, reading - room)
+                    fit = itertools.takewhile(lambda one: one <= reading + room, ordered[first:first + _MOST_RESULTS])
+                    found.setdefault(at, set()).update(fit)
+    return found, times
+
+
 def not_given(
     sentences: list[Sentence], material: str, today: date | None = None, worked_out: Iterable[str] = (),
-    messages: Iterable[str] = (),
+    messages: Iterable[str] = (), own: Iterable[Iterable[float]] = (),
 ) -> tuple[dict[int, str], set[int]]:
     """The sentences with a figure that the material does not have: their place in the list, and the figure. And those with
     a short one that may be a result, which somebody has to judge.
 
     ``worked_out`` are the parts of the material that hold values which a program worked out from a file, and ``messages``
-    those that the user wrote."""
+    those that the user wrote. ``own`` are the rows of the document's own tables, when the material supports these."""
     today = today or date.today()
-    given = _Given([*_values(material), 100, today.day, today.month, today.year, today.year + 1])
+    given = _Given([*values(material), 100, today.day, today.month, today.year, today.year + 1])
     left: dict[int, list[_Figure]] = {}  # the figures that have no support yet
     beside: dict[int, set[tuple[float, bool | None]]] = {}  # the given figures of each group
     for at, sentence in enumerate(sentences):
         for figure in () if sentence.from_file else _to_check(sentence):
             if given.has(figure.readings, _SCALES):
-                beside.setdefault(sentence.group, set()).add((figure.readings[0][0], None if sentence.is_data else figure.is_share))
+                beside.setdefault(sentence.group, set()).add((figure.readings[0][0], figure.is_share or (None if sentence.is_data and not sentence.in_row else False)))
             else:
                 left.setdefault(at, []).append(figure)
     if not left:
@@ -617,6 +646,8 @@ def not_given(
         ((figure.readings[0][0], figure.is_share) for _, figure in _figures(_DATE.sub(" ", line))) for line in material.splitlines()
     )
     calculated = _Calculated(material.splitlines(), messages)
+    own = [[(value, None) for value in row] for row in own]
+    in_tables, from_rows = _Given(value for row in own for value, _ in row), _Results(own)
     doubtful: set[int] = set()
     for at, open_ones in list(left.items()):
         is_data = sentences[at].is_data
@@ -626,7 +657,12 @@ def not_given(
             # A value of a chart has to stand in the material itself, or follow from a file or such a calculation.
             if not is_data and (from_lines.have(figure) or from_group.have(figure)):
                 continue
-            if from_files.have(figure, is_data=is_data) or calculated.have(figure, is_data=is_data):
+            if sentences[at].in_row and from_group.have(figure):
+                continue
+            if not is_data and (from_rows.have(figure) or not (figure.is_share or figure.in_thousands) and in_tables.has(figure.readings)):
+                if _digits(figure) < _ENOUGH_DIGITS:
+                    doubtful.add(at)
+            elif from_files.have(figure, is_data=is_data) or calculated.have(figure, is_data=is_data):
                 if _digits(figure) < _ENOUGH_DIGITS:
                     doubtful.add(at)
             elif calculated.may_have(figure):

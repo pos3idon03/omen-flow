@@ -11,6 +11,7 @@ import LLMConfigsPage from './pages/LLMConfigsPage';
 import LLMVendorsPage from './pages/LLMVendorsPage';
 import ToolsPage from './pages/ToolsPage';
 import PromptsPage from './pages/PromptsPage';
+import SkillsPage from './pages/SkillsPage';
 import ObservabilityPage from './pages/ObservabilityPage';
 import RAGPage from './pages/RAGPage';
 import RAGDetailPage from './pages/RAGDetailPage';
@@ -60,6 +61,7 @@ export default function App() {
             <Route path="/oauth/callback" element={<OAuthCallbackPage />} />
             <Route path="/approvals" element={<ApprovalsPage />} />
             <Route path="/prompts" element={<PromptsPage />} />
+            <Route path="/skills" element={<SkillsPage />} />
             <Route path="/observability" element={<ObservabilityPage />} />
             <Route path="/observability/workflows/:workflowId" element={<WorkflowRunDetailPage />} />
             <Route path="/observability/agents/:agentName" element={<AgentDetailPage />} />

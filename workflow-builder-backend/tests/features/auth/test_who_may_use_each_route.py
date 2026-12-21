@@ -55,6 +55,9 @@ TABLE = {
         POST /attachments/refresh-url
         GET /prompts
         GET /prompts/{prompt_id}
+        GET /skills
+        GET /skills/{skill_id}
+        GET /skills/{skill_id}/export
         POST /chat/generate-title
         GET /rag
         GET /rag/{store_id}
@@ -187,6 +190,7 @@ TABLE = {
         DELETE /tools/{tool_id}
         POST /tools/{tool_id}/instructions/mcp-tools/invoke
         POST /tools/{tool_id}/instructions/prettify
+        POST /tools/{tool_id}/instructions/draft
         POST /tools/{tool_id}/playground
         POST /code-steps/generate
         POST /code-steps/test
@@ -200,6 +204,12 @@ TABLE = {
         POST /prompts
         PUT /prompts/{prompt_id}
         DELETE /prompts/{prompt_id}
+        POST /skills
+        POST /skills/upload
+        POST /skills/import
+        POST /skills/draft
+        PUT /skills/{skill_id}
+        DELETE /skills/{skill_id}
         POST /rag
         PUT /rag/{store_id}
         DELETE /rag/{store_id}

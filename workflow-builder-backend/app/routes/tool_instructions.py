@@ -17,6 +17,7 @@ from app.features.tools.tool_instructions import (
     get_tool_schema,
     invoke_mcp_tool,
     list_mcp_tools,
+    notes_from_the_tools,
     prettify_instructions,
     what_went_wrong,
 )
@@ -96,3 +97,23 @@ async def prettify_endpoint(tool_id: str, request: PrettifyRequest):
     except Exception as e:
         logger.error("Prettify failed for tool %s: %s", tool_id, type(e).__name__)
         raise HTTPException(status_code=500, detail=text_for_people(e))
+
+
+@router.post(
+    "/{tool_id}/instructions/draft",
+    response_model=PrettifyResponse,
+    dependencies=[Depends(require_builder_dep)],
+)
+async def draft_endpoint(tool_id: str):
+    """Draft the instructions from the tools the MCP server offers. Nothing is saved: the builder reviews it."""
+    try:
+        notes = await notes_from_the_tools(tool_id)
+    except Exception as e:
+        raise _refused(tool_id, e) from None
+    try:
+        return PrettifyResponse(formatted_text=await prettify_instructions(notes, []))
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=text_for_people(e)) from None
+    except Exception as e:
+        logger.error("Draft of the instructions failed for tool %s: %s", tool_id, type(e).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(e)) from None
