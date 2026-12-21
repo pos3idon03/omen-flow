@@ -30,6 +30,7 @@ import JobPositionsPage from './pages/JobPositionsPage';
 import JobPositionEditorPage from './pages/JobPositionEditorPage';
 import LLMComparePage from './pages/LLMComparePage';
 import AgentDetailPage from './pages/AgentDetailPage';
+import OAuthCallbackPage from './pages/OAuthCallbackPage';
 
 export default function App() {
   return (
@@ -56,6 +57,7 @@ export default function App() {
             <Route path="/llm-vendors" element={<LLMVendorsPage />} />
             <Route path="/tools" element={<ToolsPage />} />
             <Route path="/tools/:id/instructions" element={<ToolInstructionsPage />} />
+            <Route path="/oauth/callback" element={<OAuthCallbackPage />} />
             <Route path="/approvals" element={<ApprovalsPage />} />
             <Route path="/prompts" element={<PromptsPage />} />
             <Route path="/observability" element={<ObservabilityPage />} />

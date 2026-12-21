@@ -152,7 +152,7 @@ export default function DashboardPage() {
   const handleScheduleSave = async (data: UpsertScheduleRequest) => {
     if (!scheduleTarget) return;
     try {
-      await scheduleApi.upsertSchedule(scheduleTarget.id, data);
+      setScheduleForTarget(await scheduleApi.upsertSchedule(scheduleTarget.id, data));
       await fetchWorkflows();
       addToast('Schedule saved', 'success');
     } catch (err) {

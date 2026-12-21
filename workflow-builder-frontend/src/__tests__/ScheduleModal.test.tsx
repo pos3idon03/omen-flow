@@ -229,4 +229,30 @@ describe('ScheduleModal', () => {
       }));
     });
   });
+
+  describe('the accounts a scheduled run uses', () => {
+    it('names whose connected accounts it runs with', () => {
+      render(<ScheduleModal {...defaultProps} currentSchedule={makeSchedule({ runs_as: 'ana@example.com' })} />);
+      expect(screen.getByText('Runs with the connected accounts of ana@example.com')).toBeInTheDocument();
+    });
+
+    it('says nothing extra without a name or a schedule', () => {
+      const { rerender } = render(<ScheduleModal {...defaultProps} currentSchedule={makeSchedule({ runs_as: null })} />);
+      expect(screen.queryByText(/connected accounts/)).not.toBeInTheDocument();
+      rerender(<ScheduleModal {...defaultProps} />);
+      expect(screen.queryByText(/connected accounts/)).not.toBeInTheDocument();
+    });
+
+    it('warns in words that runs are paused until it is saved again', () => {
+      render(<ScheduleModal {...defaultProps} currentSchedule={makeSchedule({ needs_resave: true })} />);
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'This workflow changed since the schedule was saved, so scheduled runs are paused. Save the schedule to run it with your accounts.',
+      );
+    });
+
+    it('does not warn when nothing changed', () => {
+      render(<ScheduleModal {...defaultProps} currentSchedule={makeSchedule({ needs_resave: false })} />);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
 });
