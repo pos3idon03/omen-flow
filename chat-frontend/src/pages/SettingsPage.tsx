@@ -4,6 +4,7 @@ import { useUIStore } from '../stores/uiStore';
 import SettingsSidebar, { MobileSettingsTabs, type SettingsSection } from '../components/settings/SettingsSidebar';
 import ProfileSection from '../components/settings/ProfileSection';
 import ConnectedAccounts from '../components/settings/ConnectedAccounts';
+import ToolAccounts from '../components/settings/ToolAccounts';
 import ChangePasswordForm from '../components/settings/ChangePasswordForm';
 import TwoFactorSection from '../components/settings/TwoFactorSection';
 
@@ -16,7 +17,7 @@ const SECTION_TITLES: Record<SettingsSection, string> = {
 
 const SECTION_DESCRIPTIONS: Record<SettingsSection, string> = {
   profile: 'Change your display name, choose an avatar, or upload a photo',
-  accounts: 'Write to your workflows from Telegram or Slack, through a bot of your own',
+  accounts: 'Connect your accounts for tools, and write to your workflows from Telegram or Slack through a bot of your own',
   password: 'Update your account password',
   '2fa': 'Secure your account with an authenticator app',
 };
@@ -26,7 +27,12 @@ function SectionContent({ section }: { section: SettingsSection }) {
     case 'profile':
       return <ProfileSection />;
     case 'accounts':
-      return <ConnectedAccounts />;
+      return (
+        <div className="space-y-8">
+          <ToolAccounts />
+          <ConnectedAccounts />
+        </div>
+      );
     case 'password':
       return <ChangePasswordForm />;
     case '2fa':

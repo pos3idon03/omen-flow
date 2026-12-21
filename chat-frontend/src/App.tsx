@@ -12,6 +12,7 @@ import PositionChatPage from './pages/PositionChatPage';
 import ApprovalsPage from './pages/ApprovalsPage';
 import SettingsPage from './pages/SettingsPage';
 import DeepAgentPage from './pages/DeepAgentPage';
+import OAuthCallbackPage from './pages/OAuthCallbackPage';
 import { useUIStore } from './stores/uiStore';
 
 export default function App() {
@@ -36,6 +37,7 @@ export default function App() {
             <Route path="/approvals" element={<ApprovalsPage />} />
             <Route path="/deep-agent/:conversationId?" element={<DeepAgentPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/oauth/callback" element={<OAuthCallbackPage />} />
           </Route>
         </Route>
       </Routes>
