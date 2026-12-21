@@ -77,7 +77,7 @@ def what_the_sandbox_has() -> str:
     """For the model. The packages are those of sandbox-service/Dockerfile.sandbox."""
     return (
         "The sandbox has bash, curl, wget, jq and Python 3.12 with these packages: "
-        "pandas, openpyxl, XlsxWriter, matplotlib, numpy, scipy, python-docx and pypdf. "
+        "pandas, openpyxl, XlsxWriter, matplotlib, numpy, scipy, python-docx, pypdf and yfinance. "
     ) + (
         "It can reach the internet. Only /workspace and /tmp can be written, so install a further package with "
         "`pip install --target /workspace/lib NAME` and run Python with `PYTHONPATH=/workspace/lib`. "
