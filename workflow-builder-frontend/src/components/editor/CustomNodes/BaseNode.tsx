@@ -3,59 +3,29 @@ import { Handle, Position } from '@xyflow/react';
 import type { NodeType } from '../../../types/node';
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '../../../types/node';
 
-const SOURCE_HANDLE_STYLE = '!w-3 !h-3 !border-2 !border-green-500 !bg-spotify-node-bg';
-const TARGET_HANDLE_STYLE = '!w-3 !h-3 !border-2 !border-spotify-gray !bg-spotify-node-bg';
+const SOURCE_HANDLE_STYLE = '!w-3 !h-3 !border-2 !bg-spotify-node-bg';
+const TARGET_HANDLE_STYLE = '!w-3 !h-3 !border-2 !border-spotify-line !bg-spotify-node-bg';
 
-interface HandleDef {
-  type: 'source' | 'target';
+export interface SourceHandle {
   position: Position;
   id: string;
+  label?: string;
   style?: React.CSSProperties;
+  className?: string;
+  connectable?: boolean;
 }
 
-const SUPERVISOR_HANDLES: HandleDef[] = [
-  { type: 'target', position: Position.Top, id: 'target-top' },
-  { type: 'source', position: Position.Bottom, id: 'source-bottom', style: { left: '35%' } },
-  { type: 'target', position: Position.Bottom, id: 'target-bottom', style: { left: '65%' } },
+/** Arrows come in at the top or a side, and leave at the bottom or the right. */
+const TARGETS = [
+  { position: Position.Top, id: 'target-top' },
+  { position: Position.Left, id: 'target-left' },
+  { position: Position.Right, id: 'target-right', style: { top: '30%' } },
 ];
 
-const AGENT_HUMAN_HANDLES: HandleDef[] = [
-  { type: 'target', position: Position.Left, id: 'target-left' },
-  { type: 'source', position: Position.Right, id: 'source-right' },
-  { type: 'target', position: Position.Top, id: 'target-top', style: { left: '35%' } },
-  { type: 'source', position: Position.Top, id: 'source-top', style: { left: '65%' } },
-  { type: 'target', position: Position.Bottom, id: 'target-bottom', style: { left: '35%' } },
-  { type: 'source', position: Position.Bottom, id: 'source-bottom', style: { left: '65%' } },
+const SOURCES: SourceHandle[] = [
+  { position: Position.Bottom, id: 'source-bottom' },
+  { position: Position.Right, id: 'source-right', style: { top: '70%' } },
 ];
-
-const RAG_HANDLES: HandleDef[] = [
-  { type: 'target', position: Position.Top, id: 'target-top', style: { left: '35%' } },
-  { type: 'source', position: Position.Top, id: 'source-top', style: { left: '65%' } },
-];
-
-const ALL_HANDLES: HandleDef[] = [
-  { type: 'target', position: Position.Top, id: 'target-top' },
-  { type: 'source', position: Position.Top, id: 'source-top' },
-  { type: 'source', position: Position.Left, id: 'source-left' },
-  { type: 'target', position: Position.Left, id: 'target-left' },
-  { type: 'source', position: Position.Right, id: 'source-right' },
-  { type: 'target', position: Position.Right, id: 'target-right' },
-  { type: 'source', position: Position.Bottom, id: 'source-bottom' },
-  { type: 'target', position: Position.Bottom, id: 'target-bottom' },
-];
-
-const VERTICAL_FLOW_HANDLES: HandleDef[] = [
-  { type: 'target', position: Position.Top, id: 'target-top' },
-  { type: 'source', position: Position.Bottom, id: 'source-bottom' },
-];
-
-const HANDLE_MAP: Partial<Record<NodeType, HandleDef[]>> = {
-  supervisor: SUPERVISOR_HANDLES,
-  agent: AGENT_HUMAN_HANDLES,
-  human: AGENT_HUMAN_HANDLES,
-  rag: RAG_HANDLES,
-  document_ingestion: VERTICAL_FLOW_HANDLES,
-};
 
 interface BaseNodeProps {
   nodeType: NodeType;
@@ -64,6 +34,8 @@ interface BaseNodeProps {
   description?: string;
   selected?: boolean;
   badges?: string[];
+  sources?: SourceHandle[];
+  children?: React.ReactNode;
 }
 
 export default function BaseNode({
@@ -73,21 +45,27 @@ export default function BaseNode({
   description,
   selected,
   badges,
+  sources = SOURCES,
+  children,
 }: BaseNodeProps) {
   const color = NODE_TYPE_COLORS[nodeType];
   const typeLabel = NODE_TYPE_LABELS[nodeType];
-  const handles = HANDLE_MAP[nodeType] ?? ALL_HANDLES;
 
   return (
     <>
-      {handles.map((h) => (
+      {TARGETS.map((h) => (
+        <Handle key={h.id} type="target" position={h.position} id={h.id} style={h.style} className={TARGET_HANDLE_STYLE} />
+      ))}
+      {sources.map((h) => (
         <Handle
           key={h.id}
-          type={h.type}
+          type="source"
           position={h.position}
           id={h.id}
           style={h.style}
-          className={h.type === 'source' ? SOURCE_HANDLE_STYLE : TARGET_HANDLE_STYLE}
+          title={h.label}
+          isConnectable={h.connectable}
+          className={`${SOURCE_HANDLE_STYLE} ${h.className ?? '!border-green-500'}`}
         />
       ))}
       <div
@@ -122,6 +100,7 @@ export default function BaseNode({
             </div>
           )}
         </div>
+        {children}
       </div>
     </>
   );

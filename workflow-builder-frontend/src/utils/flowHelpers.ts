@@ -1,14 +1,16 @@
 import Dagre from '@dagrejs/dagre';
 import { type Node, type Edge, MarkerType } from '@xyflow/react';
-import type { NodeResponse } from '../types/node';
+import type { NodeResponse, RouterConfig, RuleCondition, RuleOperator } from '../types/node';
 import type { EdgeResponse } from '../types/edge';
 import { NODE_TYPE_COLORS } from '../types/node';
 
 const NODE_WIDTH = 250;
 const NODE_HEIGHT = 120;
+const LABEL_LENGTH = 28;
 
-export const EDGE_COLOR_NORMAL = '#22C55E';
-export const EDGE_COLOR_CONDITIONAL = '#EF4444';
+export const EDGE_COLOR_NORMAL = '#6B7280';
+export const EDGE_COLOR_APPROVED = '#16A34A';
+export const EDGE_COLOR_REJECTED = '#DC2626';
 
 function getSavedPosition(
   config: Record<string, unknown>,
@@ -68,79 +70,95 @@ export function apiNodesToFlow(apiNodes: NodeResponse[]): Node[] {
   });
 }
 
-export function apiEdgesToFlow(
-  apiEdges: EdgeResponse[],
-  nodeTypeMap: Map<string, string> = new Map(),
-): Edge[] {
-  return apiEdges.map((e) => {
-    const isConditional = !!e.condition;
-    const color = isConditional ? EDGE_COLOR_CONDITIONAL : EDGE_COLOR_NORMAL;
+export function apiEdgesToFlow(apiEdges: EdgeResponse[]): Edge[] {
+  return apiEdges.map((e) => ({
+    id: e.id,
+    source: e.source_id,
+    target: e.target_id,
+    sourceHandle: e.source_handle,
+    targetHandle: e.target_handle,
+    data: { condition: e.condition },
+  }));
+}
 
-    const sourceType = nodeTypeMap.get(e.source_id);
-    const targetType = nodeTypeMap.get(e.target_id);
+const OPERATOR_SIGNS: Record<RuleOperator, string> = {
+  contains: 'contains',
+  equals: '=',
+  greater_than: '>',
+  less_than: '<',
+};
 
-    const BOTTOM_SOURCE_TYPES = new Set(['start', 'supervisor', 'trigger', 'document_ingestion']);
-    const TOP_SOURCE_TYPES = new Set(['agent', 'human']);
-    const TOP_TARGET_TYPES = new Set(['end', 'agent', 'human', 'start', 'document_ingestion']);
-    const INTERMEDIATE_TYPES = new Set(['rag', 'router']);
-    const PEER_TYPES = new Set(['agent', 'human']);
+/** The rules of a Decision. The API and an import may have stored something else in their place. */
+export function rulesOf(config: RouterConfig): RuleCondition[] {
+  return Array.isArray(config.conditions) ? config.conditions.filter((c) => c && typeof c === 'object') : [];
+}
 
-    const isPeerToPeer =
-      PEER_TYPES.has(sourceType ?? '') && PEER_TYPES.has(targetType ?? '');
+/** What to change in the value of a rule. The server refuses a workflow with such a value. */
+export function valueProblem({ operator, value }: RuleCondition): string {
+  const text = String(value ?? '').trim();
+  if (operator === 'contains' && !text) return 'Write the text to look for.';
+  if ((operator === 'greater_than' || operator === 'less_than') && !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text)) {
+    return 'Write the number without a separator, for example 1000.';
+  }
+  return '';
+}
 
-    let sourceHandle: string;
-    if (isPeerToPeer) {
-      sourceHandle = 'source-right';
-    } else if (BOTTOM_SOURCE_TYPES.has(sourceType ?? '')) {
-      sourceHandle = 'source-bottom';
-    } else if (INTERMEDIATE_TYPES.has(sourceType ?? '') && TOP_SOURCE_TYPES.has(targetType ?? '')) {
-      sourceHandle = 'source-bottom';
-    } else if (TOP_SOURCE_TYPES.has(sourceType ?? '') && INTERMEDIATE_TYPES.has(targetType ?? '')) {
-      sourceHandle = 'source-top';
-    } else if (TOP_SOURCE_TYPES.has(sourceType ?? '')) {
-      sourceHandle = 'source-top';
-    } else {
-      sourceHandle = isConditional ? 'source-right' : 'source-left';
-    }
+/** When a Decision by rule takes the arrow to this step. */
+function ruleLabel(config: RouterConfig, targetId: string): string | undefined {
+  if (config.router_type === 'decision') return undefined;
+  const reasons = rulesOf(config)
+    .filter((c) => c.target === targetId)
+    .map((c) => `${c.field || 'text'} ${OPERATOR_SIGNS[c.operator]} ${c.value ?? ''}`);
+  if (config.otherwise_route === targetId) reasons.push('Otherwise');
+  const label = reasons.join(' or ');
+  return label.length > LABEL_LENGTH ? `${label.slice(0, LABEL_LENGTH - 1)}…` : label || undefined;
+}
 
-    let targetHandle: string;
-    if (isPeerToPeer) {
-      targetHandle = 'target-left';
-    } else if (TOP_SOURCE_TYPES.has(targetType ?? '') && INTERMEDIATE_TYPES.has(sourceType ?? '')) {
-      targetHandle = 'target-top';
-    } else if (INTERMEDIATE_TYPES.has(targetType ?? '') && TOP_SOURCE_TYPES.has(sourceType ?? '')) {
-      targetHandle = 'target-bottom';
-    } else if (INTERMEDIATE_TYPES.has(targetType ?? '') && BOTTOM_SOURCE_TYPES.has(sourceType ?? '')) {
-      targetHandle = 'target-top';
-    } else if (TOP_TARGET_TYPES.has(targetType ?? '')) {
-      targetHandle = 'target-top';
-    } else if (targetType === 'supervisor') {
-      targetHandle = sourceType === 'start' ? 'target-top' : 'target-bottom';
-    } else {
-      targetHandle = isConditional ? 'target-right' : 'target-left';
-    }
+const CONDITION_LOOK: Record<string, { label: string; color: string }> = {
+  approved: { label: 'Approved', color: EDGE_COLOR_APPROVED },
+  rejected: { label: 'Rejected', color: EDGE_COLOR_REJECTED },
+};
 
-    if (e.source_handle) sourceHandle = e.source_handle;
-    if (e.target_handle) targetHandle = e.target_handle;
+function sourceHandleOf(source: Node | undefined, edge: Edge, goesBack: boolean): string {
+  // Always one of the handles of ApprovalNode: older arrows were stored with others.
+  if (source?.type === 'human') {
+    const condition = String(edge.data?.condition);
+    return condition in CONDITION_LOOK ? condition : 'source-bottom';
+  }
+  if (source?.type === 'start' || source?.type === 'trigger') return 'source-bottom';
+  if (goesBack) return 'source-right';
+  return edge.sourceHandle === 'source-right' ? 'source-right' : 'source-bottom';
+}
 
-    const edge: Edge = {
-      id: e.id,
-      source: e.source_id,
-      target: e.target_id,
-      sourceHandle,
-      targetHandle,
-      label: e.condition || undefined,
-      type: 'default',
-      animated: isConditional,
+function targetHandleOf(target: Node | undefined, edge: Edge, goesBack: boolean): string {
+  if (target?.type === 'start' || target?.type === 'end') return 'target-top';
+  if (goesBack) return 'target-right';
+  return ['target-left', 'target-right'].includes(edge.targetHandle ?? '') ? edge.targetHandle! : 'target-top';
+}
+
+/** The arrows as they are drawn: where they begin and end, colour and label follow from the steps they connect. */
+export function drawArrows(nodes: Node[], edges: Edge[]): Edge[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+
+  return edges.map((edge) => {
+    const source = byId.get(edge.source);
+    const target = byId.get(edge.target);
+    const goesBack = !!source && !!target && target.position.y < source.position.y - NODE_HEIGHT / 2;
+    const look = CONDITION_LOOK[edge.data?.condition as string];
+    const color = look?.color ?? EDGE_COLOR_NORMAL;
+
+    return {
+      ...edge,
+      sourceHandle: sourceHandleOf(source, edge, goesBack),
+      targetHandle: targetHandleOf(target, edge, goesBack),
+      label: look?.label ?? (source?.type === 'router' ? ruleLabel(source.data.config as RouterConfig, edge.target) : undefined),
+      labelStyle: { fill: '#111827', fontSize: 12, fontWeight: 600 },
+      labelBgPadding: [6, 3],
+      labelBgBorderRadius: 4,
+      // An arrow back runs beside the steps, not behind them.
+      ...(goesBack ? { type: 'smoothstep', pathOptions: { offset: 40, borderRadius: 16 } } : { type: 'default' }),
       style: { stroke: color, strokeWidth: 2 },
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-        color,
-        width: 20,
-        height: 20,
-      },
-    };
-
-    return edge;
+      markerEnd: { type: MarkerType.ArrowClosed, color, width: 20, height: 20 },
+    } as Edge;
   });
 }

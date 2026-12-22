@@ -127,7 +127,7 @@ describe('a workflow', () => {
   it.each([['Builder', true], ['Viewer', false]])('offers the role %s to add nodes: %s', (role, can) => {
     asRole(role);
     at('/workflows/w');
-    expect(!!screen.queryByRole('button', { name: /^Supervisor/ })).toBe(can);
+    expect(!!screen.queryByRole('button', { name: /^Decision/ })).toBe(can);
     expect(screen.getByRole('button', { name: 'Execute' })).toBeInTheDocument();
   });
 

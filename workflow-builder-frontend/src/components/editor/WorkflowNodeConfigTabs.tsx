@@ -33,14 +33,12 @@ import type {
   TransformerConfig,
 } from '../../types/node';
 import {
-  NODE_TYPE_LABELS,
-  CONTROL_FLOW_TYPES,
   NODE_TYPES_WITH_LLM,
   STRATEGY_LABELS,
 } from '../../types/node';
 import { isFieldVisible } from '../../utils/executionModeFields';
+import { rulesOf, valueProblem } from '../../utils/flowHelpers';
 import { hasModel } from '../../utils/savedModel';
-import { getDefaultConfig, getSupervisorDefaultPrompt, CLARIFIER_DEFAULT_PROMPT } from '../../utils/nodeDefaults';
 import { useToolStore } from '../../stores/toolStore';
 import { usePromptStore } from '../../stores/promptStore';
 import { useRAGStore } from '../../stores/ragStore';
@@ -56,19 +54,7 @@ import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../../
 import type { ToolResponse } from '../../types/tool';
 import BrandIcon from '../shared/BrandIcon';
 import DecisionRouterFields from './DecisionRouterFields';
-
-const PROMPT_SUMMARY_LABELS: Record<string, Partial<Record<string, string>>> = {
-  agent: { role: 'Role', task: 'Execution Protocol (SOP)', constraints: 'Constraints' },
-  supervisor: { role: 'Role', task: 'Operating Principles', constraints: 'Constraints', examples: 'Planning Examples' },
-  human: { role: 'Role', task: 'Operating Protocol', constraints: 'Constraints' },
-};
-
-function getPromptSummaryLabel(nodeType: string, field: string): string {
-  return PROMPT_SUMMARY_LABELS[nodeType]?.[field] ?? { role: 'Role', task: 'Execution Protocol (SOP)', constraints: 'Constraints' }[field] ?? field;
-}
-
-const NODE_TYPES_WITH_PROMPT: NodeType[] = ['agent', 'supervisor', 'human'];
-const SYSTEM_AUTO_TYPES: ReadonlySet<NodeType> = new Set(['transformer', 'trigger']);
+import RuleRouterFields from './RuleRouterFields';
 
 type TabKey = 'general' | 'llm' | 'prompt' | 'skills' | 'knowledge' | 'templates' | 'config';
 
@@ -79,9 +65,10 @@ export interface WorkflowNodeConfigTabsProps {
   description: string;
   config: Record<string, unknown>;
   departmentId?: string;
-  workflowName?: string;
+  /** The other steps of the workflow. */
   workflowNodes?: NodeResponse[];
-  onNodeTypeChange?: (nt: NodeType) => void;
+  /** The ids of the steps this one has an arrow to; without it this step is not on the canvas yet. */
+  connectedIds?: string[];
   onNameChange: (name: string) => void;
   onDescriptionChange: (desc: string) => void;
   onConfigChange: (config: Record<string, unknown>) => void;
@@ -99,9 +86,8 @@ export default function WorkflowNodeConfigTabs({
   name,
   description,
   config,
-  workflowName,
-  workflowNodes,
-  onNodeTypeChange,
+  workflowNodes = [],
+  connectedIds,
   onNameChange,
   onDescriptionChange,
   onConfigChange,
@@ -118,15 +104,11 @@ export default function WorkflowNodeConfigTabs({
   const createPromptInLibrary = usePromptStore((s) => s.createPrompt);
   const updatePromptInLibrary = usePromptStore((s) => s.updatePrompt);
   const ragStores = useRAGStore((s) => s.stores);
-  const allRagStores = useRAGStore((s) => s.allStores);
   const fetchRAGStores = useRAGStore((s) => s.fetchStores);
-  const fetchAllRAGStores = useRAGStore((s) => s.fetchAllStores);
 
-  const channels = useChannelStore((s) => s.channels);
   const fetchChannels = useChannelStore((s) => s.fetchChannels);
   const docTemplates = useTemplateStore((s) => s.templates);
   const fetchTemplates = useTemplateStore((s) => s.fetchTemplates);
-  const llmConfigs = useLLMStore((s) => s.configs);
   const fetchLLMConfigs = useLLMStore((s) => s.fetchConfigs);
   const addToast = useUIStore((s) => s.addToast);
 
@@ -143,11 +125,10 @@ export default function WorkflowNodeConfigTabs({
     fetchTools();
     fetchPrompts();
     fetchRAGStores();
-    fetchAllRAGStores();
     fetchChannels();
     fetchTemplates();
     fetchLLMConfigs();
-  }, [fetchTools, fetchPrompts, fetchRAGStores, fetchAllRAGStores, fetchChannels, fetchTemplates, fetchLLMConfigs]);
+  }, [fetchTools, fetchPrompts, fetchRAGStores, fetchChannels, fetchTemplates, fetchLLMConfigs]);
 
   const currentMode = (config.execution_mode || 'solo') as ExecutionMode;
 
@@ -226,14 +207,15 @@ export default function WorkflowNodeConfigTabs({
     return sections;
   }, [tools]);
 
-  const embeddingModels = useMemo(
-    () => llmConfigs.filter((c) => c.type === 'embedding'),
-    [llmConfigs],
-  );
+  const nextSteps = {
+    steps: workflowNodes.filter((n) => n.node_type !== 'start' && n.node_type !== 'trigger'),
+    connectedIds,
+  };
 
+  const hasRuleProblem = nodeType === 'router' && config.router_type !== 'decision' && rulesOf(config).some(valueProblem);
   const isTrigger = nodeType === 'trigger';
   const hasLLM = NODE_TYPES_WITH_LLM.includes(nodeType);
-  const hasPrompt = NODE_TYPES_WITH_PROMPT.includes(nodeType);
+  const hasPrompt = nodeType === 'agent';
   const hasSkills = nodeType === 'agent';
   const hasKnowledge = nodeType === 'agent';
   const hasTemplates = nodeType === 'agent';
@@ -273,18 +255,14 @@ export default function WorkflowNodeConfigTabs({
           {/* --- GENERAL --- */}
           {tab === 'general' && (
             <div className="space-y-4">
-              {mode === 'create' && onNodeTypeChange && (
-                <Select
-                  label="Node Type"
-                  value={nodeType}
-                  onChange={(e) => onNodeTypeChange(e.target.value as NodeType)}
-                  options={Object.entries(NODE_TYPE_LABELS)
-                    .filter(([v]) => !CONTROL_FLOW_TYPES.has(v as NodeType) && !SYSTEM_AUTO_TYPES.has(v as NodeType))
-                    .map(([v, l]) => ({ value: v, label: l }))}
-                />
-              )}
               <Input label="Name" placeholder="Node name" value={name} onChange={(e) => onNameChange(e.target.value)} />
-              <TextArea label="Description" placeholder="What does this node do?" value={description} onChange={(e) => onDescriptionChange(e.target.value)} rows={2} />
+              <TextArea
+                label={nodeType === 'human' ? 'Question for the reviewer' : 'Description'}
+                placeholder={nodeType === 'human' ? 'e.g. Is this invoice right, and may it be paid?' : 'What does this node do?'}
+                value={description}
+                onChange={(e) => onDescriptionChange(e.target.value)}
+                rows={2}
+              />
             </div>
           )}
 
@@ -300,6 +278,9 @@ export default function WorkflowNodeConfigTabs({
               <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
                 <ModelSummary config={config.llm_config as InlineLLMConfig | undefined} />
               </div>
+              {nodeType === 'human' && (
+                <p className="text-xs text-spotify-silver">This model only lays out what the reviewer reads. It decides nothing.</p>
+              )}
             </div>
           )}
 
@@ -381,14 +362,14 @@ export default function WorkflowNodeConfigTabs({
                 <p className="text-sm text-spotify-silver">Prompt Configuration</p>
 
                 <TextArea
-                  label={getPromptSummaryLabel(nodeType, 'role')}
+                  label="Role"
                   placeholder="Define the agent's role..."
                   value={prompt.role || ''}
                   onChange={(e) => updatePromptField('role', e.target.value)}
                   rows={4}
                 />
                 <TextArea
-                  label={getPromptSummaryLabel(nodeType, 'task')}
+                  label="Execution Protocol (SOP)"
                   placeholder="Describe the task or execution protocol..."
                   value={prompt.task || ''}
                   onChange={(e) => updatePromptField('task', e.target.value)}
@@ -408,15 +389,6 @@ export default function WorkflowNodeConfigTabs({
                   onChange={(e) => updatePromptField('structure', e.target.value)}
                   rows={10}
                 />
-                {nodeType === 'supervisor' && (
-                  <TextArea
-                    label={getPromptSummaryLabel(nodeType, 'examples')}
-                    placeholder="Provide example plans showing expected agent pipelines for representative queries..."
-                    value={prompt.examples || ''}
-                    onChange={(e) => updatePromptField('examples', e.target.value)}
-                    rows={12}
-                  />
-                )}
               </div>
             );
           })()}
@@ -717,7 +689,7 @@ export default function WorkflowNodeConfigTabs({
                       {String(config.execution_mode || 'solo') === 'plan_execute'
                         ? 'Agent creates a step-by-step plan first, then executes each step with tools.'
                         : String(config.execution_mode || 'solo') === 'crew'
-                          ? 'A team of specialized roles collaborates via an internal supervisor to solve the task.'
+                          ? 'A team of specialized roles collaborates through an internal coordinator to solve the task.'
                           : String(config.execution_mode || 'solo') === 'debate'
                             ? 'Multiple perspectives argue for/against a position across rounds and converge on an answer.'
                             : String(config.execution_mode || 'solo') === 'deep_agent'
@@ -1027,12 +999,6 @@ export default function WorkflowNodeConfigTabs({
                   {isFieldVisible(currentMode, 'capability') && (
                     <Select label="Capability" value={String(config.capability || 'read_only')} onChange={(e) => updateConfig('capability', e.target.value)} options={[{ value: 'read_only', label: 'Read Only' }, { value: 'actionable', label: 'Actionable' }]} />
                   )}
-                  {isFieldVisible(currentMode, 'max_iterations') && (
-                    <div>
-                      <Input label="Max Iterations" type="number" placeholder="10" value={String(config.max_iterations ?? 10)} onChange={(e) => updateConfig('max_iterations', Math.max(1, parseInt(e.target.value) || 10))} />
-                      <p className="text-xs text-spotify-silver mt-1">Not used when a supervisor plans the steps.</p>
-                    </div>
-                  )}
                   {isFieldVisible(currentMode, 'max_tool_rounds') && (
                     <Input label="Max Tool Rounds" type="number" placeholder="30" value={String(config.max_tool_rounds ?? 30)} onChange={(e) => updateConfig('max_tool_rounds', Math.max(1, parseInt(e.target.value) || 30))} />
                   )}
@@ -1109,131 +1075,34 @@ export default function WorkflowNodeConfigTabs({
                   )}
                 </>
               )}
-              {nodeType === 'supervisor' && (
-                <div className="space-y-4">
-                  <Input
-                    label="Max Iterations"
-                    type="number"
-                    placeholder="10"
-                    value={String(config.max_iterations ?? 10)}
-                    onChange={(e) => updateConfig('max_iterations', Math.max(1, parseInt(e.target.value) || 10))}
-                  />
-                  <div>
-                    <Select
-                      label="Execution Mode"
-                      value={config.sequential === true ? 'sequential' : 'auto'}
-                      onChange={(e) => updateConfig('sequential', e.target.value === 'sequential')}
-                      options={[
-                        { value: 'auto', label: 'Auto (dependency-aware parallel)' },
-                        { value: 'sequential', label: 'Sequential (one agent at a time)' },
-                      ]}
-                    />
-                    <p className="text-[10px] text-spotify-lightgray mt-1">
-                      {config.sequential === true
-                        ? 'Forces strict one-at-a-time execution in step order. Useful for debugging.'
-                        : 'The supervisor declares dependencies between steps. Steps whose dependencies are satisfied run in parallel automatically.'}
-                    </p>
-                  </div>
-                  <div>
-                    <Select
-                      label="Reasoning Strategy"
-                      value={String(config.strategy || '')}
-                      onChange={(e) => updateConfig('strategy', e.target.value || undefined)}
-                      options={[
-                        { value: '', label: 'None (default)' },
-                        ...Object.entries(STRATEGY_LABELS).map(([k, v]) => ({ value: k, label: v })),
-                      ]}
-                    />
-                    <p className="text-[10px] text-spotify-lightgray mt-1">
-                      Appends a reasoning instruction to the system prompt, guiding how the LLM approaches the task.
-                    </p>
-                  </div>
-                  <p className="pt-3 border-t border-spotify-gray/40 text-xs text-spotify-silver">
-                    To have a person check the result, add a Human step after the supervisor.
-                  </p>
-                </div>
-              )}
               {nodeType === 'router' && (
                 <div className="space-y-4">
-                  <Select label="Router Type" value={String(config.router_type || 'rule')} onChange={(e) => updateConfig('router_type', e.target.value)} options={[{ value: 'rule', label: 'Rule-based' }, { value: 'semantic', label: 'Semantic' }, { value: 'classifier', label: 'Classifier' }, { value: 'plan', label: 'Plan — orchestration routing (Supervisor ↔ Agents)' }, { value: 'decision', label: 'Decision model — Jev or another chooses the step' }]} />
-                  {String(config.router_type || 'rule') === 'decision' && (
-                    <DecisionRouterFields config={config} updateConfig={updateConfig} workflowNodes={workflowNodes} nodeName={name} />
+                  {!connectedIds && (
+                    <p className="text-sm text-spotify-white">
+                      Add this step and draw its arrows first. Then open it again and choose where each answer goes.
+                    </p>
                   )}
-                  {String(config.router_type || 'rule') === 'plan' && (
-                    <div className="flex items-center gap-2 p-3 rounded-lg bg-purple-500/10 border border-purple-500/20">
-                      <p className="text-[11px] text-purple-400">
-                        Plan mode routes agent execution based on the Supervisor&apos;s plan. Place this router between a Supervisor and its Agent nodes.
-                        The compiler will automatically wire evaluator and final response logic at build time.
-                      </p>
-                    </div>
-                  )}
-                  {String(config.router_type || 'rule') === 'rule' && (
-                    <div className="space-y-2">
-                      <p className="text-sm text-spotify-silver">Rules</p>
-                      <p className="text-xs text-spotify-lightgray">When the last message contains the keyword, route to the target node. Route name must match the target node&apos;s graph name (e.g. project_picker for &quot;Project Picker&quot;).</p>
-                      {Object.entries((config.rules as Record<string, string>) || {}).map(([routeName, keyword], idx) => (
-                        <div key={`rule-${routeName || idx}`} className="flex gap-2 items-center">
-                          <div className="flex-1 min-w-0">
-                            <Input
-                              placeholder="Route (e.g. project_picker)"
-                              value={routeName}
-                              onChange={(e) => {
-                                const rules = { ...(config.rules as Record<string, string>) };
-                                delete rules[routeName];
-                                rules[e.target.value] = keyword;
-                                updateConfig('rules', rules);
-                              }}
-                            />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <Input
-                              placeholder="Keyword (e.g. your projects)"
-                              value={keyword}
-                              onChange={(e) => {
-                                const rules = { ...(config.rules as Record<string, string>) };
-                                rules[routeName] = e.target.value;
-                                updateConfig('rules', rules);
-                              }}
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const rules = { ...(config.rules as Record<string, string>) };
-                              delete rules[routeName];
-                              updateConfig('rules', rules);
-                            }}
-                            className="text-red-400 hover:text-red-300 text-sm px-2 shrink-0"
-                            title="Remove rule"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          const rules = (config.rules as Record<string, string>) || {};
-                          const count = Object.keys(rules).length;
-                          const newKey = `route_${count + 1}`;
-                          updateConfig('rules', { ...rules, [newKey]: '' });
-                        }}
-                      >
-                        + Add Rule
-                      </Button>
-                    </div>
-                  )}
+                  <Select
+                    label="How it decides"
+                    value={config.router_type === 'decision' ? 'decision' : 'rule'}
+                    onChange={(e) => updateConfig('router_type', e.target.value)}
+                    options={[{ value: 'rule', label: 'By rule' }, { value: 'decision', label: 'By decision model' }]}
+                  />
+                  {config.router_type === 'decision'
+                    ? <DecisionRouterFields config={config} updateConfig={updateConfig} {...nextSteps} />
+                    : <RuleRouterFields config={config} updateConfig={updateConfig} {...nextSteps} />}
                 </div>
               )}
               {nodeType === 'human' && (
                 <div className="space-y-3">
-                  <div className="flex items-center gap-2 p-2 rounded-lg bg-spotify-gray/30">
-                    <p className="text-xs text-spotify-silver">
-                      Human nodes pause the workflow to collect user input — clarification, approval decisions, or feedback.
-                      Configure the notification channel below.
-                    </p>
-                  </div>
+                  <p className="text-sm text-spotify-silver">
+                    The run waits here. The reviewer sees what the steps before produced and reads your question from the
+                    General tab. Someone with the role below answers in the app or in Slack; without a role, any builder can.
+                  </p>
+                  <p className="text-sm text-spotify-silver">
+                    The Approved and Rejected arrows on the canvas decide what follows, and a comment on a rejection goes
+                    along to the next step. Without an arrow for an answer, the run ends there.
+                  </p>
                   <ApprovalChannelConfig
                     value={{
                       notification_channel: (config.notification_channel as NotificationChannel) || 'approvals_page',
@@ -1246,12 +1115,10 @@ export default function WorkflowNodeConfigTabs({
                 </div>
               )}
               {nodeType === 'transformer' && (
-                <div className="space-y-4">
-                  <Select label="Transform Type" value={String(config.transform_type || 'json')} onChange={(e) => updateConfig('transform_type', e.target.value)} options={[{ value: 'json', label: 'JSON' }, { value: 'list', label: 'List' }, { value: 'markdown', label: 'Markdown' }, { value: 'code', label: 'AI step (describe it, the AI writes it)' }]} />
-                  {config.transform_type === 'code' && (
-                    <CodeStepEditor config={config as TransformerConfig} onChange={(updates) => onConfigChange({ ...config, ...updates })} />
-                  )}
-                </div>
+                <CodeStepEditor
+                  config={config as TransformerConfig}
+                  onChange={(updates) => onConfigChange({ ...config, transform_type: 'code', ...updates })}
+                />
               )}
               {nodeType === 'trigger' && (
                 <div className="space-y-3">
@@ -1270,116 +1137,6 @@ export default function WorkflowNodeConfigTabs({
                   </p>
                 </div>
               )}
-              {nodeType === 'rag' && (
-                <div className="space-y-4">
-                  <Select
-                    label="Knowledge Graph Store"
-                    value={String(config.rag_store_id || '')}
-                    onChange={(e) => updateConfig('rag_store_id', e.target.value)}
-                    options={[
-                      { value: '', label: '-- Select a RAG store --' },
-                      ...allRagStores.map((s) => ({
-                        value: s.id,
-                        label: `${s.name} (${s.status})`,
-                      })),
-                    ]}
-                  />
-                  {allRagStores.length === 0 && (
-                    <p className="text-xs text-spotify-lightgray">
-                      No knowledge graphs available. Create one in the Knowledge Graphs page.
-                    </p>
-                  )}
-                  <Input
-                    label="Top K Results"
-                    type="number"
-                    placeholder="5"
-                    value={String(config.top_k ?? 5)}
-                    onChange={(e) => updateConfig('top_k', Math.max(1, parseInt(e.target.value) || 5))}
-                  />
-                  <label className="flex items-center gap-3 p-2">
-                    <input
-                      type="checkbox"
-                      checked={config.use_graph !== false}
-                      onChange={(e) => updateConfig('use_graph', e.target.checked)}
-                      className="accent-spotify-green"
-                    />
-                    <span className="text-sm text-spotify-silver">Use Graph Traversal</span>
-                  </label>
-                  <label className="flex items-center gap-3 p-2">
-                    <input
-                      type="checkbox"
-                      checked={config.use_vector !== false}
-                      onChange={(e) => updateConfig('use_vector', e.target.checked)}
-                      className="accent-spotify-green"
-                    />
-                    <span className="text-sm text-spotify-silver">Use Vector Similarity</span>
-                  </label>
-                </div>
-              )}
-              {nodeType === 'document_ingestion' && (
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2 p-3 rounded-lg bg-purple-500/10 border border-purple-500/20">
-                    <p className="text-[11px] text-purple-400">
-                      This node pre-processes attached documents (PDF, Excel, Word, PowerPoint, images) into an ephemeral knowledge store.
-                      Downstream agents automatically receive a retrieval tool to query only the chunks they need.
-                    </p>
-                  </div>
-                  <div>
-                    <Select
-                      label="Chunking Strategy"
-                      value={String(config.chunking_strategy || 'section')}
-                      onChange={(e) => updateConfig('chunking_strategy', e.target.value)}
-                      options={[
-                        { value: 'section', label: 'Section-aware (recommended)' },
-                        { value: 'semantic', label: 'Semantic (sentence-boundary)' },
-                        { value: 'fixed', label: 'Fixed Size' },
-                      ]}
-                    />
-                    <p className="text-[10px] text-spotify-lightgray mt-1">
-                      {String(config.chunking_strategy || 'section') === 'section'
-                        ? 'Splits text on structural boundaries (articles, headers, chapters). Preserves logical sections for better retrieval quality.'
-                        : String(config.chunking_strategy) === 'semantic'
-                        ? 'Splits text at sentence boundaries, grouping sentences until the chunk size limit. Better for natural language documents.'
-                        : 'Splits text into fixed-size character windows with overlap. Works well for most document types. Excel files use sheet-aware splitting automatically.'}
-                    </p>
-                  </div>
-                  <Input
-                    label="Chunk Size (characters)"
-                    type="number"
-                    placeholder="2000"
-                    value={String(config.chunk_size ?? 2000)}
-                    onChange={(e) => updateConfig('chunk_size', Math.max(100, parseInt(e.target.value) || 2000))}
-                  />
-                  <p className="text-[10px] text-spotify-lightgray -mt-2">
-                    Maximum number of characters per chunk. Smaller chunks yield more precise retrieval but less context per result. Recommended: 500–2000.
-                  </p>
-                  <Input
-                    label="Chunk Overlap (characters)"
-                    type="number"
-                    placeholder="100"
-                    value={String(config.chunk_overlap ?? 100)}
-                    onChange={(e) => updateConfig('chunk_overlap', Math.max(0, parseInt(e.target.value) || 100))}
-                  />
-                  <p className="text-[10px] text-spotify-lightgray -mt-2">
-                    Number of characters shared between consecutive chunks to preserve context at boundaries. Set to 0 for no overlap.
-                  </p>
-                  <Select
-                    label="Embedding Model (optional)"
-                    value={String(config.embedding_model || '')}
-                    onChange={(e) => updateConfig('embedding_model', e.target.value || undefined)}
-                    options={[
-                      { value: '', label: 'System default' },
-                      ...embeddingModels.map((m) => ({
-                        value: m.name,
-                        label: `${m.vendor_name} — ${m.name}`,
-                      })),
-                    ]}
-                  />
-                  <p className="text-[10px] text-spotify-lightgray -mt-2">
-                    Override the embedding model for this node. If empty, the system&apos;s default embedding model is used.
-                  </p>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -1392,7 +1149,7 @@ export default function WorkflowNodeConfigTabs({
             <Button variant="secondary" onClick={onCancel}>Cancel</Button>
           )}
           {canBuild ? (
-            <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || saving}>
+            <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || hasRuleProblem || saving}>
               <Save size={14} />
               {saving ? 'Saving...' : mode === 'create' ? 'Add Node' : 'Save Changes'}
             </Button>

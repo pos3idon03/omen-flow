@@ -17,6 +17,7 @@ from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.adaptive_planner import maybe_plan
 from tests.features.approvals.agent_kit import IN_APP, TOOLS, agent_config, asks, call, fills_in_forms, in_agent_node, one_agent
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
+from tests.features.approvals.test_each_call_is_asked import boss, supervised  # noqa: F401
 
 MAIL = "ann@example.com"
 NOTE = asks(call("create_note", "c1", text="purple elephant"))
@@ -230,19 +231,12 @@ async def test_a_workflow_tells_them_before_its_step_ends(flow, team, fake_redis
     assert events[-1]["response"] == "Noted."
 
 
-async def test_agents_that_work_at_once_keep_their_names(flow, team, fake_redis):  # noqa: F811
-    manifest = one_agent()
-    ann, bob = ({**manifest["nodes"][2], "id": f"n-{name}", "name": name, "config": agent_config()} for name in ("Ann", "Bob"))
-    manifest["nodes"] = [*manifest["nodes"][:2], ann, bob]
-    manifest["edges"] = [
-        edge for n in (ann, bob) for edge in (
-            {"id": f"s-{n['id']}", "source_id": "s", "target_id": n["id"]}, {"id": f"e-{n['id']}", "source_id": n["id"], "target_id": "e"},
-        )
-    ]
-    await flow.compile(manifest)
+async def test_agents_that_work_at_once_keep_their_names(boss, flow, team, fake_redis):  # noqa: F811
+    await flow.compile(supervised("Ann", "Bob"))
+    boss.steps = [{"step_number": n, "agent_name": name, "task": "Go"} for n, name in enumerate(("ann", "bob"), 1)]
     team.says("One.", "Two.")
     await workflow_executor.execute_workflow_to_stream("r1", "wf-1", "go", "t-1")
-    told = [(e["node"], e["phase"]) for e in fake_redis.events("r1") if e["type"] == "status" and "node" in e]
+    told = [(e["node"], e["phase"]) for e in fake_redis.events("r1") if e["type"] == "status" and e.get("node") in ("Ann", "Bob")]
     assert sorted(told) == [("Ann", "thinking"), ("Bob", "thinking")]
 
 

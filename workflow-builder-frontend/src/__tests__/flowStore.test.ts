@@ -1,229 +1,54 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useFlowStore } from '../stores/flowStore';
+import { useUIStore } from '../stores/uiStore';
 import * as edgeApi from '../api/edges';
 
 vi.mock('../api/edges');
 vi.mock('../api/nodes');
 
-describe('flowStore – edge connection flow', () => {
+const connect = (source: string, target: string, sourceHandle: string | null = null) =>
+  useFlowStore.getState().onConnect({ source, target, sourceHandle, targetHandle: null });
+
+describe('drawing an arrow', () => {
   beforeEach(() => {
-    useFlowStore.setState({
-      nodes: [],
-      edges: [],
-      selectedNodeId: null,
-      workflowId: 'wf-test',
-      pendingConnection: null,
-    });
     vi.clearAllMocks();
-  });
-
-  it('onConnect sets pendingConnection instead of creating edge immediately', () => {
-    const connection = { source: 'n1', target: 'n2', sourceHandle: null, targetHandle: null };
-
-    useFlowStore.getState().onConnect(connection);
-
-    const state = useFlowStore.getState();
-    expect(state.pendingConnection).toEqual(connection);
-    expect(edgeApi.createEdge).not.toHaveBeenCalled();
-  });
-
-  it('onConnect ignores connection with missing source', () => {
-    useFlowStore.getState().onConnect({ source: '', target: 'n2', sourceHandle: null, targetHandle: null });
-
-    expect(useFlowStore.getState().pendingConnection).toBeNull();
-  });
-
-  it('cancelConnection clears pendingConnection', () => {
-    useFlowStore.setState({
-      pendingConnection: { source: 'n1', target: 'n2', sourceHandle: null, targetHandle: null },
-    });
-
-    useFlowStore.getState().cancelConnection();
-
-    expect(useFlowStore.getState().pendingConnection).toBeNull();
-  });
-
-  it('confirmConnection creates edge with condition and clears pending', async () => {
+    useUIStore.setState({ toasts: [] });
     useFlowStore.setState({
       nodes: [
-        { id: 'n1', type: 'supervisor', position: { x: 0, y: 0 }, data: {} },
-        { id: 'n2', type: 'agent', position: { x: 0, y: 100 }, data: {} },
+        { id: 'read', type: 'agent', position: { x: 0, y: 0 }, data: {} },
+        { id: 'ask', type: 'human', position: { x: 0, y: 200 }, data: {} },
       ],
-      pendingConnection: { source: 'n1', target: 'n2', sourceHandle: null, targetHandle: null },
+      edges: [],
+      workflowId: 'wf',
     });
-
-    vi.mocked(edgeApi.createEdge).mockResolvedValue({
-      primary_edge: {
-        id: 'e1',
-        workflow_id: 'wf-test',
-        source_id: 'n1',
-        target_id: 'n2',
-        condition: 'next_nodes',
-      },
-      auto_created_nodes: [],
-      auto_created_edges: [],
-    });
-
-    await useFlowStore.getState().confirmConnection('next_nodes');
-
-    expect(edgeApi.createEdge).toHaveBeenCalledWith('wf-test', {
-      source_id: 'n1',
-      target_id: 'n2',
-      condition: 'next_nodes',
-    });
-    expect(useFlowStore.getState().pendingConnection).toBeNull();
-    expect(useFlowStore.getState().edges).toHaveLength(1);
-  });
-
-  it('confirmConnection swaps source/target when conditional peer edge is drawn upward', async () => {
-    useFlowStore.setState({
-      nodes: [
-        { id: 'a1', type: 'agent', position: { x: 0, y: 0 }, data: { nodeType: 'agent' } },
-        { id: 'a2', type: 'agent', position: { x: 0, y: 200 }, data: { nodeType: 'agent' } },
-      ],
-      pendingConnection: { source: 'a2', target: 'a1', sourceHandle: 'source-top', targetHandle: 'target-bottom' },
-    });
-
-    vi.mocked(edgeApi.createEdge).mockResolvedValue({
-      primary_edge: {
-        id: 'e-swapped',
-        workflow_id: 'wf-test',
-        source_id: 'a1',
-        target_id: 'a2',
-        condition: 'next_nodes',
-      },
-      auto_created_nodes: [],
-      auto_created_edges: [],
-    });
-
-    await useFlowStore.getState().confirmConnection('next_nodes');
-
-    expect(edgeApi.createEdge).toHaveBeenCalledWith('wf-test', expect.objectContaining({
-      source_id: 'a1',
-      target_id: 'a2',
-      condition: 'next_nodes',
-    }));
-    expect(useFlowStore.getState().pendingConnection).toBeNull();
-  });
-
-  it('confirmConnection does NOT swap for non-conditional peer edges drawn upward', async () => {
-    useFlowStore.setState({
-      nodes: [
-        { id: 'a1', type: 'agent', position: { x: 0, y: 0 }, data: { nodeType: 'agent' } },
-        { id: 'a2', type: 'agent', position: { x: 0, y: 200 }, data: { nodeType: 'agent' } },
-      ],
-      pendingConnection: { source: 'a2', target: 'a1', sourceHandle: null, targetHandle: null },
-    });
-
-    vi.mocked(edgeApi.createEdge).mockResolvedValue({
-      primary_edge: {
-        id: 'e-normal',
-        workflow_id: 'wf-test',
-        source_id: 'a2',
-        target_id: 'a1',
-        condition: null,
-      },
-      auto_created_nodes: [],
-      auto_created_edges: [],
-    });
-
-    await useFlowStore.getState().confirmConnection(undefined);
-
-    expect(edgeApi.createEdge).toHaveBeenCalledWith('wf-test', expect.objectContaining({
-      source_id: 'a2',
-      target_id: 'a1',
-      condition: undefined,
+    vi.mocked(edgeApi.createEdge).mockImplementation(async (workflow_id, req) => ({
+      primary_edge: { ...req, id: 'e', workflow_id, condition: req.condition ?? null },
     }));
   });
 
-  it('confirmConnection does NOT swap conditional edges for non-peer nodes', async () => {
-    useFlowStore.setState({
-      nodes: [
-        { id: 'sup1', type: 'supervisor', position: { x: 0, y: 200 }, data: { nodeType: 'supervisor' } },
-        { id: 'a1', type: 'agent', position: { x: 0, y: 0 }, data: { nodeType: 'agent' } },
-      ],
-      pendingConnection: { source: 'sup1', target: 'a1', sourceHandle: null, targetHandle: null },
+  it('saves it at once, without a condition', async () => {
+    await connect('read', 'ask', 'source-bottom');
+
+    expect(edgeApi.createEdge).toHaveBeenCalledWith('wf', {
+      source_id: 'read', target_id: 'ask', condition: undefined, source_handle: 'source-bottom', target_handle: undefined,
     });
+    expect(useFlowStore.getState().edges).toMatchObject([{ id: 'e', source: 'read', target: 'ask' }]);
+  });
 
-    vi.mocked(edgeApi.createEdge).mockResolvedValue({
-      primary_edge: {
-        id: 'e-sup',
-        workflow_id: 'wf-test',
-        source_id: 'sup1',
-        target_id: 'a1',
-        condition: 'next_nodes',
-      },
-      auto_created_nodes: [],
-      auto_created_edges: [],
-    });
+  it('from an answer of an Approval saves that answer, and a loop back keeps its direction', async () => {
+    await connect('ask', 'read', 'rejected');
 
-    await useFlowStore.getState().confirmConnection('next_nodes');
-
-    expect(edgeApi.createEdge).toHaveBeenCalledWith('wf-test', expect.objectContaining({
-      source_id: 'sup1',
-      target_id: 'a1',
-      condition: 'next_nodes',
+    expect(edgeApi.createEdge).toHaveBeenCalledWith('wf', expect.objectContaining({
+      source_id: 'ask', target_id: 'read', condition: 'rejected',
     }));
   });
 
-  it('confirmConnection does NOT swap when peer conditional edge flows downward', async () => {
-    useFlowStore.setState({
-      nodes: [
-        { id: 'a1', type: 'agent', position: { x: 0, y: 0 }, data: { nodeType: 'agent' } },
-        { id: 'a2', type: 'agent', position: { x: 0, y: 200 }, data: { nodeType: 'agent' } },
-      ],
-      pendingConnection: { source: 'a1', target: 'a2', sourceHandle: 'source-right', targetHandle: 'target-left' },
-    });
+  it('that the server refuses is not drawn, and the reason is told', async () => {
+    vi.mocked(edgeApi.createEdge).mockRejectedValue(new Error('An agent has one arrow out.'));
 
-    vi.mocked(edgeApi.createEdge).mockResolvedValue({
-      primary_edge: {
-        id: 'e-ok',
-        workflow_id: 'wf-test',
-        source_id: 'a1',
-        target_id: 'a2',
-        condition: 'next_nodes',
-      },
-      auto_created_nodes: [],
-      auto_created_edges: [],
-    });
+    await connect('read', 'ask');
 
-    await useFlowStore.getState().confirmConnection('next_nodes');
-
-    expect(edgeApi.createEdge).toHaveBeenCalledWith('wf-test', expect.objectContaining({
-      source_id: 'a1',
-      target_id: 'a2',
-      condition: 'next_nodes',
-    }));
-  });
-
-  it('confirmConnection creates edge without condition for normal edges', async () => {
-    useFlowStore.setState({
-      nodes: [
-        { id: 'a', type: 'agent', position: { x: 0, y: 0 }, data: {} },
-        { id: 'b', type: 'supervisor', position: { x: 0, y: 100 }, data: {} },
-      ],
-      pendingConnection: { source: 'a', target: 'b', sourceHandle: null, targetHandle: null },
-    });
-
-    vi.mocked(edgeApi.createEdge).mockResolvedValue({
-      primary_edge: {
-        id: 'e2',
-        workflow_id: 'wf-test',
-        source_id: 'a',
-        target_id: 'b',
-        condition: null,
-      },
-      auto_created_nodes: [],
-      auto_created_edges: [],
-    });
-
-    await useFlowStore.getState().confirmConnection(undefined);
-
-    expect(edgeApi.createEdge).toHaveBeenCalledWith('wf-test', {
-      source_id: 'a',
-      target_id: 'b',
-      condition: undefined,
-    });
-    expect(useFlowStore.getState().pendingConnection).toBeNull();
+    expect(useFlowStore.getState().edges).toEqual([]);
+    expect(useUIStore.getState().toasts).toMatchObject([{ message: 'An agent has one arrow out.', type: 'error' }]);
   });
 });

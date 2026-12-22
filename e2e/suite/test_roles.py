@@ -70,7 +70,7 @@ def test_the_builder_app_shows_a_viewer_no_button_to_build(screen, workshop, two
         expect(page.get_by_role("button", name="New Workflow")).to_have_count(count)
         page.goto(f"/workflows/{allowed}")
         expect(page.locator(".react-flow__node").filter(has_text="Clerk")).to_be_visible()
-        expect(page.get_by_role("button", name="Agent LLM-powered")).to_have_count(count)
+        expect(page.get_by_role("button", name="Agent Thinks")).to_have_count(count)
 
 
 def test_the_chat_offers_a_viewer_only_his_workflows(screen, workshop, two_workflows):

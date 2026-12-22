@@ -86,12 +86,10 @@ describe('NodeModal – Skills tab collapsible sections', () => {
     });
     useRAGStore.setState({
       stores: [],
-      allStores: [],
       currentStore: null,
       loading: false,
       error: null,
       fetchStores: vi.fn().mockResolvedValue(undefined),
-      fetchAllStores: vi.fn().mockResolvedValue(undefined),
       fetchStore: vi.fn(),
       createStore: vi.fn(),
       deleteStore: vi.fn(),

@@ -5,7 +5,7 @@ import BaseNode from './BaseNode';
 export default function RouterNode({ data, selected }: NodeProps) {
   const d = data as Record<string, unknown>;
   const config = d.config as Record<string, unknown> | undefined;
-  const badges = config?.router_type ? [String(config.router_type)] : [];
+  const badges = [config?.router_type === 'decision' ? 'By decision model' : 'By rule'];
 
   return (
     <BaseNode

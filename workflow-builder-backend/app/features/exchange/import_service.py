@@ -15,7 +15,9 @@ from app.dtos.exchange_dto import (
 )
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.rag.conversation_stores import check_connection
+from app.features.workflow import workflow_manager
 from app.features.workflow.llm_provider import check_keys_of_config, validate_model_address
+from app.graph.nodes.router_node import problem_with_shape
 from app.models.prompt import prompt_of
 from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -80,6 +82,11 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
 
 async def _check_configs(raw: dict[str, Any]) -> None:
     """Refuse the bundle before anything is created, so no half import is left behind."""
+    for wf in raw["workflows"]:
+        _check_nodes(wf.get("nodes", []))
+        for index, node in enumerate(wf.get("nodes", [])):
+            workflow_manager.validate_node_type(node.get("node_type", "agent"))
+            workflow_manager.validate_single(node.get("node_type", "agent"), wf["nodes"][:index])
     nodes = [node for wf in raw["workflows"] for node in wf.get("nodes", [])]
     for item in [*nodes, *raw["agents"]]:
         prompt_of(item.get("config") or {})
@@ -88,6 +95,25 @@ async def _check_configs(raw: dict[str, Any]) -> None:
         llm_config = (item.get("config") or {}).get("llm_config")
         if isinstance(llm_config, dict):
             check_keys_of_config(llm_config)
+
+
+def _check_nodes(nodes: list[dict[str, Any]]) -> None:
+    """Refuse nodes that arrows and routes could not name, and what is no node or no rule at all."""
+    ids: set[str] = set()
+    for number, node in enumerate(nodes, 1):
+        name, node_id = node.get("name") or f"Node {number}", node.get("id")
+        problem = ""
+        if node_id in (None, ""):
+            problem = "has no id."
+        elif str(node_id) in ids:
+            problem = "has the same id as another node of its workflow."
+        elif not isinstance(node.get("node_type", "agent"), str):
+            problem = "has a node_type that is not a text."
+        elif (conditions := (node.get("config") or {}).get("conditions")) is not None and (why := problem_with_shape(conditions)):
+            problem = f"cannot be imported: {why}"
+        if problem:
+            raise WorkflowBuilderError(f"'{name}' {problem}", status_code=400)
+        ids.add(str(node_id))
 
 
 async def _import_single_workflow(
@@ -114,18 +140,14 @@ async def _import_single_workflow(
     })
     logger.info("Imported workflow '%s' as %s (was %s)", name, new_wf_id, original_id)
 
-    node_id_map: dict[str, str] = {}
+    node_id_map = {str(node.get("id", "")): str(uuid.uuid4()) for node in wf_data.get("nodes", [])}
     for node in wf_data.get("nodes", []):
-        old_node_id = str(node.get("id", ""))
-        new_node_id = str(uuid.uuid4())
-        node_id_map[old_node_id] = new_node_id
-
-        config = node.get("config") or {}
+        config = _with_new_ids(node.get("config") or {}, node_id_map)
         await _check_llm_reference(config, node.get("name", ""), warnings)
         _forget_approval_of_code(config, node.get("name", ""), warnings)
 
         await node_dal.create_node({
-            "id": new_node_id,
+            "id": node_id_map[str(node.get("id", ""))],
             "workflow_id": new_wf_id,
             "node_type": node.get("node_type", "agent"),
             "name": node.get("name", ""),
@@ -168,6 +190,20 @@ async def _import_single_workflow(
         new_id=new_wf_id,
         name=name,
     )
+
+
+def _with_new_ids(config: dict[str, Any], node_id_map: dict[str, str]) -> dict[str, Any]:
+    """The routes of a Decision lead to the imported nodes. What names no node of the bundle stays as it is."""
+    config = {
+        key: node_id_map.get(value, value) if key in ("otherwise_route", "low_confidence_route") and isinstance(value, str) else value
+        for key, value in config.items()
+    }
+    if isinstance(config.get("conditions"), list):
+        config["conditions"] = [
+            {**rule, "target": node_id_map.get(str(rule.get("target")), rule.get("target"))} if isinstance(rule, dict) else rule
+            for rule in config["conditions"]
+        ]
+    return config
 
 
 async def _import_single_agent(

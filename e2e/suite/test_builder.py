@@ -12,11 +12,10 @@ from stack import BUILDER
 
 
 def connect(page: Page, source: Locator, target: Locator) -> None:
-    """Draw a line between two handles as with the mouse, and accept a normal edge."""
-    source.drag_to(target)
-    dialog = page.get_by_role("dialog", name="Create Edge")
-    dialog.get_by_role("button", name="Create Edge").click()
-    expect(dialog).to_be_hidden()
+    """Draw an arrow between two handles as with the mouse, and wait until it is saved."""
+    with page.expect_response(lambda r: r.url.endswith("/edges") and r.request.method == "POST") as saved:
+        source.drag_to(target)
+    assert saved.value.ok
 
 
 def node(page: Page, label: str) -> Locator:
@@ -47,7 +46,7 @@ def test_a_workflow_made_on_screen_answers(screen, workshop):
     new.get_by_role("button", name="Create Workflow").click()
     page.get_by_role("button", name=name).click()
 
-    page.get_by_role("button", name="Agent LLM-powered").click()
+    page.get_by_role("button", name="Agent Thinks").click()
     page.get_by_role("button", name="Create New").click()
     add = page.get_by_role("dialog", name="Add Node")
     add.get_by_label("Name").fill("Writer")

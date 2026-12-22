@@ -6,7 +6,6 @@ import type { ExecutionMode } from '../types/node';
 const ALL_FIELDS: ConfigFieldKey[] = [
   'output_format',
   'capability',
-  'max_iterations',
   'max_tool_rounds',
   'tool_timeout',
   'max_tool_result_chars',
@@ -57,10 +56,6 @@ describe('isFieldVisible', () => {
       expect(isFieldVisible('deep_agent', field)).toBe(true);
     });
 
-    it('max_iterations is visible', () => {
-      expect(isFieldVisible('deep_agent', 'max_iterations')).toBe(true);
-    });
-
     it.each(TOOL_LOOP_FIELDS)('%s is hidden', (field) => {
       expect(isFieldVisible('deep_agent', field)).toBe(false);
     });
@@ -69,10 +64,6 @@ describe('isFieldVisible', () => {
   describe('debate mode', () => {
     it.each(ALWAYS_VISIBLE)('%s is visible', (field) => {
       expect(isFieldVisible('debate', field)).toBe(true);
-    });
-
-    it('max_iterations is hidden', () => {
-      expect(isFieldVisible('debate', 'max_iterations')).toBe(false);
     });
 
     it.each(TOOL_LOOP_FIELDS)('%s is hidden', (field) => {
@@ -84,7 +75,6 @@ describe('isFieldVisible', () => {
     const matrix: [ExecutionMode, ConfigFieldKey, boolean][] = [
       ['solo', 'output_format', true],
       ['solo', 'capability', true],
-      ['solo', 'max_iterations', true],
       ['solo', 'max_tool_rounds', true],
       ['solo', 'tool_timeout', true],
       ['solo', 'max_tool_result_chars', true],
@@ -96,19 +86,16 @@ describe('isFieldVisible', () => {
 
       ['plan_execute', 'output_format', true],
       ['plan_execute', 'capability', true],
-      ['plan_execute', 'max_iterations', true],
       ['plan_execute', 'max_tool_rounds', true],
       ['plan_execute', 'parallel_tool_calls', true],
 
       ['crew', 'output_format', true],
       ['crew', 'capability', true],
-      ['crew', 'max_iterations', true],
       ['crew', 'max_tool_rounds', true],
       ['crew', 'parallel_tool_calls', true],
 
       ['deep_agent', 'output_format', true],
       ['deep_agent', 'capability', true],
-      ['deep_agent', 'max_iterations', true],
       ['deep_agent', 'max_tool_rounds', false],
       ['deep_agent', 'tool_timeout', false],
       ['deep_agent', 'max_tool_result_chars', false],
@@ -120,7 +107,6 @@ describe('isFieldVisible', () => {
 
       ['debate', 'output_format', true],
       ['debate', 'capability', true],
-      ['debate', 'max_iterations', false],
       ['debate', 'max_tool_rounds', false],
       ['debate', 'tool_timeout', false],
       ['debate', 'max_tool_result_chars', false],

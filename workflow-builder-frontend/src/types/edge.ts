@@ -18,8 +18,6 @@ export interface CreateEdgeRequest {
 
 export interface CreateEdgeResponse {
   primary_edge: EdgeResponse;
-  auto_created_nodes: Record<string, unknown>[];
-  auto_created_edges: EdgeResponse[];
 }
 
 export interface EdgeListResponse {

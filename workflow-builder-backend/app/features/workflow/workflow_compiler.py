@@ -10,14 +10,16 @@ from langgraph.types import RetryPolicy
 from app.features.governance.agent_identity import build_agent_identity
 from app.features.guardrails.pii_guardrails import guard_in_run
 from app.features.tracing.tracing_projects import get_workflow_project_name
+from app.features.workflow.arrows import ANSWERS, APPROVED, REJECTED, has_supervisor, problem_with
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.llm_provider import model_in_use
 from app.features.workflow.node_factory import create_node_callable
-from app.features.workflow.pause_gate import DEFAULT_CHANNEL
+from app.features.workflow.pause_gate import DEFAULT_CHANNEL, REVIEWER_CHANNELS
 from app.features.workflow.workflow_manager import get_manifest
 from app.graph.state import WorkflowState
 from app.utils.agent_status_bus import get_status_bus
 from app.graph.edges.conditional import (
+    build_approval_router,
     build_conditional_router,
     build_evaluator_edge,
     build_multi_target_router,
@@ -27,6 +29,7 @@ from app.graph.edges.conditional import (
 )
 
 _DeferredRouter = tuple[dict[str, Any], str, dict[str, Any]]
+from app.graph.nodes.router_node import problem_with_rule, problem_with_shape
 from app.models.nodes import CONTROL_FLOW_TYPES
 from app.models.prompt import prompt_of
 from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, PromptShapeError, WorkflowCompilationError
@@ -106,6 +109,8 @@ async def compile_workflow(
     if not nodes:
         raise WorkflowCompilationError("Workflow has no nodes")
 
+    _clear_conditions(nodes, edges)
+    _check_arrows(nodes, edges)
     pii_guard_config = manifest.get("pii_guard_config")
 
     builder = StateGraph(WorkflowState)
@@ -146,6 +151,56 @@ async def compile_workflow(
         len(edges),
     )
     return compiled, manifest
+
+
+def _clear_conditions(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> None:
+    """A step with one next step goes there, whatever condition an old or imported arrow has: it could name a step that no
+    arrow leads to, or follow what an earlier Decision has chosen.
+
+    Those of an Approval are its answers. A Decision gets its own in ``_prepare_decision``.
+    """
+    if has_supervisor(nodes):
+        return
+    approvals = {node["id"] for node in nodes if node["node_type"] == "human"}
+    ways: dict[str, set[str]] = {}
+    for edge in edges:
+        ways.setdefault(edge["source_id"], set()).add(edge["target_id"])
+    for edge in edges:
+        if edge["source_id"] not in approvals and len(ways[edge["source_id"]]) == 1:
+            edge["condition"] = None
+
+
+def _check_arrows(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> None:
+    """Refuse a workflow whose arrows do not say what comes next. One with a supervisor has rules of its own."""
+    supervised = has_supervisor(nodes)
+    for node in nodes:
+        config = node.get("config") or {}
+        name = node.get("name") or node["node_type"]
+        if node["node_type"] == "router":
+            allowed = ("rule", "decision", "plan") if supervised else ("rule", "decision")
+            if (config.get("router_type") or "rule") not in allowed:
+                raise WorkflowCompilationError(
+                    f"'{name}': this kind of Decision no longer exists. Please let it go by rules or ask a decision model.",
+                )
+        arrows = {(e["target_id"], e.get("condition")): e for e in edges if e["source_id"] == node["id"]}.values()
+        if node["node_type"] == "human" and any(arrow.get("condition") in ANSWERS for arrow in arrows):
+            if supervised:
+                raise WorkflowCompilationError(f"'{name}': arrows for 'approved' and 'rejected' do not work together with a supervisor.")
+            if (config.get("notification_channel") or DEFAULT_CHANNEL) not in REVIEWER_CHANNELS:
+                raise WorkflowCompilationError(
+                    f"'{name}' has arrows for 'approved' and 'rejected', so it must ask a reviewer, on the Approvals page or in Slack.",
+                )
+        if supervised:
+            continue
+        if problem := problem_with(node, list(arrows)):
+            raise WorkflowCompilationError(problem)
+    if supervised or any(node["node_type"] == "start" for node in nodes):
+        return
+    steps = {node["id"] for node in nodes if node["node_type"] not in CONTROL_FLOW_TYPES}
+    if steps and steps <= {edge["target_id"] for edge in edges}:
+        raise WorkflowCompilationError(
+            "Nothing says which step comes first, as an arrow leads to every one. Please add a Start node and connect it to the first step.",
+        )
 
 
 async def _register_nodes(
@@ -265,8 +320,8 @@ async def _register_nodes(
     ]
 
     for nd, _gn, cfg in pending:
-        if cfg.get("node_type") == "router" and cfg.get("router_type") == "decision":
-            _prepare_decision_router(nd, cfg, edges, node_id_to_name, node_data_by_id)
+        if cfg.get("node_type") == "router":
+            _prepare_decision(nd, cfg, edges, node_id_to_name, node_data_by_id)
 
     all_template_ids: list[str] = []
     for _, _, cfg in pending:
@@ -974,6 +1029,9 @@ def _register_edges(
     When ``intercepted_edge_ids`` is provided, those edges have been
     replaced by sequential evaluator injection and are skipped.
 
+    The arrows of a Decision, and those of an Approval for one answer, may lead to END
+    as one of several ways.
+
     Edges involving absorbed RAG nodes (not in ``node_id_to_name``)
     are silently skipped.
 
@@ -1075,6 +1133,10 @@ def _register_edges(
                 builder.add_edge(START, target_name)
             continue
 
+        if target_cf == "end" and (node_id_to_type.get(source_id) == "router" or edge.get("condition") in ANSWERS):
+            source_targets.setdefault(node_id_to_name[source_id], []).append((END, edge["condition"]))
+            continue
+
         if target_cf == "end":
             source_name = node_id_to_name.get(source_id)
             if source_name and source_name not in orchestrated_supervisors:
@@ -1109,7 +1171,12 @@ def _register_edges(
         source_targets.setdefault(agent_name, []).append((sup_name, None))
 
     for source_name, targets in source_targets.items():
-        if len(targets) == 1:
+        after = {condition: target_name for target_name, condition in targets if condition in ANSWERS}
+        if after:
+            builder.add_conditional_edges(
+                source_name, build_approval_router(after.get(APPROVED, END), after.get(REJECTED, END)), [*after.values(), END],
+            )
+        elif len(targets) == 1:
             target_name, condition = targets[0]
             if condition:
                 router_fn = build_conditional_router(condition, target_name)
@@ -1308,45 +1375,80 @@ def _normalise_human_node_config(config: dict[str, Any]) -> None:
     config.setdefault("notification_channel", DEFAULT_CHANNEL)
 
 
-def _prepare_decision_router(
+def _prepare_decision(
     node_data: dict[str, Any],
     config: dict[str, Any],
     edges: list[dict[str, Any]],
     node_id_to_name: dict[str, str],
     node_data_by_id: dict[str, dict[str, Any]],
 ) -> None:
-    """A decision router chooses among the steps it is connected to, and routes by ``next_nodes``.
+    """A Decision chooses among what it is connected to, steps or the End, and routes by ``next_nodes``.
 
-    Each choice is described by the name and the description of its step. Its edges get the
-    condition ``next_nodes``; its ``low_confidence_route`` (an id, a name or a graph name of one
-    of its steps) becomes a graph name.
+    Its edges get the condition ``next_nodes``. The steps that its config names, by id, name or graph name, become graph names.
+    A decision model is told the name and the description of each step.
     """
     node_name = config["node_name"]
-    out = [edge for edge in edges if edge["source_id"] == node_data["id"]]
-    if any(edge["target_id"] not in node_id_to_name for edge in out):
-        raise WorkflowCompilationError(
-            f"'{node_name}': a decision router chooses among steps. Please connect it to steps only, not to Start or End.",
-        )
-    if len(out) < 2:
-        raise WorkflowCompilationError(f"'{node_name}': a decision router needs at least two connected steps to choose from.")
-
-    targets = []
-    for edge in out:
+    targets: dict[str, dict[str, Any]] = {}
+    first_plain = None  # where the old ``rules`` went when none fitted
+    for edge in edges:
+        if edge["source_id"] != node_data["id"]:
+            continue
+        step = node_data_by_id.get(edge["target_id"]) or {}
+        is_end = step.get("node_type") == "end"
+        graph_name = END if is_end else node_id_to_name.get(edge["target_id"])
+        if graph_name is None:
+            raise WorkflowCompilationError(f"'{node_name}': a Decision leads to steps or to the End, and to nothing else.")
+        if not edge.get("condition"):
+            first_plain = first_plain or graph_name
         edge["condition"] = "next_nodes"
-        step = node_data_by_id[edge["target_id"]]
-        names = {edge["target_id"], step.get("name"), node_id_to_name[edge["target_id"]]}
-        description = ": ".join(text for text in (step.get("name"), step.get("description")) if text)
-        targets.append({"name": node_id_to_name[edge["target_id"]], "description": description, "names": names})
+        about = step.get("description") or ("Nothing more is to be done" if is_end else "")
+        targets[graph_name] = {
+            "description": ": ".join(text for text in (step.get("name"), about) if text),
+            "names": (str(edge["target_id"]), step.get("name"), graph_name),
+        }
+    if len(targets) < 2:
+        raise WorkflowCompilationError(f"'{node_name}': a Decision needs at least two connected steps to choose from.")
 
-    fallback = config.get("low_confidence_route")
-    if fallback:
-        chosen = next((target["name"] for target in targets if fallback in target["names"]), None)
-        if chosen is None:
-            raise WorkflowCompilationError(
-                f"'{node_name}': its route for unsure answers, '{fallback}', is not one of the steps it is connected to.",
-            )
-        config["low_confidence_route"] = chosen
-    config["decision_targets"] = [{"name": t["name"], "description": t["description"]} for t in targets]
+    def connected(route: Any) -> str | None:
+        return next((graph_name for graph_name, target in targets.items() if route in target["names"]), None)
+
+    def graph_name_of(route: Any, what: str) -> str:
+        if not route:
+            raise WorkflowCompilationError(f"'{node_name}': no step is chosen for {what}. Please choose one.")
+        if chosen := connected(route):
+            return chosen
+        for node_id, step in node_data_by_id.items():
+            if route in (node_id, step.get("name"), node_id_to_name.get(node_id)):
+                name = step.get("name") or step["node_type"]
+                raise WorkflowCompilationError(
+                    f"'{node_name}': '{name}' is chosen for {what}, but no arrow leads to it. Draw an arrow to '{name}'.",
+                )
+        raise WorkflowCompilationError(f"'{node_name}': the step for {what} no longer exists. Please choose another one.")
+
+    if config.get("router_type") == "decision":
+        if fallback := config.get("low_confidence_route"):
+            config["low_confidence_route"] = graph_name_of(fallback, "unsure answers")
+        config["decision_targets"] = [{"name": name, "description": t["description"]} for name, t in targets.items()]
+        return
+
+    conditions, otherwise = config.get("conditions"), config.get("otherwise_route")
+    if not conditions and isinstance(rules := config.get("rules"), dict):
+        otherwise = otherwise or first_plain or next(iter(targets))
+        conditions = [
+            {"operator": "contains", "value": word, "target": connected(route) or otherwise}
+            for route, word in rules.items() if str(word).strip()  # no word fits no text
+        ]
+    if not conditions:
+        raise WorkflowCompilationError(f"'{node_name}': a Decision by rules needs at least one rule.")
+    if not otherwise:
+        raise WorkflowCompilationError(f"'{node_name}' does not say which step comes next otherwise, when none of its rules fits.")
+    if problem := problem_with_shape(conditions):
+        raise WorkflowCompilationError(f"'{node_name}': {problem}")
+    for number, condition in enumerate(conditions, 1):
+        if problem := problem_with_rule(condition):
+            raise WorkflowCompilationError(f"'{node_name}': rule {number} {problem}")
+    config["conditions"] = [{**c, "target": graph_name_of(c.get("target"), f"rule {n}")} for n, c in enumerate(conditions, 1)]
+    config["otherwise_route"] = graph_name_of(otherwise, "everything else")
 
 
 def _safe_graph_name(name: str, fallback: str) -> str:

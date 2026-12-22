@@ -14,8 +14,11 @@ class CreateNodeRequest(BaseModel):
 
     node_type: str = Field(
         ...,
-        description="One of: agent, supervisor, human, router, transformer, start, end, trigger, rag",
-        examples=["agent", "supervisor", "rag"],
+        description=(
+            "One of: agent, transformer (a Code step), router (a Decision), human (an Approval), start, end, trigger. "
+            "A workflow has at most one start and one end."
+        ),
+        examples=["agent", "router", "human"],
     )
     name: str = Field(
         ...,
@@ -30,7 +33,13 @@ class CreateNodeRequest(BaseModel):
     )
     config: dict[str, Any] = Field(
         default_factory=dict,
-        description="Type-specific configuration (llm_config, prompt, skills, etc.)",
+        description=(
+            "Type-specific configuration (llm_config, prompt, skills, etc.). "
+            "transformer: transform_type is 'code'. "
+            "router: router_type is 'rule' (conditions: an ordered list of {field, operator, value, target}, where operator is "
+            "contains, equals, greater_than or less_than and target is a node id, and otherwise_route) or 'decision' "
+            "(decision_instructions, decision_threshold, low_confidence_route)."
+        ),
     )
     department_id: Optional[str] = Field(
         None,
@@ -69,7 +78,10 @@ class NodeResponse(BaseModel):
     workflow_id: uuid.UUID = Field(..., description="Parent workflow ID")
     node_type: str = Field(
         ...,
-        description="Node type. One of: agent, supervisor, human, router, transformer, start, end, trigger, rag",
+        description=(
+            "Node type. One of: agent, transformer, router, human, start, end, trigger. "
+            "Older workflows can have the retired supervisor, rag and document_ingestion."
+        ),
         examples=["agent"],
     )
     name: str = Field(..., description="Node display name")
@@ -85,12 +97,12 @@ class NodeResponse(BaseModel):
 
 
 class CreateNodeResponse(BaseModel):
-    """Response for node creation, includes auto-created artifacts (e.g. Clarifier)."""
+    """Response for node creation."""
 
     node: NodeResponse = Field(..., description="The newly created node")
     auto_created_nodes: list[dict] = Field(
         default_factory=list,
-        description="Any nodes auto-created as side-effects (e.g. clarifier node for a supervisor)",
+        description="Any nodes auto-created as side-effects. None are at present",
     )
     auto_created_edges: list[EdgeResponse] = Field(
         default_factory=list,

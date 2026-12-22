@@ -23,6 +23,8 @@ MARKER = "<<<omen-step-output>>>"
 MAX_SAMPLE = 20_000  # characters of sample input shown to the model
 
 _FENCE = re.compile(r"```(python|json)\s*\n(.*?)```", re.DOTALL)
+# Every fence, so that the end of one is not taken for the beginning of the next. It ends in a line of its own.
+_ANY_FENCE = re.compile(r"```([^\n`]*)\n(.*?)^[ \t]*```", re.DOTALL | re.MULTILINE)
 
 _INSTRUCTIONS = """You write one step of a business workflow as Python code.
 Write a single function `run(input)` that returns the result of the step.
@@ -71,12 +73,26 @@ def code_hash(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
+def json_in(text: str, default: Any = None, **options: Any) -> Any:
+    """The JSON that this text is, or has in a fence, as models often write it. ``default`` when there is none.
+
+    With JSON in several fences there is none either: one may be a quoted document, and nothing says which is the result.
+    """
+    def read(candidate: str) -> list[Any]:
+        try:
+            return [json.loads(candidate, **options)]
+        except (ValueError, RecursionError, ArithmeticError):
+            return []
+
+    if whole := read(text):
+        return whole[0]
+    fenced = [(kind.strip().lower(), data) for kind, body in _ANY_FENCE.findall(text) for data in read(body)]
+    return fenced[0][1] if len(fenced) == 1 and fenced[0][0] in ("", "json") else default
+
+
 def parse_input(text: str) -> Any:
     """JSON becomes data; any other text stays text."""
-    try:
-        return json.loads(text)
-    except (json.JSONDecodeError, TypeError):
-        return text
+    return json_in(text, default=text)
 
 
 def format_output(value: Any) -> str:

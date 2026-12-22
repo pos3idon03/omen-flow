@@ -37,12 +37,7 @@ describe('WorkflowNodeConfigTabs – Knowledge tab', () => {
         { id: 'rag-1', name: 'Company KB', status: 'ready', description: '', document_count: 0, triple_count: 0, created_at: '', updated_at: null },
         { id: 'rag-2', name: 'Legal Docs', status: 'ready', description: '', document_count: 0, triple_count: 0, created_at: '', updated_at: null },
       ],
-      allStores: [
-        { id: 'rag-1', name: 'Company KB', status: 'ready', description: '', document_count: 0, triple_count: 0, created_at: '', updated_at: null },
-        { id: 'rag-2', name: 'Legal Docs', status: 'ready', description: '', document_count: 0, triple_count: 0, created_at: '', updated_at: null },
-      ],
       fetchStores: vi.fn(),
-      fetchAllStores: vi.fn(),
     });
     vi.clearAllMocks();
   });
@@ -53,7 +48,7 @@ describe('WorkflowNodeConfigTabs – Knowledge tab', () => {
   });
 
   it('does not render the Knowledge tab for non-agent nodes', () => {
-    render(<WorkflowNodeConfigTabs {...DEFAULT_PROPS} nodeType="supervisor" />);
+    render(<WorkflowNodeConfigTabs {...DEFAULT_PROPS} nodeType="router" />);
     expect(screen.queryByText('Knowledge')).not.toBeInTheDocument();
   });
 

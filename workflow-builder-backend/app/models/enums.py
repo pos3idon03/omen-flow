@@ -18,9 +18,8 @@ class Capability(str, Enum):
 
 class RouterType(str, Enum):
     RULE = "rule"
-    SEMANTIC = "semantic"
-    CLASSIFIER = "classifier"
-    PLAN = "plan"
+    DECISION = "decision"
+    PLAN = "plan"  # only of the engine, behind a supervisor
 
 
 class LLMStatus(str, Enum):

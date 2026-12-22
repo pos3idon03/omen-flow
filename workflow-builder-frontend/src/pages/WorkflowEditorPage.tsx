@@ -12,7 +12,6 @@ import NodeConfigPanel from '../components/editor/NodeConfigPanel';
 import NodeModal from '../components/modals/NodeModal';
 import type { NodeModalPreFill } from '../components/modals/NodeModal';
 import AgentSelectorModal from '../components/modals/AgentSelectorModal';
-import EdgeModal from '../components/modals/EdgeModal';
 import ExecuteModal from '../components/modals/ExecuteModal';
 import Button from '../components/shared/Button';
 import { compileWorkflow } from '../api/execution';
@@ -20,7 +19,7 @@ import { createNode } from '../api/nodes';
 import { getDefaultConfig } from '../utils/nodeDefaults';
 import type { NodeType, NodeResponse } from '../types/node';
 import type { StandaloneAgent } from '../types/agent';
-import { CONTROL_FLOW_TYPES } from '../types/node';
+import { CONTROL_FLOW_TYPES, NODE_TYPE_LABELS } from '../types/node';
 import { Loader2, Play, Hammer, CheckCircle, Plus, X } from 'lucide-react';
 
 export default function WorkflowEditorPage() {
@@ -35,9 +34,6 @@ export default function WorkflowEditorPage() {
   const setWorkflowId = useFlowStore((s) => s.setWorkflowId);
   const loadFromApi = useFlowStore((s) => s.loadFromApi);
   const addNodeFromApi = useFlowStore((s) => s.addNodeFromApi);
-  const pendingConnection = useFlowStore((s) => s.pendingConnection);
-  const confirmConnection = useFlowStore((s) => s.confirmConnection);
-  const cancelConnection = useFlowStore((s) => s.cancelConnection);
   const flowNodes = useFlowStore((s) => s.nodes);
 
   const [agentSelectorOpen, setAgentSelectorOpen] = useState(false);
@@ -50,18 +46,8 @@ export default function WorkflowEditorPage() {
   const [compiled, setCompiled] = useState(false);
   const [compiling, setCompiling] = useState(false);
 
-  const edgeModalOpen = !!pendingConnection;
-
-  const { edgeSourceName, edgeTargetName } = useMemo(() => {
-    if (!pendingConnection)
-      return { edgeSourceName: '', edgeTargetName: '' };
-    const src = flowNodes.find((n) => n.id === pendingConnection.source);
-    const tgt = flowNodes.find((n) => n.id === pendingConnection.target);
-    return {
-      edgeSourceName: (src?.data as Record<string, unknown>)?.label as string || '?',
-      edgeTargetName: (tgt?.data as Record<string, unknown>)?.label as string || '?',
-    };
-  }, [pendingConnection, flowNodes]);
+  const arrowCount = useFlowStore((s) => s.edges.length);
+  const apiNodes = useMemo(() => flowNodes.map((n) => (n.data as { apiData: NodeResponse }).apiData), [flowNodes]);
 
   useEffect(() => {
     if (!id) return;
@@ -76,6 +62,8 @@ export default function WorkflowEditorPage() {
     }
   }, [currentWorkflow, loadFromApi]);
 
+  useEffect(() => setCompiled(false), [arrowCount]);
+
   const createControlFlowNode = useCallback(async (type: NodeType, initialConfig?: Record<string, unknown>) => {
     if (!id) return;
     try {
@@ -83,7 +71,7 @@ export default function WorkflowEditorPage() {
       const service = initialConfig?.trigger_service as string | undefined;
       const label = isTrigger
         ? `${(service || 'trigger').charAt(0).toUpperCase() + (service || 'trigger').slice(1)} Trigger`
-        : 'Start';
+        : NODE_TYPE_LABELS[type];
       const result = await createNode(id, {
         node_type: type,
         name: label,
@@ -132,19 +120,22 @@ export default function WorkflowEditorPage() {
     setNodeModalOpen(true);
   }, []);
 
-  const handleEditNode = useCallback((node: NodeResponse) => {
+  const handleEditNode = useCallback(async (node: NodeResponse) => {
+    if (!id) return;
+    // The page of a step shows the saved workflow: it must know what was added and connected here.
+    await fetchWorkflow(id);
     navigate(`/workflows/${id}/nodes/${node.id}`);
-  }, [id, navigate]);
+  }, [id, navigate, fetchWorkflow]);
 
   const handleNodeDoubleClick = useCallback(
     (nodeId: string) => {
-      const node = currentWorkflow?.nodes.find((n) => n.id === nodeId);
+      const node = apiNodes.find((n) => n.id === nodeId);
       const nonEditable: ReadonlySet<string> = new Set(['start', 'end']);
       if (node && !nonEditable.has(node.node_type)) {
         handleEditNode(node);
       }
     },
-    [currentWorkflow, handleEditNode],
+    [apiNodes, handleEditNode],
   );
 
   const handleNodeSave = async (data: {
@@ -166,11 +157,6 @@ export default function WorkflowEditorPage() {
     addToast(`Node "${result.node.name}" added`, 'success');
     setCompiled(false);
   };
-
-  const handleEdgeSave = useCallback(async (condition: string | undefined) => {
-    await confirmConnection(condition);
-    setCompiled(false);
-  }, [confirmConnection]);
 
   const handleCompile = async () => {
     if (!id) return;
@@ -271,18 +257,9 @@ export default function WorkflowEditorPage() {
         }}
         mode="create"
         nodeType={nodeModalType}
-        workflowName={currentWorkflow.name}
-        workflowNodes={currentWorkflow.nodes}
+        workflowNodes={apiNodes}
         preFill={nodeModalPreFill}
         onSave={handleNodeSave}
-      />
-
-      <EdgeModal
-        open={edgeModalOpen}
-        onClose={cancelConnection}
-        onSave={handleEdgeSave}
-        sourceName={edgeSourceName}
-        targetName={edgeTargetName}
       />
 
       {id && (

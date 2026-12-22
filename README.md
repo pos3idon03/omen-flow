@@ -28,7 +28,7 @@ The application is **dockerized** and runs as a set of microservices.
 - **Manifest**: Each workflow has a manifest (nodes + edges) and optional state/memory; guardrails (e.g. PII) can be configured per workflow.
 - **Node types**:
   - **Control flow**: `start`, `trigger`, `end`.
-  - **Execution**: `agent` (LLM + tools), `supervisor`, `router`, `human` (approval/interrupt), `transformer` (JSON, list or Markdown, or an **AI step**: code that the AI writes from a description and a person approves), `rag`. Agent nodes and AI steps run code in a [sandbox](#sandboxes).
+  - **Execution**: `agent` (LLM + tools, knowledge and files), `transformer` (**Code step**: a fixed calculation that the AI writes from a description and a person approves), `router` (**Decision**: chooses the next step by rules or by a decision model), `human` (**Approval**: a person approves or rejects, each with its own arrow, which may lead back to an earlier step). See the [invoice approval demo](docs/demo/invoice-approval/README.md). Agent nodes and code steps run code in a [sandbox](#sandboxes).
 - **Compilation & execution**:
   - **Compile**: Build the LangGraph from the current manifest.
   - **Execute**: Run with a message (and optional thread ID, attachments); supports **streaming** (SSE).
@@ -49,9 +49,9 @@ The application is **dockerized** and runs as a set of microservices.
 
 - **Stores**: CRUD for RAG stores (knowledge bases).
 - **Documents**: Upload/delete documents; extract (and cancel) for processing into chunks; status and graph-sample for inspection.
-- **Query**: Query a store (e.g. for testing or use inside RAG nodes).
+- **Query**: Query a store (e.g. for testing or to check what an agent will find).
 - **Evaluation**: Run evaluations and manage ground-truth Q&A; fetch latest evaluation results.
-- **RAG nodes** in workflows use hybrid search (vector + keyword), optional reranking and multi-query, backed by Neo4j and configured embeddings.
+- **Knowledge of an agent**: choose the stores in the Knowledge tab of an Agent step. They use hybrid search (vector + keyword), optional reranking and multi-query, backed by Neo4j and configured embeddings.
 
 ### 5. Tools & Integrations
 
@@ -116,11 +116,11 @@ The **chat-frontend** provides the chat UI: select workflow, send messages, view
 3. **Scheduled reporting** — Attach a schedule to a workflow that pulls data (e.g. via tools or APIs), runs analysis or summarization with an LLM, and returns the report.
 4. **Internal knowledge Q&A** — Build a RAG store from company docs; expose a chat workflow that queries the store and answers in natural language, with citations and optional human review for sensitive topics.
 5. **Document creation** — Ask in the chat for a report, a spreadsheet or slides; agents write the Word, Excel, PowerPoint or PDF file.
-6. **Content moderation pipeline** — Messages arrive via Telegram or Slack; workflow runs PII guardrails, uses an agent to assess policy compliance, and routes to human node for borderline cases before archiving or escalating.
-7. **Multi-step research agents** — Chat or trigger a workflow that plans tasks, calls tools (e.g. web search, Excel), uses RAG for internal knowledge, and iterates with supervisor/router nodes until a final answer or deliverable is produced.
+6. **Content moderation pipeline** — Messages arrive via Telegram or Slack; workflow runs PII guardrails, uses an agent to assess policy compliance, and routes to an Approval step for borderline cases before archiving or escalating.
+7. **Multi-step research agents** — Chat or trigger a workflow that plans tasks, calls tools (e.g. web search, Excel), uses knowledge graphs, and iterates through Decision and Approval steps until a final answer or deliverable is produced.
 8. **Planner-driven workflow design** — Describe a process in natural language; use the planner to generate or refine a workflow graph; drop it into the editor, wire triggers and tools, then run and iterate.
 9. **Department-specific bots** — Per department (or team), deploy workflows that combine shared RAG stores and prompts with department-specific tools (e.g. Excel for ops) and channels (Slack workspace, Telegram group).
-10. **Auditable assistive workflows** — Run workflows that always pass sensitive steps through a human node; use the Approvals page or Slack buttons for traceability; track token usage and routing logs for cost and compliance.
+10. **Auditable assistive workflows** — Run workflows that always pass sensitive steps through an Approval step; use the Approvals page or Slack buttons for traceability; track token usage and routing logs for cost and compliance.
 
 ---
 
@@ -195,7 +195,7 @@ half a CPU, at most 64 processes and **no network**, and a command may run for a
 |---|---|---|
 | An agent with the **Sandbox** toolkit (shell, files, export) | One per agent node **per conversation**, made at its first sandbox call | After 15 minutes without use, or when it is replaced (below). Not at the end of a run |
 | An agent in **Code Executor** mode | One per run of the agent; all its iterations share it | When the agent finishes |
-| An **AI step** (Transformer node of type "AI step") | One per run of the step | When the step finishes |
+| A **Code step** | One per run of the step | When the step finishes |
 
 - One agent in one conversation uses **one** sandbox, however many calls it makes. Parallel calls
   wait for each other rather than making more.
@@ -210,10 +210,10 @@ installation, not per agent:
 | Setting (in `docker-compose.yml`) | Default | When it is reached |
 |---|---|---|
 | `SANDBOX_MAX_SESSIONS`: sandboxes of conversations (toolkit and Code Executor) | 10 | A new one **replaces the conversation sandbox used longest ago**. That conversation loses its files and gets a fresh sandbox at its next call; the agent is told that it is new. |
-| `SANDBOX_MAX_STEP_SESSIONS`: sandboxes of AI steps | 4 | The step **waits** for a free one, up to a minute, then fails with "All sandboxes for steps are busy". It never ends another sandbox. |
+| `SANDBOX_MAX_STEP_SESSIONS`: sandboxes of Code steps | 4 | The step **waits** for a free one, up to a minute, then fails with "All sandboxes for steps are busy". It never ends another sandbox. |
 | `SESSION_TTL_SECONDS` / `STEP_SESSION_TTL_SECONDS`: time without use before a sandbox ends | 900 / 180 | |
 | `SANDBOX_MEMORY_LIMIT`, `SANDBOX_CPU_LIMIT`, `SANDBOX_PIDS_LIMIT` | 256m / 0.5 / 64 | Per sandbox |
-| `SANDBOX_NETWORK` | `none` | `bridge` gives every sandbox the internet, AI steps included |
+| `SANDBOX_NETWORK` | `none` | `bridge` gives every sandbox the internet, Code steps included |
 
 **Sizing.** At most `SANDBOX_MAX_SESSIONS + SANDBOX_MAX_STEP_SESSIONS` sandboxes run at once:
 with the defaults, 14 × 256 MB ≈ 3.5 GB of memory. About ten people can use sandbox agents at the

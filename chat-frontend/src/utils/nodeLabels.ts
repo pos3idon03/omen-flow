@@ -3,9 +3,9 @@ const LABEL_MAP: Record<string, string> = {
   retriever: 'Scanning knowledge base...',
   rag_retriever: 'Retrieving documents...',
   supervisor: 'Coordinating agents...',
-  router: 'Routing request...',
-  transformer: 'Transforming data...',
-  human: 'Awaiting human input...',
+  router: 'Choosing the next step...',
+  transformer: 'Running the code step...',
+  human: 'Waiting for approval...',
 };
 
 const PATTERN_LABELS: [RegExp, string][] = [

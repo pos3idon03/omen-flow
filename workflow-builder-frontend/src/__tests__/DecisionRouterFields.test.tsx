@@ -4,23 +4,24 @@ import DecisionRouterFields from '../components/editor/DecisionRouterFields';
 import type { NodeResponse } from '../types/node';
 
 const node = (id: string, name: string, node_type: string) => ({ id, name, node_type } as unknown as NodeResponse);
-const NODES = [node('s', 'Start', 'start'), node('r', 'Triage', 'router'), node('b', 'Billing', 'agent'), node('h', 'Helpdesk', 'agent'), node('e', 'End', 'end')];
+const STEPS = [node('b', 'Billing', 'agent'), node('h', 'Helpdesk', 'agent'), node('e', 'End', 'end')];
 
 describe('DecisionRouterFields', () => {
-  it('offers only the other steps as the route for unsure answers, and saves the id of the chosen one', () => {
+  it('offers the steps by name for unsure answers, the connected ones first, and saves the id', () => {
     const updateConfig = vi.fn();
-    render(<DecisionRouterFields config={{ router_type: 'decision' }} updateConfig={updateConfig} workflowNodes={NODES} nodeName="Triage" />);
+    render(<DecisionRouterFields config={{ router_type: 'decision' }} updateConfig={updateConfig} steps={STEPS} connectedIds={['h', 'e']} />);
 
-    const select = screen.getByLabelText('Route for unsure answers') as HTMLSelectElement;
-    expect(Array.from(select.options).map((o) => o.text)).toEqual(['— The first connected step —', 'Billing', 'Helpdesk']);
+    const select = screen.getByLabelText('Step for unsure answers') as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.text))
+      .toEqual(['— The first connected step —', 'Helpdesk', 'End', 'Billing (not connected yet)']);
 
-    fireEvent.change(select, { target: { value: 'h' } });
-    expect(updateConfig).toHaveBeenCalledWith('low_confidence_route', 'h');
+    fireEvent.change(select, { target: { value: 'e' } });
+    expect(updateConfig).toHaveBeenCalledWith('low_confidence_route', 'e');
   });
 
   it('keeps the threshold of the Settings until one is entered', () => {
     const updateConfig = vi.fn();
-    render(<DecisionRouterFields config={{ decision_threshold: 0.8 }} updateConfig={updateConfig} nodeName="Triage" />);
+    render(<DecisionRouterFields config={{ decision_threshold: 0.8 }} updateConfig={updateConfig} steps={[]} />);
 
     const threshold = screen.getByLabelText('Confidence threshold');
     fireEvent.change(threshold, { target: { value: '' } });

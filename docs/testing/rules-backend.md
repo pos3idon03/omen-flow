@@ -51,6 +51,30 @@ test `the_list_of_rules` fails when a name in this list does not exist.
 | The server does not start with a version of LangGraph that it was not checked with | `failed_and_lost_answers`: `neither_program_starts_with_another_library`, `the_library_versions_are_pinned` |
 | Old rows, and requests of older apps without the new fields, approve nothing by accident | `only_what_is_shown`: `an_old_row_without_any_of_the_new_fields`; `the_question_that_was_shown`: `any_other_text_is_no_answer_to_an_unseen_action` |
 
+## Steps and arrows of a workflow
+
+| Rule | Test |
+| --- | --- |
+| A workflow is made of agents, Code steps, Decisions and Approvals, a Trigger, one Start and one End. A supervisor, a RAG node and a node for documents are refused, also in a file, of which nothing is imported then | `the_nodes_of_a_workflow`: `these_can_be_added`, `a_retired_one_is_refused_with_a_reason`, `there_is_one_start_and_one_end`, `a_file_with_nodes_that_cannot_be_added_leaves_nothing_behind` |
+| A new Code step runs code. An old one that formats a text stays as it is | `the_nodes_of_a_workflow`: `a_new_code_step_runs_code_and_nothing_else`, `an_old_step_that_formats_can_still_be_changed_but_no_code_step_becomes_one` |
+| Every step can lead to every other one, also back to an earlier one, and to the End | `the_nodes_of_a_workflow`: `every_step_can_lead_to_every_other_one_and_to_the_end`, `a_workflow_can_start_with_any_step`, `an_arrow_can_lead_back_to_an_earlier_step` |
+| Start, an agent and a Code step lead to one next step. A second arrow is refused and not dropped in silence, and the sentence names the Decision | `the_nodes_of_a_workflow`: `a_second_arrow_needs_a_decision`, `an_arrow_with_a_condition_comes_from_a_decision_or_an_approval`; `an_approval_decides`: `no_arrow_is_dropped_in_silence`, `an_old_conditional_arrow_does_not_follow_an_earlier_decision` |
+| An arrow leads where it is drawn, whatever condition a file gives it, so nothing goes past an Approval | `an_approval_decides`: `no_condition_of_a_file_leads_past_an_approval` |
+| The same arrow is drawn once. Both answers of an Approval can lead to one step | `the_nodes_of_a_workflow`: `the_same_arrow_is_drawn_once`, `both_answers_of_an_approval_can_lead_to_one_step` |
+| A workflow in which an arrow leads to every step needs a Start node: it is refused, and not begun anywhere | `an_approval_decides`: `a_loop_without_a_start_is_not_built` |
+| A Decision goes by rules or asks a decision model, and by nothing else | `the_nodes_of_a_workflow`: `a_decision_goes_by_rules_or_asks_a_decision_model`; `decisions_by_rules`: `one_that_cannot_work_is_named_when_the_workflow_is_built` |
+| The first rule that fits wins, and else the route for everything else. A field that is not there, a text that is no JSON and a value that is no number fit no rule and break nothing | `decisions_by_rules`: `the_first_rule_that_fits_wins`, `with_a_field_it_reads_it_from_json`, `without_a_field_it_looks_at_the_whole_text`, `a_text_without_the_field_never_breaks_it` |
+| A rule that could never fit is refused when the workflow is built: a comparison with what is no number, or no text to look for. So is a route to a step that is not chosen, is gone or has no arrow. The sentence has the number of the rule and the name of the step, and no id | `decisions_by_rules`: `one_that_cannot_work_is_named_when_the_workflow_is_built`; `decisions`: `a_fallback_must_be_one_of_its_steps` |
+| Data in a fence counts only when the text has one such fence. With several, a quoted document could be taken for the result, so the text stays text | `ai_generated_steps`: `of_several_data_in_a_text_none_is_chosen`, `a_fence_that_is_no_json_does_not_hide_the_one_that_is` |
+| A Decision reads what the step before it has said, and no note of the app | `decisions_by_rules`: `it_reads_the_step_before_it_and_not_a_note_of_the_app`; `decisions`: `the_model_does_not_judge_a_note_of_the_app` |
+| A Decision can lead to the End | `decisions_by_rules`: `the_end_is_a_choice_too`; `decisions`: `an_unsure_answer_can_end_the_run` |
+| An imported Decision leads to the imported steps, and an unfinished one can be imported | `the_nodes_of_a_workflow`: `an_imported_decision_leads_to_the_imported_steps`, `an_unfinished_decision_can_be_imported` |
+| A file whose nodes have no id, the same id, a kind that is no text or rules that are none is refused with the name of the node, and nothing of it is imported | `the_nodes_of_a_workflow`: `a_file_that_cannot_be_read_leaves_nothing_behind` |
+| The run follows the answer of a reviewer, and ends when that answer has no arrow. Only a clear approval approves, and only a reviewer can decide | `an_approval_decides`: `the_run_follows_the_answer`, `only_a_clear_approval_approves`, `only_a_reviewer_can_decide`, `a_stored_approval_with_unclear_arrows_is_not_built`, `answers_and_a_supervisor_do_not_mix`; `the_nodes_of_a_workflow`: `an_approval_has_one_arrow_or_one_for_each_answer` |
+| A reviewer reads what this request has made, and nothing of an earlier one in the same chat | `an_approval_decides`: `the_reviewer_reads_only_what_this_request_has_made` |
+| The next step reads why the reviewer has rejected | `an_approval_decides`: `the_next_step_reads_why_it_was_rejected` |
+| After a rejection a workflow can go back. Each round works with what is new, asks again, and gives an agent all its attempts. A loop without an end is cut off | `an_approval_decides`: `a_rejected_invoice_is_read_again_and_asked_about_again`, `many_rounds_are_fine`, `the_check_of_an_agent_begins_anew_in_each_round`, `a_loop_without_an_end_is_cut_off` |
+
 ## Who may do what
 
 The decision for every route of the app is the table in `who_may_use_each_route`. It is compared with the routes that the

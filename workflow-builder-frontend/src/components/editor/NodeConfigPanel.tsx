@@ -36,7 +36,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
 
   const color = NODE_TYPE_COLORS[node.node_type];
   const config = node.config as Record<string, unknown>;
-  const prompt = config?.prompt as Record<string, string> | undefined;
+  const prompt = node.node_type === 'agent' ? (config?.prompt as Record<string, string> | undefined) : undefined;
   const llmConfig = config?.llm_config as InlineLLMConfig | undefined;
 
   return (
@@ -62,7 +62,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
 
         {node.description && (
           <div>
-            <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Description</p>
+            <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">{node.node_type === 'human' ? 'Question for the reviewer' : 'Description'}</p>
             <p className="text-xs text-spotify-silver">{node.description}</p>
           </div>
         )}

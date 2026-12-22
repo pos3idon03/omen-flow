@@ -180,10 +180,10 @@ class FinalResponseNode(BaseNode):
 
 CONTROL_FLOW_TYPES: set[str] = {"start", "end", "trigger"}
 
-USER_CREATABLE_TYPES: set[str] = {
-    "agent", "supervisor", "router", "human", "start", "trigger",
-    "rag", "document_ingestion",
-}
+USER_CREATABLE_TYPES: set[str] = {"agent", "transformer", "router", "human", "start", "end", "trigger"}
+
+# The engine still runs them, but no workflow gets a new one.
+RETIRED_TYPES: set[str] = {"supervisor", "rag", "document_ingestion"}
 
 SYSTEM_AUTO_TYPES: set[str] = {"evaluator", "final_response"}
 
