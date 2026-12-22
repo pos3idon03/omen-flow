@@ -230,6 +230,16 @@ async def test_a_call_outside_of_a_run_is_other_usage_and_no_run(lines, fake_db,
     assert [item.run_count for item in (await activity_manager.get_usage_by_model()).data] == [1]
 
 
+async def test_the_chat_of_an_agent_is_usage_of_that_agent_only(fake_db):
+    def used(source: str, agent: str) -> dict:
+        return {"event_type": "llm_response", "source": source, "node_name": agent, "total_tokens": 30, "created_at": "2026-12-22T10:00:00+00:00"}
+
+    fake_db.seed("logger_activity", used("agent_testing", "Recruiter"), used("agent_testing", ""), used("chat_title", ""))
+    agents, other = await activity_manager.get_usage_by_agent(), await activity_manager.get_usage_other()
+    assert [(item.agent_name, item.total_tokens) for item in agents.data] == [("Recruiter", 30)]
+    assert {item.source_label: item.total_tokens for item in other.data} == {"Agent Testing": 30, "Chat Titles": 30}
+
+
 async def test_a_helper_in_a_run_works_for_the_agent(lines, monkeypatch):
     async def title_llm(_workflow_id):
         return init_chat_llm_from_db(GPT)

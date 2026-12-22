@@ -445,7 +445,7 @@ async def get_usage_other(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> UsageOtherResponse:
-    """Token usage from non-workflow sources (routing, playground, etc.)."""
+    """Token usage of no workflow and no agent (routing, playground, etc.)."""
     rows = await logger_activity_dal.list_activities(
         start_date=start_date, end_date=end_date,
         event_types=["llm_response"], ascending=True,
@@ -457,6 +457,8 @@ async def get_usage_other(
             continue
         if _is_virtual_workflow(row):
             continue
+        if source not in _OTHER_SOURCE_LABELS and _resolve_agent_name(row):
+            continue  # ``get_usage_by_agent`` has it
         label = _OTHER_SOURCE_LABELS.get(source, source.replace("_", " ").title())
         item = grouped.setdefault(label, OtherUsage(source_label=label))
         item.total_tokens += int(row.get("total_tokens") or 0)
