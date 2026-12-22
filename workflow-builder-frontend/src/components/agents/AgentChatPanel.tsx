@@ -5,7 +5,7 @@ import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import KeptText from './KeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
-import MessageAttachments from '../shared/MessageAttachments';
+import MessageAttachments, { FileDownloads } from '../shared/MessageAttachments';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
 import LostConnection, { type RunConnection } from '../shared/LostConnection';
@@ -60,8 +60,31 @@ function withAnswer(messages: AgentChatMessage[], answer?: AgentChatMessage): Ag
   if (answer?.role !== 'assistant') return messages;
   const last = messages[messages.length - 1];
   const isThere = last?.role === 'assistant' && last.content === answer.content;
-  return isThere ? [...messages.slice(0, -1), { ...last, run_summary: answer.run_summary }] : [...messages, answer];
+  if (!isThere) return [...messages, answer];
+  const attachments = last.attachments?.length ? last.attachments : answer.attachments;
+  return [...messages.slice(0, -1), { ...last, attachments, run_summary: answer.run_summary }];
 }
+
+/** What the server saves above the files of a run that has no answer. */
+const FILES_MADE = 'These files were made before the work ended:';
+
+const isFromPerson = (m: AgentChatMessage) => m.role === 'user';
+/** What was said since the last message of the person. */
+const lastTurn = (messages: AgentChatMessage[]) => messages.slice(messages.map(isFromPerson).lastIndexOf(true) + 1);
+
+/** With the files of a run that ended without an answer, but for those that its turn shows already. */
+function withFiles(messages: AgentChatMessage[], files?: Attachment[] | null): AgentChatMessage[] {
+  const there = new Set(lastTurn(messages).flatMap((m) => m.attachments ?? []).map((file) => file.storage_path));
+  const attachments = (files ?? []).filter((file) => !file.storage_path || !there.has(file.storage_path));
+  if (attachments.length === 0) return messages;
+  return [...messages, {
+    id: `files-${Date.now()}`, role: 'assistant', content: FILES_MADE, tool_calls: [], attachments, created_at: new Date().toISOString(),
+  }];
+}
+
+/** Whether the saved messages have all of those on the screen, and what came of the last one. */
+const hasEnd = (saved: AgentChatMessage[], shown: AgentChatMessage[]) =>
+  lastTurn(saved).length > 0 && saved.filter(isFromPerson).length >= shown.filter(isFromPerson).length;
 
 /** What comes before the message of a run is saved. */
 const BEFORE_IT_BEGINS = new Set(['thread_id', 'doc_progress', 'doc_done']);
@@ -137,6 +160,8 @@ export default function AgentChatPanel({
   const [running, setRunning] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(selectedThreadId ?? null);
   const [messages, setMessages] = useState<AgentChatMessage[]>([]);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const [streamingResponse, setStreamingResponse] = useState('');
   const [streamingThinking, setStreamingThinking] = useState<ThinkingEntry[]>([]);
   /** The attached files that the server reads now. */
@@ -191,6 +216,7 @@ export default function AgentChatPanel({
   /** The run whose question was answered, and whose events were gone, when the history was read again for it. */
   const expiredRunRef = useRef<string | null>(null);
   const showSavedRef = useRef(() => {});
+  const showEndRef = useRef(() => {});
   const showRef = useRef<(next: Question) => void>(() => {});
   const followOpenedRef = useRef<(runId: string, saved: AgentChatMessage[], thread: string) => void>(() => {});
 
@@ -200,6 +226,7 @@ export default function AgentChatPanel({
       // A run that only waits has no stream of its own to say it.
       clearQuestion();
       setNotice('This was stopped.');
+      showEndRef.current();
     },
     onLeave: (reason) => {
       clearQuestion();
@@ -402,9 +429,10 @@ export default function AgentChatPanel({
 
   /** For an 'error' event and for a request that failed. `open` is the question that is certainly still open. */
   const refuse = useCallback(
-    (reason: { message?: string }, open: Question | null = null) => {
+    (reason: { message?: string; attachments?: Attachment[] | null }, open: Question | null = null) => {
       const next = afterRefusal(open, reason);
       if (next) show(next);
+      setMessages((prev) => withFiles(prev, reason.attachments));
       setError(mayHaveBegun(reason) ? LOST_REQUEST : reason.message || 'Agent execution failed');
       if (!isConversationGone(reason)) return;
       setError(`${reason.message} Send your text again to begin a new one.`);
@@ -433,12 +461,13 @@ export default function AgentChatPanel({
         tell({ plans: plansAfter(progressRef.current.plans, event.steps, agent) });
       } else if (event.type === 'done') {
         clearStreaming();
-        if (event.response) {
+        if (event.response || event.attachments?.length) {
           const answer: AgentChatMessage = {
             id: `resp-${Date.now()}`,
             role: 'assistant',
-            content: event.response,
+            content: event.response ?? '',
             tool_calls: [],
+            attachments: event.attachments,
             created_at: new Date().toISOString(),
             run_summary: event.run_summary,
           };
@@ -449,6 +478,7 @@ export default function AgentChatPanel({
         show(questionOf(event));
       } else if (event.type === 'terminated') {
         clearStreaming();
+        setMessages((prev) => withFiles(prev, event.attachments));
         setNotice(event.message || 'This was stopped.');
       } else if (event.type === 'error') {
         refuse(event);
@@ -471,6 +501,17 @@ export default function AgentChatPanel({
   }, [clearStreaming, clearQuestion]);
   showSavedRef.current = showSaved;
 
+  /** After a question was stopped: no event tells what was made before it, but it is saved. */
+  showEndRef.current = () => {
+    const thread = runThreadRef.current;
+    const latest = abortRef.current;
+    if (!thread) return;
+    getChatHistory(agentId, thread).then(({ messages: saved }) => {
+      const isHere = shownThreadRef.current === thread && abortRef.current === latest && !latest?.signal.aborted;
+      if (isHere && hasEnd(saved, messagesRef.current)) setMessages(saved);
+    }).catch(() => {}); // What is on the screen stays.
+  };
+
   /**
    * Follows a run from its first event. `reading` ends only the reading, not the run. `opened` are the saved messages
    * of its thread when it was not asked for here: what it has said or saved since comes from the server.
@@ -485,9 +526,9 @@ export default function AgentChatPanel({
     let how = '';
     const reread = (isLast: boolean, hasAnswered = false) => getChatHistory(agentId, thread).then(({ messages: saved }) => {
       if (signal.aborted || abortRef.current !== reading || isOver !== isLast) return;
-      const last = saved[saved.length - 1];
-      const isSaid = (text: string) => last?.role === 'assistant' && last.content === text;
-      if (!opened && !isSaid(how)) return;
+      if (!opened && !hasEnd(saved, messagesRef.current)) return;
+      // It can be in more than one message: what an action has done is saved apart from how the run ended.
+      const isSaid = (text: string) => !lastTurn(saved).reduce((left, m) => left.replace(m.content, ''), text).trim();
       setMessages((prev) => (hasAnswered ? withAnswer(saved, prev[prev.length - 1]) : saved));
       // The conversation says it now, and after a reload too.
       setError((prev) => (isSaid(prev) ? '' : prev));
@@ -776,6 +817,7 @@ export default function AgentChatPanel({
               {msg.role === 'assistant' ? (
                 <>
                   <ChatMarkdown content={msg.content} />
+                  {!!msg.attachments?.length && <FileDownloads files={msg.attachments} />}
                   {msg.run_summary && <p className="mt-1.5 text-xs text-spotify-lightgray">{msg.run_summary}</p>}
                   {msg.content.trim() && (
                     <div className="mt-1.5">

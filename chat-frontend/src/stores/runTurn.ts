@@ -644,6 +644,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
   const handle = (event: SSEEvent) => {
     showProgress(event);
     if (event.type === 'chunk' && event.content && event.node !== '__system__') results.push(event.content);
+    const attachments = event.attachments?.length ? event.attachments : undefined;
 
     if (event.type === 'routing_step' && event.workflow_name) {
       turn.name = event.workflow_name;
@@ -660,9 +661,9 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     } else if (event.type === 'error') {
       // A question that is out of date has an error of its own. A turn without a text only asks, so nothing is lost.
       if (event.refused || isQuestionOutdated(event) || (turn.question && !turn.query)) refuse(event);
-      else result('system', `Error: ${event.message || 'An unexpected error occurred'}`);
+      else result('system', `Error: ${event.message || 'An unexpected error occurred'}`, { attachments });
     } else if (event.type === 'terminated') {
-      result('system', event.message || 'This was stopped before it ended. An action that was at work may already be partly done.');
+      result('system', event.message || 'This was stopped before it ended. An action that was at work may already be partly done.', { attachments });
     }
   };
 

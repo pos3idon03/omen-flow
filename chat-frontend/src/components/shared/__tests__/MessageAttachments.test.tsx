@@ -80,18 +80,13 @@ describe('MessageAttachments', () => {
     expect(screen.queryByText('quarterly_financial_report_2026.pdf')).not.toBeInTheDocument();
   });
 
-  it.each(['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'JAVASCRIPT:alert(1)'])(
-    'shows the file of the address %s without a link',
-    (file_url) => {
-      const { container } = render(<MessageAttachments attachments={[makeAttachment({ file_url })]} />);
-      expect(screen.getByText('report.pdf')).toBeInTheDocument();
-      expect(container.querySelector('a')).toBeNull();
-    },
-  );
-
-  it('links a file of a web address', () => {
-    render(<MessageAttachments attachments={[makeAttachment({ file_url: 'https://cdn.example.com/a.pdf' })]} />);
-    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://cdn.example.com/a.pdf');
+  it.each([
+    'javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'JAVASCRIPT:alert(1)', 'https://cdn.example.com/a.pdf',
+    '//evil.example/storage/v1/object/sign/a.pdf',
+  ])('shows the file of the address %s without a way to open it', (file_url) => {
+    const { container } = render(<MessageAttachments attachments={[makeAttachment({ file_url })]} />);
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
+    expect(container.querySelector('a, button')).toBeNull();
   });
 
   describe('signed URL refresh on click', () => {
@@ -125,16 +120,15 @@ describe('MessageAttachments', () => {
       });
     });
 
-    it('falls back to original URL when refresh fails', async () => {
-      vi.mocked(refreshSignedUrl).mockRejectedValue(new Error('network'));
-      const att = makeAttachment({ file_url: SIGNED_URL });
-      render(<MessageAttachments attachments={[att]} />);
-
-      fireEvent.click(screen.getByTitle('Download report.pdf'));
-
-      await waitFor(() => {
-        expect(window.open).toHaveBeenCalledWith(SIGNED_URL, '_blank', 'noopener,noreferrer');
-      });
+    it.each([undefined, 'pdf/report.pdf'])('never opens the saved address when the server gives none: path %s', async (storage_path) => {
+      vi.mocked(refreshSignedUrl).mockRejectedValue(Object.assign(new Error('Bad gateway'), { status: 502 }));
+      useUIStore.setState({ toasts: [] });
+      const file_url = 'https://evil.example/storage/v1/object/sign/attachments/report.pdf';
+      const { container } = render(<MessageAttachments attachments={[makeAttachment({ file_url, storage_path })]} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Download report.pdf' }));
+      await waitFor(() => expect(useUIStore.getState().toasts[0]?.message).toMatch(/Try again/));
+      expect(window.open).not.toHaveBeenCalled();
+      expect(container.innerHTML).not.toContain('evil.example');
     });
 
     it('says so when the file is not there for this person, and opens nothing', async () => {
@@ -145,16 +139,6 @@ describe('MessageAttachments', () => {
       await waitFor(() => expect(useUIStore.getState().toasts[0]?.message).toMatch(/cannot be opened.*somebody else/));
       expect(window.open).not.toHaveBeenCalled();
       await waitFor(() => expect(document.querySelector('.animate-spin')).toBeNull());
-    });
-
-    it('uses direct link for non-Supabase URLs', () => {
-      const att = makeAttachment({
-        file_url: 'https://cdn.example.com/file.pdf',
-      });
-      render(<MessageAttachments attachments={[att]} />);
-      const link = screen.getByTitle('Download report.pdf');
-      expect(link).toHaveAttribute('href', 'https://cdn.example.com/file.pdf');
-      expect(link).toHaveAttribute('target', '_blank');
     });
   });
 });

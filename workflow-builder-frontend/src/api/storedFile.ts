@@ -1,10 +1,17 @@
 import apiClient from './client';
 
-/** Whether the address has the form of a file in the storage of the app. Any server can have such addresses. */
+/**
+ * Whether the address has the form of a file in the storage of the app: on a web server, or beginning with one `/`
+ * on this one. Any server can have such addresses, so it is only good for asking `refreshSignedUrl`.
+ */
 export function isSignedAddress(href: string | undefined): boolean {
-  if (!href?.trim()) return false;
+  const address = href?.trim() ?? '';
+  const isWhole = /^https?:\/\//i.test(address);
+  if (!isWhole && !/^\/(?![/\\])/.test(address)) return false;
   try {
-    return new URL(href).pathname.includes('/storage/v1/object/sign/');
+    const { origin, pathname } = new URL(address, window.location.href);
+    // The browser leaves out a tab or a line break, which can hide a second `/`.
+    return (isWhole || origin === window.location.origin) && pathname.includes('/storage/v1/object/sign/');
   } catch {
     return false;
   }

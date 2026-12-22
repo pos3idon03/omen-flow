@@ -42,6 +42,20 @@ describe('markdownLinks', () => {
       expect(isSignedAddress('https://example.com/report.pdf')).toBe(false);
     });
 
+    it.each([
+      '/api/storage/v1/object/sign/attachments/a.pdf?token=t', 'https://omen.example/api/storage/v1/object/sign/attachments/a.pdf',
+    ])('returns true for the links of the own server: %s', (href) => {
+      expect(isSignedAddress(href)).toBe(true);
+    });
+
+    it.each([
+      '//evil.example/storage/v1/object/sign/a', '\\\\evil.example\\storage/v1/object/sign/a', '/\\evil.example/storage/v1/object/sign/a',
+      '/\t/evil.example/storage/v1/object/sign/a', 'javascript:/storage/v1/object/sign/a', 'data:/storage/v1/object/sign/a',
+      'blob:http://localhost:3000/storage/v1/object/sign/a', 'ftp://evil.example/storage/v1/object/sign/a', 'storage/v1/object/sign/a',
+    ])('returns false for %j', (href) => {
+      expect(isSignedAddress(href)).toBe(false);
+    });
+
     it('returns false for undefined and empty', () => {
       expect(isSignedAddress(undefined)).toBe(false);
       expect(isSignedAddress('')).toBe(false);

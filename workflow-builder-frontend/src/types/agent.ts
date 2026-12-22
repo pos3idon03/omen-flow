@@ -39,7 +39,8 @@ export interface AgentChatMessage {
   role: 'user' | 'assistant';
   content: string;
   tool_calls: string[];
-  attachments?: Attachment[];
+  /** What the person sent, or what the agent made for this answer. */
+  attachments?: Attachment[] | null;
   created_at?: string | null;
   /** How an answer of this session came about, in one line. */
   run_summary?: string | null;
@@ -81,6 +82,8 @@ export interface AgentChatEvent {
   name?: string;
   response?: string;
   message?: string;
+  /** Of 'done', 'error' and 'terminated': the files that the run made. */
+  attachments?: Attachment[] | null;
   /** Of 'done': one line about the run, as it is saved. */
   run_summary?: string | null;
   /** Of an 'error': the server has taken nothing of what was sent. */

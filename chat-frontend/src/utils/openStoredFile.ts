@@ -2,17 +2,13 @@ import { refreshSignedUrl } from '../api/storedFile';
 import { useUIStore } from '../stores/uiStore';
 
 const NOT_THERE = 'This file cannot be opened: it is not there any more, or it belongs to somebody else.';
+const FAILED = 'This file could not be opened. Try again.';
 
-/** Opens a file of the storage at a fresh address. The one that was saved is tried when the server cannot give one. */
+/** Opens a file of the storage at a fresh address. Never at the one that was saved: that can lead anywhere. */
 export async function openStoredFile(signedUrl: string, storagePath?: string): Promise<void> {
-  let address = signedUrl;
   try {
-    address = await refreshSignedUrl({ storagePath, signedUrl });
+    window.open(await refreshSignedUrl({ storagePath, signedUrl }), '_blank', 'noopener,noreferrer');
   } catch (err) {
-    if ((err as { status?: number }).status === 404) {
-      useUIStore.getState().addToast(NOT_THERE, 'error');
-      return;
-    }
+    useUIStore.getState().addToast((err as { status?: number }).status === 404 ? NOT_THERE : FAILED, 'error');
   }
-  window.open(address, '_blank', 'noopener,noreferrer');
 }
