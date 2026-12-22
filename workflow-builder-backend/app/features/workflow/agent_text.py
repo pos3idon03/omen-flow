@@ -255,6 +255,11 @@ def _why_it_ended(message: AIMessage) -> str:
     return str(about.get("finish_reason") or about.get("stop_reason") or "").lower()
 
 
+def was_cut_off(message: AIMessage) -> bool:
+    """Whether the model stopped at its output limit."""
+    return _why_it_ended(message) in _AT_OUTPUT_LIMIT
+
+
 def refused_files(messages: list[Any]) -> list[tuple[str, str]]:
     """The tools for designed files whose last call was refused, each with its file. Without those that were made since.
 

@@ -85,7 +85,7 @@ def system_models(fake_db, monkeypatch):
         for config_id, (vendor, name) in zip(ids, models, strict=True):
             fake_db.seed("llm_configs", {
                 "id": config_id, "vendor_name": vendor, "name": name, "type": "read_only", "status": "production",
-                "api_key": llm_dal.encrypt_value("sk-dummy"), "base_url": None, "max_tokens": 10, "temperature": 0.0,
+                "api_key": llm_dal.encrypt_value("sk-dummy"), "base_url": None, "max_tokens": 16384, "temperature": 0.0,
             })
         fake_db.seed("system_settings", dict(
             zip(("primary_llm_config_id", "secondary_llm_config_id"), ids, strict=False), id="s"))
