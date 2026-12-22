@@ -12,7 +12,6 @@ reader is connected makes no difference.
 import asyncio
 import uuid
 from contextlib import aclosing
-from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -21,14 +20,13 @@ from langgraph.graph import END, START, StateGraph
 
 from app.dal import agent_dal, agent_chat_dal
 from app.features.agents.step_tools import config_for_step, skill_ids
-from app.utils.llm_compat import detect_vendor, is_written_call
+from app.utils.llm_compat import is_written_call
 from app.features.tracing.tracing_projects import (
     get_agent_testing_project_name,
     project_scope,
 )
 from app.features.auth import ownership
 from app.features.guardrails.pii_guardrails import output_to_show, text_to_search_with, text_to_tell
-from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
 from app.features.workflow import agent_history, pause_gate, reviewer_questions, run_origin, stop, thread_lock
@@ -36,7 +34,6 @@ from app.features.workflow.agent_text import APP_NOTE, NO_ANSWER, NO_RESPONSE, a
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.live_status import Live, with_live
-from app.features.workflow.llm_provider import model_in_use
 from app.features.workflow.run_event_stream import (
     KEEPALIVE_EVENT_TYPE,
     mark_begun,
@@ -74,6 +71,7 @@ from app.utils.errors import (
 from app.utils.image_upload import extract_and_upload_images, keep_notice
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, node_of
 from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import FILES_OF, as_run
 from app.utils.tool_outcome import changes_outside, writes_by_outcome
@@ -138,6 +136,11 @@ async def _iter_with_heartbeat(aiterable: Any, interval: float | None = None) ->
 # ---------------------------------------------------------------------------
 # Graph compilation helpers
 # ---------------------------------------------------------------------------
+
+
+def _counted(agent_callable: Any, agent_name: str, thread_id: str) -> Any:
+    """This agent, whose calls of a model are logged as those of its chat, or of ``calls_of`` in the state of its run."""
+    return node_of(Caller("agent_testing", agent_name, agent_name, "agent", thread_id), agent_callable)
 
 
 async def _compile_agent_graph(agent_callable: Any) -> Any:
@@ -220,6 +223,7 @@ def _build_initial_state(
     channel_id: str | None = None,
     channel_type: str = "",
     app_note: str = "",
+    calls_of: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build a WorkflowState dict including chat history plus the new user message."""
     human_msg = build_human_message(message, attachments)
@@ -240,6 +244,7 @@ def _build_initial_state(
         "requester_user_id": requester_user_id or "",
         "channel_id": channel_id or "",  # each run says its own: the saved state holds that of the last one
         "channel_type": channel_type,
+        "calls_of": calls_of or {},
         "memory_context": memory_context,
         "soul_summary": soul_summary,
     }
@@ -309,8 +314,6 @@ async def _agent_events(
     config: dict[str, Any],
     requester_user_id: str | None = None,
     user_message: str = "",
-    source_override: str | None = None,
-    workflow_name_override: str | None = None,
     idle_seconds: float | None = None,
     tells_parts: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
@@ -335,7 +338,6 @@ async def _agent_events(
     held = thread_lock.current(thread_id)
     full_response_parts: list[str] = []
     tool_names: list[str] = []
-    started_at = datetime.now(UTC)
     last_llm_output: AIMessage | None = None
     last_text_only_output: AIMessage | None = None
     node_response: str | None = None
@@ -486,19 +488,6 @@ async def _agent_events(
         "type": "done", "response": final_text, **({"unfinished": why_unfinished} if why_unfinished else {}),
         **({"acted": acted} if acted else {}),
     }
-
-    try:
-        await _log_agent_test_activity(
-            thread_id=thread_id,
-            agent_name=agent_name,
-            config=config,
-            last_llm_output=last_llm_output,
-            started_at=started_at,
-            source_override=source_override,
-            workflow_name_override=workflow_name_override,
-        )
-    except Exception as exc:
-        logger.warning("Failed to log agent test activity: %s", type(exc).__name__)
 
 
 def _acted(began: list[str], messages: list[Any]) -> list[str]:
@@ -803,7 +792,7 @@ async def _run_agent_stream(
     try:
         step_config = await config_for_step(agent_row, waits_for or await _what_waits_on(thread_id))
         config = {**step_config, "node_name": agent_name}
-        agent_callable = await create_agent_node(config)
+        agent_callable = _counted(await create_agent_node(config), agent_name, thread_id)
     except Exception as exc:
         logger.error("Failed to build standalone agent callable: %s", type(exc).__name__)
         raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
@@ -826,6 +815,8 @@ async def _run_agent_stream(
         await run_origin.hand_over_to_app(thread_id)
     if note := answer.note if answer else thread_lock.current(thread_id).note:
         yield {"type": "chunk", "content": note}
+    overrides = {"source": source_override, "workflow_name": workflow_name_override}
+    calls_of = {key: name for key, name in overrides.items() if name}
     if answer is not None:
         query: Any = answer.query
     elif has_checkpointer:
@@ -849,6 +840,7 @@ async def _run_agent_stream(
             channel_id=channel_id,
             channel_type=channel_type,
             app_note=app_note,
+            calls_of=calls_of,
         )
     else:
         history = await _load_chat_history(agent_id, thread_id, run_id)
@@ -872,6 +864,7 @@ async def _run_agent_stream(
             channel_id=channel_id,
             channel_type=channel_type,
             app_note=app_note,
+            calls_of=calls_of,
         )
 
     if run_id:
@@ -893,8 +886,6 @@ async def _run_agent_stream(
         config=config,
         requester_user_id=requester_user_id,
         user_message=message,
-        source_override=source_override,
-        workflow_name_override=workflow_name_override,
         idle_seconds=_idle_for(config, idle_seconds),
         tells_parts=waits_for is not None,  # the plan reads this stream itself
     )
@@ -952,7 +943,7 @@ async def _resume_agent_stream(
     agent_name = agent_row.get("name", "standalone_agent")
     try:
         config = {**await config_for_step(agent_row, await _what_waits_on(thread_id)), "node_name": agent_name}
-        agent_callable = await create_agent_node(config)
+        agent_callable = _counted(await create_agent_node(config), agent_name, thread_id)
     except Exception as exc:
         logger.error("Failed to build agent callable for resume: %s", type(exc).__name__)
         raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
@@ -1103,7 +1094,7 @@ async def _resume_agent_to_stream(
             raise ApprovalOutOfDateError()
         agent_name = agent_row.get("name", "standalone_agent")
         config = {**await config_for_step(agent_row, waits_for), "node_name": agent_name}
-        compiled = await _compile_agent_graph(await create_agent_node(config))
+        compiled = await _compile_agent_graph(_counted(await create_agent_node(config), agent_name, thread_id))
     except ApprovalOutOfDateError:
         raise
     except Exception as exc:
@@ -1151,54 +1142,3 @@ async def _resume_agent_to_stream(
     if last["type"] == "done":
         return {**{k: v for k, v in last.items() if k != "type"}, "status": "completed", "thread_id": thread_id}
     return {**last, "status": "interrupted"}
-
-
-# ---------------------------------------------------------------------------
-# Observability
-# ---------------------------------------------------------------------------
-
-
-async def _log_agent_test_activity(
-    *,
-    thread_id: str,
-    agent_name: str,
-    config: dict[str, Any],
-    last_llm_output: AIMessage | None,
-    started_at: datetime,
-    source_override: str | None = None,
-    workflow_name_override: str | None = None,
-) -> None:
-    """Log an observability event for a standalone agent test run.
-
-    When *source_override* / *workflow_name_override* are provided the event
-    is attributed to that source and virtual workflow (e.g. Deep Agent or
-    Free Planning) instead of the default ``agent_testing``.
-    """
-    try:
-        llm_cfg = await model_in_use(config.get("llm_config"), may_make_images=True)
-        model_name = llm_cfg.get("name") or ""
-        usage = await activity_manager.extract_usage_details(
-            last_llm_output,
-            configured_vendor_name=detect_vendor(llm_cfg),
-            configured_model_name=model_name,
-        )
-        await activity_manager.log_event(
-            thread_id=thread_id,
-            source=source_override or "agent_testing",
-            workflow_name=workflow_name_override or "",
-            event_type="llm_response",
-            actor_name=agent_name,
-            node_name=agent_name,
-            node_type="agent",
-            model_name=usage.get("model_name", model_name),
-            prompt_tokens=usage.get("prompt_tokens", 0),
-            completion_tokens=usage.get("completion_tokens", 0),
-            total_tokens=usage.get("total_tokens", 0),
-            prompt_tokens_cost=usage.get("prompt_tokens_cost", 0.0),
-            completion_tokens_cost=usage.get("completion_tokens_cost", 0.0),
-            total_cost=usage.get("total_cost", 0.0),
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-    except Exception as exc:
-        logger.warning("Failed to log standalone agent test activity: %s", type(exc).__name__)

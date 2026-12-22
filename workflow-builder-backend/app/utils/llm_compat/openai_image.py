@@ -16,12 +16,14 @@ without modification.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import count_call
 
 logger = get_logger(__name__)
 
@@ -89,11 +91,14 @@ class OpenAIImageChatWrapper:
         if not base.startswith("gpt-image"):
             gen_kwargs["response_format"] = "b64_json"
 
+        began = datetime.now(UTC)
         response = await asyncio.wait_for(
             aimage_generation(**gen_kwargs),
             timeout=_IMAGE_GEN_TIMEOUT,
         )
-        return _image_response_to_ai_message(response, prompt)
+        reply = _image_response_to_ai_message(response, prompt)
+        await count_call(reply, self.model, began)  # no callback of LangChain sees this call
+        return reply
 
 
 def _extract_image_prompt(messages: list[Any]) -> str:
@@ -148,7 +153,11 @@ def _image_response_to_ai_message(response: Any, prompt: str) -> AIMessage:
     )
     text = revised or f"Generated image for: {prompt[:200]}"
 
+    usage = getattr(response, "usage", None)
     return AIMessage(
         content=text,
         additional_kwargs={"images": images} if images else {},
+        usage_metadata={
+            "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens, "total_tokens": usage.total_tokens,
+        } if usage else None,
     )

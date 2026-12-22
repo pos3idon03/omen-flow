@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from app.features.settings.settings_manager import get_soul_description, get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
@@ -132,6 +133,7 @@ def clear_soul_cache() -> None:
     logger.info("SOUL summary cache cleared")
 
 
+@counted_as("company_context")
 async def summarize_soul_for_workflow(
     soul_markdown: str,
     manifest: dict[str, Any],

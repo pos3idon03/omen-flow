@@ -41,6 +41,7 @@ from app.utils.context_window_resolver import get_context_window
 from app.features.llm_vendor import pricing_manager
 from app.utils import run_records
 from app.utils.logger import get_logger
+from app.utils.model_calls import NO_RUN
 
 logger = get_logger(__name__)
 
@@ -70,6 +71,22 @@ _OTHER_SOURCE_LABELS: dict[str, str] = {
     "agent_tester": "Agent Testing",
     "node_tester": "Node Testing",
     "evaluation": "Evaluation / LLM Judge",
+    # Calls that belong to no run, see ``app.utils.model_calls``.
+    "agent_planner": "Agent Planner",
+    "builder": "Builder Assistant",
+    "chat_title": "Chat Titles",
+    "company_context": "Company Context",
+    "connection_test": "Connection Tests",
+    "decisions": "Decisions",
+    "document_reading": "Document Reading",
+    "document_summaries": "Document Summaries",
+    "embeddings": "Embeddings",
+    "knowledge_evaluation": "Knowledge Evaluation",
+    "knowledge_search": "Knowledge Search",
+    "memory": "Memory",
+    "model_comparison": "Model Comparison",
+    "other": "Other",
+    "simulator": "Simulator",
 }
 
 _VIRTUAL_WORKFLOW_NAMES = {"Deep Agent", "Free Planning"}
@@ -92,27 +109,9 @@ def build_state_context(state: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
-async def extract_usage_details(
-    message: Any | None,
-    configured_vendor_name: str = "",
-    configured_model_name: str = "",
-    fallback_vendor_name: str = "",
-) -> dict[str, Any]:
+async def extract_usage_details(message: Any, vendor_name: str, configured_model_name: str) -> dict[str, Any]:
+    """What this reply of a model used, and its price. The price is 0 when it cannot be found out: the tokens count."""
     from app.features.workflow.llm_provider import vendor_of
-
-    effective_vendor = configured_vendor_name or fallback_vendor_name
-
-    if message is None:
-        return {
-            "vendor_name": effective_vendor,
-            "model_name": configured_model_name,
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "total_tokens": 0,
-            "prompt_tokens_cost": 0.0,
-            "completion_tokens_cost": 0.0,
-            "total_cost": 0.0,
-        }
 
     usage_metadata = getattr(message, "usage_metadata", None) or {}
     response_metadata = getattr(message, "response_metadata", None) or {}
@@ -137,20 +136,27 @@ async def extract_usage_details(
         or token_usage.get("total_tokens")
         or (prompt_tokens + completion_tokens)
     )
+    cached_prompt_tokens = min(max(_cached_tokens(usage_metadata, token_usage), 0), prompt_tokens)
     runtime_model_name = (
         response_metadata.get("model_name")
         or response_metadata.get("model")
         or getattr(message, "name", "")
         or configured_model_name
     )
-    pricing = await pricing_manager.calculate_usage_cost(
-        # Without a vendor no price is found.
-        vendor_name=effective_vendor or vendor_of(str(runtime_model_name or "")),
-        model_name=configured_model_name,
-        runtime_model_name=str(runtime_model_name or ""),
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-    )
+    vendor_name = vendor_name or vendor_of(str(runtime_model_name or ""))  # without one no price is found
+    pricing: dict[str, Any] = {}
+    try:
+        pricing = await pricing_manager.calculate_usage_cost(
+            vendor_name=vendor_name,
+            model_name=configured_model_name,
+            runtime_model_name=str(runtime_model_name or ""),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cached_prompt_tokens=cached_prompt_tokens,
+            charge=pricing_manager.charge_of(vendor_name, response_metadata),
+        )
+    except Exception as exc:
+        logger.warning("Price of a model call not found out: %s", type(exc).__name__)
     model_name = _normalize_model_name(str(
         pricing.get("model_name")
         or runtime_model_name
@@ -159,15 +165,24 @@ async def extract_usage_details(
     ))
 
     return {
-        "vendor_name": str(pricing.get("vendor_name") or effective_vendor or ""),
         "model_name": model_name,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
+        "cached_prompt_tokens": cached_prompt_tokens,
         "total_tokens": total_tokens,
         "prompt_tokens_cost": float(pricing.get("prompt_tokens_cost") or 0.0),
         "completion_tokens_cost": float(pricing.get("completion_tokens_cost") or 0.0),
         "total_cost": float(pricing.get("total_cost") or 0.0),
     }
+
+
+def _cached_tokens(usage_metadata: Any, token_usage: Any) -> int:
+    """The input tokens from the cache of the provider: a part of the prompt tokens, never more of them."""
+    cached = (usage_metadata.get("input_token_details") or {}).get("cache_read")
+    if cached is None:
+        details = token_usage.get("prompt_tokens_details") or {}  # of LiteLLM it can be an object
+        cached = details.get("cached_tokens") if isinstance(details, dict) else getattr(details, "cached_tokens", None)
+    return int(cached or 0)
 
 
 STEP_LIMIT = "step_limit"  # the reason of a "workflow_error": the graph was cut off, and its sender was told
@@ -187,6 +202,7 @@ async def log_event(
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     total_tokens: int = 0,
+    cached_prompt_tokens: int = 0,
     prompt_tokens_cost: float = 0.0,
     completion_tokens_cost: float = 0.0,
     total_cost: float = 0.0,
@@ -214,6 +230,7 @@ async def log_event(
         "model_name": _normalize_model_name(model_name),
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
+        "cached_prompt_tokens": cached_prompt_tokens,
         "total_tokens": total_tokens,
         "prompt_tokens_cost": prompt_tokens_cost,
         "completion_tokens_cost": completion_tokens_cost,
@@ -251,6 +268,12 @@ def _bucket_datetime(value: datetime | str | None, granularity: str) -> str:
     return dt.date().isoformat()
 
 
+def _run_of(row: dict[str, Any]) -> str:
+    """The thread of the run that this row belongs to. Empty for a call outside of any run: it only costs something."""
+    thread_id = str(row.get("thread_id") or "")
+    return "" if thread_id == NO_RUN else thread_id
+
+
 def _iter_usage_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [row for row in rows if row.get("event_type") in TOKEN_EVENTS]
 
@@ -272,16 +295,19 @@ async def get_usage_summary(
     prompt_tokens_cost = sum(float(row.get("prompt_tokens_cost") or 0.0) for row in usage_rows)
     completion_tokens_cost = sum(float(row.get("completion_tokens_cost") or 0.0) for row in usage_rows)
     total_cost = sum(float(row.get("total_cost") or 0.0) for row in usage_rows)
-    total_runs = len({row.get("thread_id") for row in rows if row.get("thread_id")})
+    total_runs = len({run for row in rows if (run := _run_of(row))})
+    tokens_of_runs = sum(int(row.get("total_tokens") or 0) for row in usage_rows if _run_of(row))
 
     by_model: dict[str, int] = defaultdict(int)
     for row in usage_rows:
         by_model[_normalize_model_name(str(row.get("model_name", "") or "")) or "Unknown"] += int(row.get("total_tokens") or 0)
 
     top_model = max(by_model.items(), key=lambda item: item[1])[0] if by_model else ""
-    avg_tokens = float(total_tokens / total_runs) if total_runs else 0.0
+    avg_tokens = float(tokens_of_runs / total_runs) if total_runs else 0.0
     return UsageSummaryResponse(
         total_tokens=total_tokens,
+        prompt_tokens=sum(int(row.get("prompt_tokens") or 0) for row in usage_rows),
+        cached_prompt_tokens=sum(int(row.get("cached_prompt_tokens") or 0) for row in usage_rows),
         prompt_tokens_cost=prompt_tokens_cost,
         completion_tokens_cost=completion_tokens_cost,
         total_cost=total_cost,
@@ -307,6 +333,7 @@ async def get_token_usage_over_time(
         bucket = _bucket_datetime(created_at, granularity)
         point = buckets.setdefault(bucket, TokenUsagePoint(date=bucket))
         point.prompt_tokens += int(row.get("prompt_tokens") or 0)
+        point.cached_prompt_tokens += int(row.get("cached_prompt_tokens") or 0)
         point.completion_tokens += int(row.get("completion_tokens") or 0)
         point.total_tokens += int(row.get("total_tokens") or 0)
         point.prompt_tokens_cost += float(row.get("prompt_tokens_cost") or 0.0)
@@ -336,8 +363,8 @@ async def get_usage_by_model(
         item.prompt_tokens_cost += float(row.get("prompt_tokens_cost") or 0.0)
         item.completion_tokens_cost += float(row.get("completion_tokens_cost") or 0.0)
         item.total_cost += float(row.get("total_cost") or 0.0)
-        if row.get("thread_id"):
-            runs_by_model[model].add(str(row["thread_id"]))
+        if run := _run_of(row):
+            runs_by_model[model].add(run)
     for model, item in grouped.items():
         item.run_count = len(runs_by_model[model])
     data = sorted(grouped.values(), key=lambda item: item.total_tokens, reverse=True)
@@ -368,8 +395,8 @@ async def get_usage_by_workflow(
         item.prompt_tokens_cost += float(row.get("prompt_tokens_cost") or 0.0)
         item.completion_tokens_cost += float(row.get("completion_tokens_cost") or 0.0)
         item.total_cost += float(row.get("total_cost") or 0.0)
-        if row.get("thread_id"):
-            runs_by_workflow[key].add(str(row["thread_id"]))
+        if run := _run_of(row):
+            runs_by_workflow[key].add(run)
     for key, item in grouped.items():
         item.run_count = len(runs_by_workflow[key])
     data = sorted(grouped.values(), key=lambda item: item.total_tokens, reverse=True)[:top_n]
@@ -405,8 +432,8 @@ async def get_usage_by_agent(
         item.prompt_tokens_cost += float(row.get("prompt_tokens_cost") or 0.0)
         item.completion_tokens_cost += float(row.get("completion_tokens_cost") or 0.0)
         item.total_cost += float(row.get("total_cost") or 0.0)
-        if row.get("thread_id"):
-            runs_by_agent[agent_name].add(str(row["thread_id"]))
+        if run := _run_of(row):
+            runs_by_agent[agent_name].add(run)
     for agent_name, item in grouped.items():
         item.run_count = len(runs_by_agent[agent_name])
     data = sorted(grouped.values(), key=lambda item: item.total_tokens, reverse=True)[:top_n]
@@ -480,8 +507,8 @@ async def list_workflows(
                 "total_cost": 0.0,
             }
         entry = grouped[group_key]
-        if row.get("thread_id"):
-            entry["thread_ids"].add(str(row["thread_id"]))
+        if run := _run_of(row):
+            entry["thread_ids"].add(run)
         if row.get("event_type") in TOKEN_EVENTS:
             entry["prompt_tokens"] += int(row.get("prompt_tokens") or 0)
             entry["completion_tokens"] += int(row.get("completion_tokens") or 0)
@@ -607,7 +634,7 @@ async def get_workflow_detail(
     for row in rows:
         if not workflow_name:
             workflow_name = str(row.get("workflow_name", "") or "")
-        tid = str(row.get("thread_id", "") or "")
+        tid = _run_of(row)
         if tid:
             thread_ids.add(tid)
             if tid not in run_start_dates:
@@ -694,7 +721,7 @@ async def list_workflow_traces(
     )
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
-        tid = str(row.get("thread_id", "") or "")
+        tid = _run_of(row)
         if tid:
             grouped[tid].append(row)
 
@@ -786,8 +813,8 @@ async def list_agents(
         entry["completion_tokens"] += int(row.get("completion_tokens") or 0)
         entry["total_tokens"] += int(row.get("total_tokens") or 0)
         entry["total_cost"] += float(row.get("total_cost") or 0.0)
-        if row.get("thread_id"):
-            entry["thread_ids"].add(str(row["thread_id"]))
+        if run := _run_of(row):
+            entry["thread_ids"].add(run)
 
     items = [
         AgentListItemResponse(
@@ -832,7 +859,7 @@ async def get_agent_detail(
         found = True
         if not node_type:
             node_type = str(row.get("node_type", "") or "")
-        tid = str(row.get("thread_id", "") or "")
+        tid = _run_of(row)
         if tid:
             thread_ids.add(tid)
             if tid not in run_start_dates:
@@ -892,7 +919,7 @@ async def list_agent_traces(
         resolved = _resolve_agent_name(row)
         if resolved != agent_name:
             continue
-        tid = str(row.get("thread_id", "") or "")
+        tid = _run_of(row)
         if tid:
             grouped[tid].append(row)
 
@@ -932,10 +959,14 @@ async def list_agent_traces(
                 if context_window_size is None or cw > context_window_size:
                     context_window_size = cw
 
+        # Each call has a line and is given the whole conversation again, so the longest one says how full it was.
+        context_used = max(
+            (int(r.get("prompt_tokens") or 0) for r in thread_rows if r.get("event_type") in TOKEN_EVENTS), default=0,
+        )
         context_used_percent: float | None = None
-        if context_window_size and prompt_tokens > 0:
+        if context_window_size and context_used > 0:
             context_used_percent = round(
-                (prompt_tokens / context_window_size) * 100, 2,
+                (context_used / context_window_size) * 100, 2,
             )
 
         traces.append(AgentTraceSummaryResponse(
@@ -943,7 +974,7 @@ async def list_agent_traces(
             workflow_name=str(first.get("workflow_name", "") or ""),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            context_used_tokens=prompt_tokens,
+            context_used_tokens=context_used,
             context_window_size=context_window_size,
             context_used_percent=context_used_percent,
             started_at=started_at,
@@ -1049,7 +1080,7 @@ async def get_avg_workflow_duration(
     )
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
-        tid = str(row.get("thread_id", "") or "")
+        tid = _run_of(row)
         if tid:
             grouped[tid].append(row)
 

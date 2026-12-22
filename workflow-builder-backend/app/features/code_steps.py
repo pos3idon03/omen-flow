@@ -17,6 +17,7 @@ from app.features.tools.code_executor import CodeExecResult, CodeExecutor
 from app.features.tools.sandbox_tool import SandboxBusyError
 from app.utils.errors import WorkflowBuilderError
 from app.utils.llm_content import extract_text_content
+from app.utils.model_calls import counted_as
 
 MARKER = "<<<omen-step-output>>>"
 MAX_SAMPLE = 20_000  # characters of sample input shown to the model
@@ -138,6 +139,7 @@ async def _model() -> Any:
     return init_chat_llm_from_db(await get_system_llm_config("primary"))
 
 
+@counted_as("builder")
 async def generate_step(description: str, sample_input: str) -> GeneratedStep:
     """Ask the system model for the step. Without a sample, the model proposes one."""
     sample = sample_input.strip()[:MAX_SAMPLE]

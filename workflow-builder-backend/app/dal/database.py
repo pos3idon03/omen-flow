@@ -3,6 +3,8 @@
 import os
 from typing import Any, Optional
 
+import httpx
+from postgrest.constants import DEFAULT_POSTGREST_CLIENT_TIMEOUT
 from supabase import Client, create_client
 
 from app.utils.logger import get_logger
@@ -53,6 +55,9 @@ class DatabaseManager:
             logger.warning("SUPABASE_URL or SUPABASE_KEY not set; database unavailable")
             return
         self._client = create_client(url, key)
+        # The usage of a model is written from other threads. With HTTP/2, which a hosted database speaks, two threads
+        # can take the same stream of one connection: httpcore numbers them without a lock.
+        self._client.postgrest.session = httpx.Client(timeout=DEFAULT_POSTGREST_CLIENT_TIMEOUT, follow_redirects=True)
         logger.info("Supabase client initialized")
 
     async def disconnect(self) -> None:

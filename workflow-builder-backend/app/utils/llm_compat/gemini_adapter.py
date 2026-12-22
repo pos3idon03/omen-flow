@@ -10,6 +10,7 @@ from app.utils.llm_compat.base import LOCATION, MALFORMED_CALL, TIMEOUT_SECONDS,
 from app.utils.llm_compat.shared import joined_content
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import CallCounter
 from app.utils.tool_outcome import is_unknown_tool_answer
 
 logger = get_logger(__name__)
@@ -112,13 +113,14 @@ class VertexAdapter(GeminiAdapter):
         max_tokens = int(max_tokens or (model_kwargs or {}).get("max_tokens") or _MAX_TOKENS)
         location = _location(api_base)
         try:
-            return _google_model(name, temperature, api_key, location, max_tokens)
+            return _google_model(model, temperature, api_key, location, max_tokens)
         except Exception as exc:
             logger.warning("The model '%s' of Google's library failed (%s), using LiteLLM", name, type(exc).__name__)
-        return super().build_chat_model(
+        llm = super().build_chat_model(
             self.litellm_model(model, api_key), temperature=temperature, api_key=api_key, max_tokens=max_tokens,
             model_kwargs=None if api_key else {"vertex_location": location},
         )
+        return llm.model_copy(update={"callbacks": [CallCounter(model)]})  # its price is saved under Vertex AI
 
     def litellm_model(self, model: str, api_key: str | None) -> str:
         return f"gemini/{model.split('/', 1)[1]}" if api_key and "/" in model else model
@@ -130,9 +132,10 @@ def _location(entered: str | None) -> str:
     return entered if LOCATION.fullmatch(entered) else os.environ.get("VERTEXAI_LOCATION", "global")
 
 
-def _google_model(name: str, temperature: float, api_key: str | None, location: str, max_tokens: int) -> Any:
+def _google_model(model: str, temperature: float, api_key: str | None, location: str, max_tokens: int) -> Any:
     from langchain_google_genai import ChatGoogleGenerativeAI
 
+    name = model.split("/", 1)[1]
     settings: dict[str, Any] = {"google_api_key": api_key}
     if not api_key:
         project = os.environ.get("VERTEXAI_PROJECT")
@@ -141,7 +144,8 @@ def _google_model(name: str, temperature: float, api_key: str | None, location: 
         settings["thinking_budget"] = _THINKING_BUDGET
         max_tokens = max(max_tokens, _MAX_TOKENS)
     return ChatGoogleGenerativeAI(
-        model=name, temperature=temperature, max_tokens=max_tokens, timeout=TIMEOUT_SECONDS, **settings,
+        model=name, temperature=temperature, max_tokens=max_tokens, timeout=TIMEOUT_SECONDS,
+        callbacks=[CallCounter(model)], **settings,
     )
 
 

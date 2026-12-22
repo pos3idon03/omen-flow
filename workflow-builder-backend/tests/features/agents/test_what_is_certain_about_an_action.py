@@ -476,8 +476,8 @@ async def test_the_price_of_an_answer_can_be_missing(agent, team, fake_db, monke
     monkeypatch.setattr(activity_manager.pricing_manager, "calculate_usage_cost", down)
     team.says(asks(MAIL), "Sent.")
     assert (await agent())["actions"] == ["Mailer:success"]
-    [spent] = [r for r in fake_db.rows("logger_activity") if r["event_type"] == "node_completed"]
-    assert spent["total_cost"] == 0
+    spent = [r for r in fake_db.rows("logger_activity") if r["event_type"] == "llm_response"]
+    assert [r["total_cost"] for r in spent] == [0, 0]
     assert "ConnectionError" in caplog.text and "secret address" not in caplog.text
 
 

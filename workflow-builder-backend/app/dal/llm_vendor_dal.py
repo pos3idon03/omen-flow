@@ -1,5 +1,6 @@
 """Data access layer for LLM vendor pricing persistence."""
 
+import asyncio
 from typing import Any
 
 from app.dal.database import db_manager
@@ -24,14 +25,15 @@ async def get_llm_vendor(vendor_id: str) -> dict[str, Any] | None:
 
 
 async def get_llm_vendor_by_name(vendor_name: str, model_name: str) -> dict[str, Any] | None:
-    result = (
+    # Each model call asks for its price, so not in the event loop.
+    result = await asyncio.to_thread(lambda: (
         db_manager.table(TABLE)
         .select("*")
         .ilike("vendor_name", vendor_name)
         .ilike("model_name", model_name)
         .limit(1)
         .execute()
-    )
+    ))
     return result.data[0] if result.data else None
 
 

@@ -28,6 +28,7 @@ from tenacity import (
 
 from app.dal import vector_dal
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, calls_of, counted_answer
 
 logger = get_logger(__name__)
 
@@ -93,7 +94,8 @@ async def _embed_batch(
     connection_kwargs: dict[str, Any] | None = None,
 ):
     """Single embedding API call wrapped with exponential-backoff retry."""
-    return await aembedding(model=model, input=texts, **(connection_kwargs or {}))
+    with calls_of(Caller("embeddings")):  # in a run too: it would look as if the agent used this model
+        return await counted_answer(model, aembedding(model=model, input=texts, **(connection_kwargs or {})))
 
 
 async def generate_embeddings(

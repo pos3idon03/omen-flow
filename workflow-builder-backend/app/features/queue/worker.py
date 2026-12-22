@@ -85,9 +85,11 @@ async def shutdown(ctx: dict) -> None:
     from app.dal.database import db_manager
     from app.features.queue.redis_pool import redis_manager
     from app.features.workflow.checkpoint_pool import close_checkpoint_pool
+    from app.utils.model_calls import finish_lines
 
     await close_checkpoint_pool()
     await redis_manager.disconnect()
+    await finish_lines()
     await db_manager.disconnect()
     logger.info("Worker shutdown: all connections closed")
 

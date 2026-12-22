@@ -116,7 +116,7 @@ async def test_a_node_is_built_for_the_model_of_the_configuration(config, monkey
     def stop(llm_config):
         raise Seen(used(llm_config))
 
-    monkeypatch.setitem(create.__globals__, "detect_vendor", stop)
+    monkeypatch.setitem(create.__globals__, "adapter_for", stop)
     with pytest.raises(Seen) as seen:
         await create({"llm_config": named(FOREIGN["another vendor"], await config())})
     assert seen.value.args == (("openai/gpt", HOME, "sk-saved"),)

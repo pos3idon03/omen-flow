@@ -46,7 +46,6 @@ from app.features.agents.step_tools import (
 )
 from app.features.skills.for_agents import CONFIG_KEY as LIBRARY_SKILLS, as_uuid
 from app.features.agents.tool_catalogue import format_catalogue_for_prompt
-from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import (
     get_main_agentic_input_project_name,
     project_scope,
@@ -69,6 +68,7 @@ from app.utils.errors import (
     text_for_people,
 )
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, calls_of
 from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import as_run
 from app.utils.tool_outcome import changes_outside
@@ -308,6 +308,13 @@ def _name_of_skill(skill: Any, names: dict[str, str]) -> str:
     return name if isinstance(name, str) else ""
 
 
+def _planner(thread_id: str, workflow_name: str) -> Caller:
+    return Caller(
+        "deep_agent_orchestrator", "deep_agent_planner", "deep_agent_planner", "orchestrator", thread_id,
+        workflow_name=workflow_name,
+    )
+
+
 async def _invoke_planner(
     llm: Any,
     intent: str,
@@ -316,12 +323,8 @@ async def _invoke_planner(
     tools: list[dict[str, str]],
     files: list[dict[str, Any]] | None = None,
     skills: list[dict[str, str]] | None = None,
-) -> tuple[dict[str, Any], Any]:
-    """Ask the LLM to produce an execution plan or clarifying questions. ``files`` are those of the conversation.
-
-    Returns ``(parsed_plan, llm_response)`` so the caller can extract
-    token-usage metadata from the raw LLM response object.
-    """
+) -> dict[str, Any]:
+    """Ask the LLM to produce an execution plan or clarifying questions. ``files`` are those of the conversation."""
     agents = [{k: v for k, v in agent.items() if k not in _FOR_THE_SERVER} for agent in agents_catalogue]
     shown = shown_to_the_planner(tools)
     system_prompt = _PLAN_SYSTEM_PROMPT.format(
@@ -374,12 +377,12 @@ async def _invoke_planner(
             "reasoning": "Failed to parse plan from LLM response.",
             "steps": [],
             "raw_response": content,
-        }, response
+        }
 
     if "type" not in parsed:
         parsed["type"] = "plan"
 
-    return parsed, response
+    return parsed
 
 
 _FOR_THE_SERVER = ("skill_ids", "library_skill_ids", "pii_guard_config")  # of an agent in the catalogue, not shown to the planner
@@ -662,7 +665,7 @@ async def make_plan(
     try:
         yield {"type": "planning"}
 
-        llm, llm_cfg = await _get_llm_with_fallback()
+        llm, _ = await _get_llm_with_fallback()
         saved_tools = await tool_dal.list_tools()
         skills = await allowed_skills()
         agents_catalogue = await _build_agents_catalogue(
@@ -691,7 +694,6 @@ async def make_plan(
                     else:
                         yield event
         tools = await allowed_tools(saved_tools)
-        llm_response = None
         with project_scope(get_main_agentic_input_project_name()):
             span_ctx = (
                 tracer.start_as_current_span(
@@ -706,8 +708,8 @@ async def make_plan(
                 if tracer
                 else _noop_span()
             )
-            with span_ctx:
-                plan_data, llm_response = await _invoke_planner(
+            with span_ctx, calls_of(_planner(thread_id, workflow_name)):
+                plan_data = await _invoke_planner(
                     llm, intent, agents_catalogue, conversation_history, tools, files, skills,
                 )
 
@@ -722,35 +724,6 @@ async def make_plan(
         else:
             settle_steps(plan_data, agents_catalogue, tools, skills)
             yield {"type": "plan", "plan": plan_data}
-
-        try:
-            vendor_name = str(llm_cfg.get("vendor_name", ""))
-            configured_model = str(
-                llm_cfg.get("name") or llm_cfg.get("model_name") or ""
-            )
-            usage = await activity_manager.extract_usage_details(
-                llm_response,
-                configured_vendor_name=vendor_name,
-                configured_model_name=configured_model,
-                fallback_vendor_name=detect_vendor(llm_cfg),
-            )
-            await record(
-                "llm_response",
-                actor_name="deep_agent_planner",
-                node_name="deep_agent_planner",
-                node_type="orchestrator",
-                model_name=usage.get("model_name", configured_model),
-                prompt_tokens=usage.get("prompt_tokens", 0),
-                completion_tokens=usage.get("completion_tokens", 0),
-                total_tokens=usage.get("total_tokens", 0),
-                prompt_tokens_cost=usage.get("prompt_tokens_cost", 0.0),
-                completion_tokens_cost=usage.get("completion_tokens_cost", 0.0),
-                total_cost=usage.get("total_cost", 0.0),
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-        except Exception as exc:
-            logger.warning("Failed to log deep-agent plan activity: %s", type(exc).__name__)
 
         end = "workflow_completed"
 
@@ -1161,7 +1134,8 @@ async def _report_step(
         logger.warning("Step of a plan has no whole answer: run=%s step=%s", run.run_id, step_num)
         return {"type": "step_error", "step": step_num, "content": run.went.error}
 
-    clarification = await _detect_step_clarification(run.llm, raw_result)
+    with calls_of(_planner(run.thread_id, run.workflow_name)):
+        clarification = await _detect_step_clarification(run.llm, raw_result)
     if clarification:
         run.went = _Went(raw_result, clarification=clarification)
         return {

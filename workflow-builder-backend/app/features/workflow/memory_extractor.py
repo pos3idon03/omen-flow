@@ -25,6 +25,7 @@ from app.features.workflow.memory_embedding import memory_embedding_model
 from app.utils.errors import NoEmbeddingModelError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
@@ -167,6 +168,7 @@ async def extract_and_store_memories(
     return inserted
 
 
+@counted_as("memory")
 async def _extract_memories_via_llm(run_summary: str, pii_guard_config: dict[str, Any] | None) -> list[dict[str, str]]:
     """Call the system LLM to extract structured memories from a run summary."""
     llm_config = await get_system_llm_config("primary")

@@ -18,6 +18,7 @@ from litellm import acompletion
 from app.features.rag.embedding_manager import resolve_model_connection
 from app.features.settings.settings_manager import get_system_llm_model_string
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_answer
 
 logger = get_logger(__name__)
 
@@ -132,12 +133,7 @@ async def _acompletion_with_fallback(
     call_kwargs = dict(connection_kwargs or {})
     call_kwargs.setdefault("api_base", None)
     try:
-        return await acompletion(
-            model=model,
-            messages=messages,
-            **call_kwargs,
-            **kwargs,
-        )
+        return await counted_answer(model, acompletion(model=model, messages=messages, **call_kwargs, **kwargs))
     except Exception as primary_err:
         logger.warning(
             "Citation LLM call failed with model %s: %s — falling back to system primary",
@@ -148,11 +144,8 @@ async def _acompletion_with_fallback(
             if fallback_model and fallback_model != model:
                 fallback_conn = dict(await resolve_model_connection(fallback_model))
                 fallback_conn.setdefault("api_base", None)
-                return await acompletion(
-                    model=fallback_model,
-                    messages=messages,
-                    **fallback_conn,
-                    **kwargs,
+                return await counted_answer(
+                    fallback_model, acompletion(model=fallback_model, messages=messages, **fallback_conn, **kwargs),
                 )
         except Exception as fallback_err:
             logger.error("Fallback LLM call also failed: %s", type(fallback_err).__name__)

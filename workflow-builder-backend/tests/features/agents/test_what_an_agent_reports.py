@@ -11,7 +11,7 @@ from langgraph.errors import NodeCancelledError
 from langgraph.graph import END, START, StateGraph
 
 from app.features.evaluation.task_judge import TaskValidationResult
-from app.graph.nodes.agent_node import create_agent_node
+from app.features.workflow.node_factory import create_node_callable
 from app.graph.state import WorkflowState
 from app.utils.agent_status_bus import AgentStatusBus
 from tests.features.approvals.agent_kit import agent_config, asks, call, in_agent_node
@@ -34,7 +34,7 @@ def agent(team, fake_db):  # noqa: F811
         })
         sub_id, _ = await bus.subscribe()
         queue = bus._subscribers[sub_id]
-        node = await create_agent_node(agent_config(**{
+        node = await create_node_callable("agent", agent_config(**{
             "node_name": "Mailer", "graph_name": "mailer_1", "llm_config": {"vendor_name": "openai", "name": "gpt-4o"},
             "_status_bus": bus, "_node_id": "n-1", "_workflow_id": "wf-1", "_department_id": "d-1", "_workflow_name": "Mails", **config,
         }))
@@ -70,18 +70,20 @@ async def test_an_agent_that_is_done_says_so_step_by_step_and_what_it_cost(agent
     team.says(asks(NOTE), counted("Done."))
     result = await agent(skill_approval_configs={})
     assert [status for status, _ in agent.said] == ["thinking", "doing", "thinking", "idle"]
-    assert types(agent) == ["node_started", "llm_request", "tool_called", "tool_completed", "llm_response", "node_completed"]
+    assert types(agent) == [
+        "node_started", "llm_request", "llm_response", "tool_called", "tool_completed", "llm_response", "node_completed",
+    ], "each call of the model has a line"
     of_the_node = [line for line in agent.logged if line["source"] == "node"]
     assert {(x["workflow_id"], x["workflow_name"], x["thread_id"], x["actor_name"], x["node_name"], x["node_type"]) for x in of_the_node} == {
         ("wf-1", "Mails", "t-1", "Mailer", "Mailer", "agent"),
     }
-    started, asked, answered, done = of_the_node
-    assert started["model_name"] != asked["model_name"] == answered["model_name"] == done["model_name"]
-    for line in (answered, done):
-        assert (line["prompt_tokens"], line["completion_tokens"], line["total_tokens"]) == (1000, 100, 1100)
-        assert (line["prompt_tokens_cost"], line["completion_tokens_cost"], line["total_cost"]) == (0.002, 0.001, 0.003)
-    assert (started["total_tokens"], asked["total_tokens"]) == (0, 0)
-    assert done["started_at"] <= done["finished_at"] and answered["finished_at"] is None
+    started, asked, called, answered, done = of_the_node
+    assert started["model_name"] != asked["model_name"] == called["model_name"] == answered["model_name"]
+    assert (answered["prompt_tokens"], answered["completion_tokens"], answered["total_tokens"]) == (1000, 100, 1100)
+    assert (answered["prompt_tokens_cost"], answered["completion_tokens_cost"], answered["total_cost"]) == (0.002, 0.001, 0.003)
+    assert [line["total_tokens"] for line in (started, asked, called, done)] == [0, 0, 0, 0]
+    for line in (called, answered, done):
+        assert line["started_at"] <= line["finished_at"]
     assert result["invocations"] == {"mailer_1": 1} and result["actions"] == ["Mailer:success"]
     feedback = result["agent_feedback"]["mailer_1"]
     assert (feedback["status"], feedback["tools_used"]) == ("success", ["create_note"])
@@ -94,7 +96,8 @@ async def test_an_agent_that_waits_for_a_reviewer_rests_and_is_not_logged_as_don
     team.says(asks(MAIL))
     result = await agent(mode=mode, graph_name="mailer_1")
     assert "__interrupt__" in result and agent.said[0] == THINKS and agent.said[-1] == WAITS and RESTS not in agent.said
-    assert types(agent)[:2] == ["node_started", "llm_request"] and not {"llm_response", "node_completed"} & set(types(agent))
+    assert types(agent)[:2] == ["node_started", "llm_request"] and "node_completed" not in types(agent)
+    assert types(agent).count("llm_response") == 1, "the call that asks for the tool is paid"
     assert not result.get("actions") and not result.get("invocations")
 
 
@@ -109,7 +112,8 @@ async def test_the_second_attempt_is_seen_too(agent, team, monkeypatch):  # noqa
     team.says("Bad.", "Good.")
     await agent(skill_approval_configs={})
     assert types(agent) == [
-        "node_started", "llm_request", "llm_response", "task_validation_failed", "task_validation_passed", "node_completed",
+        "node_started", "llm_request", "llm_response", "task_validation_failed", "llm_response", "task_validation_passed",
+        "node_completed",
     ]
     assert agent.said == [THINKS, THINKS, RESTS], "it rests when it is really done"
 

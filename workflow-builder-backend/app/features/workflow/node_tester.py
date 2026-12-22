@@ -3,21 +3,18 @@
 import asyncio
 import json
 import uuid
-from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, StateGraph
 
 from app.dal import node_dal, workflow_dal
-from app.utils.llm_compat import detect_vendor, is_written_call
+from app.utils.llm_compat import is_written_call
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
 from app.features.guardrails.pii_guardrails import guard_in_run, output_to_show
-from app.features.observability import activity_manager
 from app.features.shared_files import names
 from app.features.workflow.agent_text import NO_RESPONSE, answer_in, doubts_told
 from app.features.workflow.human_message import build_human_message
-from app.features.workflow.llm_provider import model_in_use
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.modes import works_in_parts
 from app.graph.state import IN_APP, WorkflowState
@@ -25,6 +22,7 @@ from app.utils.errors import NodeNotFoundError, PIIDetectedError, WorkflowBuilde
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, node_of
 from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import as_run
 
@@ -102,14 +100,15 @@ async def run_agent_node_test_stream(
             f"The agent could not be started. {text_for_people(exc)}", status_code=400,
         )
 
+    thread_id = f"test-{node_id}-{uuid.uuid4().hex[:8]}"
+    name = config["node_name"]
     graph = StateGraph(WorkflowState)
-    graph.add_node("agent", agent_callable)
+    graph.add_node("agent", node_of(Caller("node_testing", name, name, "agent", thread_id), agent_callable))
     graph.add_edge(START, "agent")
     graph.add_edge("agent", END)
     compiled = graph.compile()
 
     testing_project = get_testing_project_name()
-    thread_id = f"test-{node_id}-{uuid.uuid4().hex[:8]}"
     run_config: dict[str, Any] = {
         "recursion_limit": max_iterations + 5, "configurable": {"thread_id": thread_id},
     }
@@ -117,8 +116,6 @@ async def run_agent_node_test_stream(
     await as_run(run_config, asyncio.to_thread(names.give, attachments))
     initial_state = _build_initial_state(message, attachments, max_iterations=max_iterations)
     full_response_parts: list[str] = []
-    node_name = node_row.get("name", "test_agent")
-    started_at = datetime.now(UTC)
     last_llm_output: AIMessage | None = None
     node_output_messages: list[Any] | None = None
     doubts: list[str] = []
@@ -197,14 +194,6 @@ async def run_agent_node_test_stream(
             yield _sse_event({"type": "chunk", "content": notice})
         yield _sse_event({"type": "done", "response": final_text})
 
-        await _log_node_test_activity(
-            thread_id=thread_id,
-            node_name=node_name,
-            config=config,
-            last_llm_output=last_llm_output,
-            started_at=started_at,
-        )
-
     except asyncio.CancelledError:
         logger.info("Node test stream cancelled (client disconnected): node_id=%s", node_id)
         yield _sse_event({"type": "terminated", "message": "Client disconnected"})
@@ -212,41 +201,3 @@ async def run_agent_node_test_stream(
     except Exception as exc:
         logger.error("Agent test execution failed: %s", name_for_logs(exc))
         yield _sse_event({"type": "error", "message": text_for_people(exc)})
-
-
-async def _log_node_test_activity(
-    *,
-    thread_id: str,
-    node_name: str,
-    config: dict[str, Any],
-    last_llm_output: AIMessage | None,
-    started_at: datetime,
-) -> None:
-    """Log an observability event for an agent node test run."""
-    try:
-        llm_cfg = await model_in_use(config.get("llm_config"), may_make_images=True)
-        model_name = llm_cfg.get("name") or ""
-        usage = await activity_manager.extract_usage_details(
-            last_llm_output,
-            configured_vendor_name=detect_vendor(llm_cfg),
-            configured_model_name=model_name,
-        )
-        await activity_manager.log_event(
-            thread_id=thread_id,
-            source="node_testing",
-            event_type="llm_response",
-            actor_name=node_name,
-            node_name=node_name,
-            node_type="agent",
-            model_name=usage.get("model_name", model_name),
-            prompt_tokens=usage.get("prompt_tokens", 0),
-            completion_tokens=usage.get("completion_tokens", 0),
-            total_tokens=usage.get("total_tokens", 0),
-            prompt_tokens_cost=usage.get("prompt_tokens_cost", 0.0),
-            completion_tokens_cost=usage.get("completion_tokens_cost", 0.0),
-            total_cost=usage.get("total_cost", 0.0),
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-    except Exception as exc:
-        logger.warning("Failed to log node test activity: %s", type(exc).__name__)

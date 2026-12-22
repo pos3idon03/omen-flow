@@ -13,10 +13,11 @@ import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx2
-from langchain_core.messages import convert_to_messages
+from langchain_core.messages import AIMessage, convert_to_messages
 from system_one_adapter import AsyncSystemOneAdapterClient
 from system_one_adapter.providers.base import Message, ProviderResult
 from typesafe_sdk import AsyncTypeSafeClient, Noul, Question, SystemOneResponse, TypeSafeError
@@ -35,6 +36,7 @@ from app.utils.errors import LLMConnectionError, PIIDetectedError, WorkflowBuild
 from app.utils.llm_compat import adapter_for
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import count_call, counted_as, nobody_waits_for_lines
 
 logger = get_logger(__name__)
 
@@ -52,6 +54,7 @@ class DecisionFailedError(WorkflowBuilderError):
         super().__init__("No decision model could answer. Please check the decision models in the settings.", status_code=502)
 
 
+@counted_as("decisions")
 async def decide(
     state: str,
     questions: Mapping[str, Question],
@@ -64,7 +67,8 @@ async def decide(
         raise NoDecisionModelError()
     for row in rows:
         try:
-            return await asyncio.wait_for(_ask(row, state, questions, pii_guard_config), TIMEOUT_SECONDS)
+            with nobody_waits_for_lines():
+                return await asyncio.wait_for(_ask(row, state, questions, pii_guard_config), TIMEOUT_SECONDS)
         except PIIDetectedError:  # the guard blocks it for every model
             raise
         except Exception as exc:  # the next one may answer
@@ -72,12 +76,14 @@ async def decide(
     raise DecisionFailedError()
 
 
+@counted_as("connection_test")
 async def test_decision_connection(row: dict[str, Any]) -> dict[str, Any]:
     """Ask this config one question, for the test of its connection. Says why when it cannot answer."""
     start = time.perf_counter()
     try:
-        await asyncio.wait_for(_ask(row, "The sky is blue.", {"probe": Noul(instructions="The text is about the sky.")}, None),
-                               TIMEOUT_SECONDS)
+        probe = {"probe": Noul(instructions="The text is about the sky.")}
+        with nobody_waits_for_lines():
+            await asyncio.wait_for(_ask(row, "The sky is blue.", probe, None), TIMEOUT_SECONDS)
     except Exception as exc:
         # The host that was entered writes this text, so it stays short and on one line.
         logger.error("Decision model test failed: %s: %.300r", type(exc).__name__, str(exc))
@@ -117,8 +123,14 @@ async def _ask_system_one(row: dict[str, Any], state: str, questions: Mapping[st
         api_key=api_key, base_url=base_url, model=name,
         timeout=TIMEOUT_SECONDS, transport=_TRANSPORT,
     )
+    began = datetime.now(UTC)
     async with client:
-        return await client.system_one(state, questions)
+        reply = await client.system_one(state, questions)
+    spent = {"input_tokens": reply.usage.input_tokens, "output_tokens": reply.usage.output_tokens}
+    await count_call(
+        AIMessage("", usage_metadata={**spent, "total_tokens": sum(spent.values())}), _extract_model_string(row), began,
+    )  # no model of LangChain is asked
+    return reply
 
 
 @dataclass

@@ -22,6 +22,7 @@ from app.features.workflow.llm_provider import build_llm_from_config_row
 from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
@@ -205,6 +206,7 @@ async def prettify_instructions(
     )
 
 
+@counted_as("builder")
 async def ask_the_primary_model(system: str, content: str, holds_personal_data: str) -> str:
     """The primary model's answer. It is kept by the builder, so it must not hold the marks that the guard puts in
     the place of personal data: where the guard would change *content*, nothing is asked and ``WorkflowBuilderError``

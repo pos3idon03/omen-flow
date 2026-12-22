@@ -24,6 +24,7 @@ from app.features.rag.retrieval_metrics import (
 )
 from app.features.settings.settings_manager import get_system_llm_model_string
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_answer, counted_as
 
 logger = get_logger(__name__)
 
@@ -57,6 +58,7 @@ def _safe_avg(values: list[float]) -> float:
     return round(sum(values) / len(values), 4) if values else 0.0
 
 
+@counted_as("knowledge_evaluation")
 async def evaluate_rag(
     store_id: str,
     questions: list[dict[str, Any]],
@@ -393,12 +395,7 @@ async def _acompletion_with_fallback(
     call_kwargs = dict(connection_kwargs or {})
     call_kwargs.setdefault("api_base", None)
     try:
-        return await acompletion(
-            model=model,
-            messages=messages,
-            **call_kwargs,
-            **kwargs,
-        )
+        return await counted_answer(model, acompletion(model=model, messages=messages, **call_kwargs, **kwargs))
     except Exception as primary_err:
         logger.warning(
             "LLM call failed with model %s: %s — falling back to system primary",
@@ -409,11 +406,8 @@ async def _acompletion_with_fallback(
             if fallback_model and fallback_model != model:
                 fallback_conn = dict(await resolve_model_connection(fallback_model))
                 fallback_conn.setdefault("api_base", None)
-                return await acompletion(
-                    model=fallback_model,
-                    messages=messages,
-                    **fallback_conn,
-                    **kwargs,
+                return await counted_answer(
+                    fallback_model, acompletion(model=fallback_model, messages=messages, **fallback_conn, **kwargs),
                 )
         except Exception as fallback_err:
             logger.error("Fallback LLM call also failed: %s", type(fallback_err).__name__)

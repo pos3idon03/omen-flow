@@ -15,6 +15,7 @@ from app.graph.nodes.document_ingestion_node import create_document_ingestion_no
 from app.models.nodes import CONTROL_FLOW_TYPES
 from app.utils.errors import InvalidNodeConfigError
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, node_of
 
 logger = get_logger(__name__)
 
@@ -54,4 +55,7 @@ async def create_node_callable(
             f"No factory registered. Valid types: {', '.join(_FACTORY_MAP)}",
         )
     logger.info("Creating callable for node type '%s'", node_type)
-    return await factory(node_config)
+    name = node_config.get("node_name") or node_type
+    return node_of(
+        Caller("node", name, name, node_type, workflow_name=node_config.get("_workflow_name") or ""), await factory(node_config),
+    )

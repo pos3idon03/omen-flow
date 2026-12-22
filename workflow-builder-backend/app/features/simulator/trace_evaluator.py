@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.utils.logger import get_logger
+from app.utils.model_calls import calls_outside_runs
 
 logger = get_logger(__name__)
 
@@ -380,13 +381,14 @@ async def _evaluate_language(
     try:
         from app.features.evaluation.judge_model import answer_text, ask_judge
 
-        answer, _ = await ask_judge(
-            "You are a language detection expert. Respond ONLY with valid JSON.",
-            f"Is the following text primarily written in {expected_name}? "
-            f"Respond with JSON: {{\"is_correct_language\": true/false, \"detected_language\": \"...\", \"confidence\": 0.0-1.0}}\n\n"
-            f"Text (first 500 chars):\n{text_to_check[:500]}",
-            max_tokens=100, caller="language check", pii_guard_config=pii_guard_config,
-        )
+        with calls_outside_runs("simulator"):
+            answer = await ask_judge(
+                "You are a language detection expert. Respond ONLY with valid JSON.",
+                f"Is the following text primarily written in {expected_name}? "
+                f"Respond with JSON: {{\"is_correct_language\": true/false, \"detected_language\": \"...\", \"confidence\": 0.0-1.0}}\n\n"
+                f"Text (first 500 chars):\n{text_to_check[:500]}",
+                max_tokens=100, caller="language check", pii_guard_config=pii_guard_config,
+            )
         result = json.loads(answer_text(answer))
         is_correct = result.get("is_correct_language", False)
         detected = result.get("detected_language", "unknown")

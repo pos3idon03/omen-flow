@@ -20,6 +20,7 @@ from app.graph.nodes.supervisor_node import factory as supervisor_factory
 from app.utils.llm_compat import (
     FallbackModel, MalformedFunctionCallError, adapter_for, invoke, invoke_model, langchain_model,
 )
+from app.utils.model_calls import CallCounter
 from tests.features.approvals.agent_kit import ScriptedModel, agent_config, in_agent_node
 from tests.features.approvals.conftest import team  # noqa: F401
 
@@ -395,7 +396,8 @@ def google(monkeypatch):
 def test_vertex_is_asked_through_the_library_of_google(google, config, connection):
     llm_provider.init_chat_llm_from_db(VERTEX | config | {"max_tokens": 100})
     expected = {"model": "gemini-2.5-flash", "temperature": 0.0, "max_tokens": 16384, "timeout": 300, "thinking_budget": 8192}
-    assert google == expected | connection
+    [counter] = google.pop("callbacks")
+    assert isinstance(counter, CallCounter) and google == expected | connection
 
 
 def test_a_model_of_vertex_that_does_not_think_keeps_its_limit(google):

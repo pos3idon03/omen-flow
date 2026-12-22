@@ -3,7 +3,6 @@
 import asyncio
 import re
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import (
@@ -18,7 +17,6 @@ from app.features.workflow.human_message import build_human_message
 from app.features.approvals.without_reviewer import why_not_run
 from app.features.claims.corrections import made_whole
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
-from app.features.observability import activity_manager
 from app.features.shared_files import names
 from app.features.settings.settings_manager import get_fallback_llm_configs, get_system_llm_config
 from app.features.tools.tool_instructions import _get_tool_config
@@ -32,9 +30,10 @@ from app.features.workflow.llm_provider import (
     init_chat_llm_from_db,
 )
 from app.utils.errors import ToolNotFoundError
-from app.utils.llm_compat import MalformedFunctionCallError, adapter_for, detect_vendor, invoke_model
+from app.utils.llm_compat import MalformedFunctionCallError, adapter_for, invoke_model
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, calls_of
 from app.utils.tool_outcome import unknown_tool_answer
 from app.utils.run_thread import as_run
 
@@ -330,20 +329,20 @@ async def run_playground(
 
     steps: list[dict[str, Any]] = []
     thread_id = f"playground-{tool_id}-{uuid.uuid4().hex[:8]}"
-    started_at = datetime.now(UTC)
-    last_llm_response: AIMessage | None = None
+    caller = Caller("playground", "playground", f"playground-{tool_name}", "playground", thread_id)
 
     await as_run({"configurable": {"thread_id": thread_id}}, asyncio.to_thread(names.give, attachments))
 
-    plan_text = await _generate_plan(
-        llm=llm,
-        prompt=prompt,
-        tool_name=tool_name,
-        tool_description=tool_description,
-        tool_instructions=tool_instructions or "(none provided)",
-        tools_summary=tools_summary,
-        attachments=attachments,
-    )
+    with calls_of(caller):
+        plan_text = await _generate_plan(
+            llm=llm,
+            prompt=prompt,
+            tool_name=tool_name,
+            tool_description=tool_description,
+            tool_instructions=tool_instructions or "(none provided)",
+            tools_summary=tools_summary,
+            attachments=attachments,
+        )
 
     execution_system = EXECUTION_SYSTEM_PROMPT.format(
         tool_name=tool_name,
@@ -370,7 +369,7 @@ async def run_playground(
     nudge_attempts = 0
     _MAX_CONTINUATION_NUDGES = 3
 
-    with project_scope(get_playground_project_name()):
+    with project_scope(get_playground_project_name()), calls_of(caller):
         for _iteration in range(MAX_REACT_ITERATIONS):
             try:
                 response: AIMessage = made_whole(await invoke_model(
@@ -409,7 +408,6 @@ async def run_playground(
                     "error": failed_text(exc),
                 }
 
-            last_llm_response = response
             messages.append(response)
 
             tool_calls = getattr(response, "tool_calls", None) or []
@@ -505,14 +503,6 @@ async def run_playground(
 
     all_steps_ok = all(s["success"] for s in steps) if steps else True
 
-    await _log_playground_activity(
-        thread_id=thread_id,
-        tool_name=tool_name,
-        llm_row=llm_row,
-        last_llm_response=last_llm_response,
-        started_at=started_at,
-    )
-
     # What agents would learn from a refusal is that the tool does not work. With them it does: a reviewer is asked.
     if steps and not any(refused(s["tool_name"]) for s in steps):
         await _dispatch_playground_memory_extraction(
@@ -567,42 +557,3 @@ async def _dispatch_playground_memory_extraction(
         )
     except Exception as exc:
         logger.warning("Failed to enqueue playground memory extraction (non-fatal): %s", type(exc).__name__)
-
-
-async def _log_playground_activity(
-    *,
-    thread_id: str,
-    tool_name: str,
-    llm_row: dict[str, Any] | None,
-    last_llm_response: AIMessage | None,
-    started_at: datetime,
-) -> None:
-    """Log an observability event for a playground session."""
-    try:
-        vendor_name = str((llm_row or {}).get("vendor_name", ""))
-        model_name = str((llm_row or {}).get("name") or (llm_row or {}).get("model_name") or "")
-        usage = await activity_manager.extract_usage_details(
-            last_llm_response,
-            configured_vendor_name=vendor_name,
-            configured_model_name=model_name,
-            fallback_vendor_name=detect_vendor(llm_row),
-        )
-        await activity_manager.log_event(
-            thread_id=thread_id,
-            source="playground",
-            event_type="llm_response",
-            actor_name="playground",
-            node_name=f"playground-{tool_name}",
-            node_type="playground",
-            model_name=usage.get("model_name", model_name),
-            prompt_tokens=usage.get("prompt_tokens", 0),
-            completion_tokens=usage.get("completion_tokens", 0),
-            total_tokens=usage.get("total_tokens", 0),
-            prompt_tokens_cost=usage.get("prompt_tokens_cost", 0.0),
-            completion_tokens_cost=usage.get("completion_tokens_cost", 0.0),
-            total_cost=usage.get("total_cost", 0.0),
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-    except Exception as exc:
-        logger.warning("Failed to log playground activity: %s", type(exc).__name__)

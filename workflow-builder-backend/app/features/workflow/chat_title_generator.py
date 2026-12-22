@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
@@ -94,6 +95,7 @@ async def _get_title_llm(workflow_id: Optional[str]):
     return init_chat_llm_from_db(llm_config, await guard_of_workflow(workflow_id) if workflow_id else None)
 
 
+@counted_as("chat_title")
 async def generate_chat_title(
     query: str,
     job_position_id: Optional[str] = None,

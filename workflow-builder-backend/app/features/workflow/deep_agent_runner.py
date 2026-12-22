@@ -50,6 +50,7 @@ from app.utils.llm_compat.shared import joined_content
 from app.utils.llm_compat.written_calls import MAKE_A_REAL_CALL, MOST_ATTEMPTS, is_written_call
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import CallCounter
 from app.utils.model_errors import name_for_logs
 from app.utils.tool_outcome import (
     DOUBTS_INSIDE,
@@ -170,6 +171,7 @@ def _ensure_compatible_model(
     kwargs: dict[str, Any] = {
         "temperature": temperature,
         "max_retries": _DEFAULT_LLM_MAX_RETRIES,
+        "callbacks": [CallCounter(litellm_str)],
     }
     if api_key:
         check_model_key(api_key)

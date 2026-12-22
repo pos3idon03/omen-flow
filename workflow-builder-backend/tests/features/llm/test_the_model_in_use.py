@@ -1,11 +1,10 @@
 """Without a model, or with one that cannot chat, an agent uses the primary model of the settings. All of it goes by that one."""
 
 import uuid
-from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 
 from app.dal import llm_dal
 from app.features.settings import settings_manager
@@ -16,7 +15,7 @@ from app.graph.nodes.agent_node import llm_setup
 from app.graph.nodes.supervisor_node import factory as supervisor_factory
 from app.utils.llm_compat import adapter_for, base, detect_vendor
 from app.utils.llm_compat.gemini_adapter import GeminiAdapter
-from app.utils.llm_compat import detect_vendor
+from tests.features.llm.litellm_kit import answers, says
 
 NODES = [agent_factory.create_agent_node, supervisor_factory.create_supervisor_node]
 MAIN, SECOND = ("openrouter", "main"), ("mistral", "second")
@@ -205,19 +204,25 @@ async def test_the_model_of_the_environment_needs_no_vendor(fake_db, monkeypatch
 
 
 @pytest.fixture(params=["agent", "node"])
-def logged(request, fake_db):
-    """Log a test run with a million tokens each way. Returns the model and the cost that were recorded."""
+def logged(request, fake_db, fake_redis, monkeypatch):
+    """Let an agent run in its test, with a model that uses a million tokens each way. Returns the model and the cost
+    that were recorded."""
+    answers(monkeypatch, says("Hi", prompt_tokens=1_000_000, completion_tokens=1_000_000, total_tokens=2_000_000))
+    agent_id = str(uuid.uuid4())
+
     async def log(llm_config) -> tuple:
-        answer = AIMessage(content="Hi", usage_metadata={
-            "input_tokens": 1_000_000, "output_tokens": 1_000_000, "total_tokens": 2_000_000,
-        })
-        run = {"thread_id": "t", "config": {"llm_config": llm_config}, "last_llm_output": answer, "started_at": datetime.now(UTC)}
+        row = {"id": agent_id, "name": "a", "config": {"llm_config": llm_config, "strategy": "none", "execution_mode": "solo"}}
         if request.param == "agent":
-            await agent_tester._log_agent_test_activity(agent_name="a", **run)
+            fake_db.seed("standalone_agents", row)
+            events = agent_tester.run_standalone_agent_stream(agent_id, "Hi", "t")
         else:
-            await node_tester._log_node_test_activity(node_name="a", **run)
-        [event] = fake_db.rows("logger_activity")
-        return event["model_name"], event["total_cost"]
+            fake_db.seed("nodes", {**row, "node_type": "agent"})
+            events = node_tester.run_agent_node_test_stream(agent_id, "Hi")
+        told = [event async for event in events]
+        lines = [event for event in fake_db.rows("logger_activity") if event["source"] == f"{request.param}_testing"]
+        assert lines, told
+        assert {(x["event_type"], x["node_name"]) for x in lines} == {("llm_response", "a")}
+        return lines[0]["model_name"], lines[0]["total_cost"]
 
     for cost, (vendor, name) in enumerate([MAIN, SECOND, ("gemini", "gemini-2.5-flash-image")], 1):
         fake_db.seed("llm_vendors", {
