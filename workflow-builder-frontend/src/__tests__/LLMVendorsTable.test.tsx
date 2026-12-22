@@ -51,4 +51,22 @@ describe('LLMVendorsTable', () => {
     expect(onEdit).toHaveBeenCalledWith(MOCK_VENDOR);
     expect(onDelete).toHaveBeenCalledWith(MOCK_VENDOR);
   });
+
+  it('shows a free cached input cost as 0, and an unknown one as the input price', () => {
+    render(
+      <LLMVendorsTable
+        vendors={[
+          { ...MOCK_VENDOR, cached_input_cost_per_million_tokens: 0 },
+          { ...MOCK_VENDOR, id: 'vendor-2', cached_input_cost_per_million_tokens: null },
+        ]}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        sortKey="vendor_name"
+        sortDirection="asc"
+        onSort={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('$0.000000')).toBeInTheDocument();
+    expect(screen.getAllByText('Same as input')).toHaveLength(1);
+  });
 });

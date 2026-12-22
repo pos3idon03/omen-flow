@@ -146,11 +146,11 @@ export default function ObservabilityPage() {
           <SummaryCards summary={summary} loading={summaryLoading} />
           <TokenUsageChart data={tokenUsageOverTime} loading={tokenUsageLoading} />
           <UsageByModelChart data={usageByModel} loading={usageByModelLoading} />
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <TopWorkflowsChart data={usageByWorkflow} loading={usageByWorkflowLoading} />
             <TopAgentsChart data={usageByAgent} loading={usageByAgentLoading} />
-            <OtherUsageChart data={usageOther} loading={usageOtherLoading} />
           </div>
+          <OtherUsageChart data={usageOther} loading={usageOtherLoading} />
           <WorkflowListTable workflows={workflows} total={workflowsTotal} loading={workflowsLoading} />
           <AgentListTable agents={agents} total={agentsTotal} loading={agentsLoading} />
         </div>

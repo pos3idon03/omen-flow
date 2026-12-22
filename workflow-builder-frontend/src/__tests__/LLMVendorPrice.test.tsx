@@ -19,8 +19,12 @@ const SAVED = {
   output_cost_per_million_tokens: 8,
 };
 
-const price = (input: number | null, output: number | null) => ({
-  data: { input_cost_per_million_tokens: input, output_cost_per_million_tokens: output },
+const price = (input: number | null, output: number | null, cached: number | null = null) => ({
+  data: {
+    input_cost_per_million_tokens: input,
+    output_cost_per_million_tokens: output,
+    cached_input_cost_per_million_tokens: cached,
+  },
 });
 
 /** The answer per model. A model that is not in here has no known price. */
@@ -30,6 +34,7 @@ function listPrices(prices: Record<string, unknown>) {
 
 const inputCost = () => screen.getByLabelText('Input Cost / 1M Tokens');
 const outputCost = () => screen.getByLabelText('Output Cost / 1M Tokens');
+const cachedCost = () => screen.getByLabelText('Cached Input Cost / 1M Tokens');
 const useButton = () => screen.queryByRole('button', { name: /^Use/ });
 
 async function hintSays(text: RegExp) {
@@ -117,6 +122,7 @@ describe('the price in the LLM vendor form', () => {
         model_name: 'gpt-4-1',
         input_cost_per_million_tokens: 7,
         output_cost_per_million_tokens: 9,
+        cached_input_cost_per_million_tokens: null,
       });
     });
 
@@ -195,6 +201,7 @@ describe('the price in the LLM vendor form', () => {
       model_name: 'gpt-4o',
       input_cost_per_million_tokens: 2.5,
       output_cost_per_million_tokens: 10,
+      cached_input_cost_per_million_tokens: null,
     });
   });
 
@@ -284,6 +291,7 @@ describe('the price in the LLM vendor form', () => {
       model_name: 'gpt-4o-own',
       input_cost_per_million_tokens: 0,
       output_cost_per_million_tokens: 0,
+      cached_input_cost_per_million_tokens: null,
     });
   });
 
@@ -304,6 +312,7 @@ describe('the price in the LLM vendor form', () => {
       model_name: 'gpt-4o',
       input_cost_per_million_tokens: 0.5,
       output_cost_per_million_tokens: 2,
+      cached_input_cost_per_million_tokens: null,
     });
   });
 
@@ -397,6 +406,7 @@ describe('the price in the LLM vendor form', () => {
       model_name: 'gpt-4o-own',
       input_cost_per_million_tokens: 2.5,
       output_cost_per_million_tokens: 10,
+      cached_input_cost_per_million_tokens: null,
     });
   });
 
@@ -424,6 +434,7 @@ describe('the price in the LLM vendor form', () => {
       model_name: 'gpt-4o',
       input_cost_per_million_tokens: 4,
       output_cost_per_million_tokens: 6,
+      cached_input_cost_per_million_tokens: null,
     });
   });
 
@@ -456,5 +467,60 @@ describe('the price in the LLM vendor form', () => {
     expect(inputCost()).toHaveValue(null);
     expect(outputCost()).toHaveValue(null);
     expect(screen.getByRole('status')).toHaveTextContent(/Choose a vendor and a model/);
+  });
+
+  describe('the cached input cost', () => {
+    const saved = (cached: number | null) => expect.objectContaining({ cached_input_cost_per_million_tokens: cached });
+
+    it('is filled with the list price, and follows the model', async () => {
+      listPrices({ 'gpt-4o': price(2.5, 10, 1.25), 'gpt-4.1': price(3, 12) });
+      const user = await openNew('gpt-4o');
+      await hintSays(/^List price, in USD\. You can change it\./);
+      expect(cachedCost()).toHaveValue(1.25);
+
+      await user.clear(screen.getByLabelText('Model'));
+      await user.type(screen.getByLabelText('Model'), 'gpt-4.1');
+      await hintSays(/^List price, in USD\. You can change it\./);
+      expect(cachedCost()).toHaveValue(null);
+    });
+
+    it('is optional: cleared, it saves null and not 0', async () => {
+      listPrices({ 'gpt-4o': price(2.5, 10, 1.25) });
+      const user = await openNew('gpt-4o');
+      await hintSays(/^List price/);
+      expect(cachedCost()).toHaveAccessibleDescription(/If empty, the normal input price is used\./);
+      await user.clear(cachedCost());
+      await user.click(screen.getByText('Create'));
+      expect(createVendor).toHaveBeenCalledWith(saved(null));
+    });
+
+    it.each([['typed', price(2.5, 10, 1.25)], ['listed', price(2.5, 10, 0)]])('saves a %s 0 as 0', async (kind, answer) => {
+      listPrices({ 'gpt-4o': answer });
+      const user = await openNew('gpt-4o');
+      await hintSays(/^List price/);
+      if (kind === 'typed') await typeCost(user, cachedCost(), '0');
+      expect(cachedCost()).toHaveValue(0);
+      await user.click(screen.getByText('Create'));
+      expect(createVendor).toHaveBeenCalledWith(saved(0));
+    });
+
+    it('is offered to a saved entry without one, and taken only on Use', async () => {
+      listPrices({ 'gpt-4o': price(2, 8, 0.5) });
+      const user = await openSaved();
+      await hintSays(/^The list price is \$2 input, \$8 output, \$0\.5 cached input per 1M tokens\.$/);
+      expect(cachedCost()).toHaveValue(null);
+      await user.click(useButton()!);
+      expect(cachedCost()).toHaveValue(0.5);
+      await user.click(screen.getByText('Update'));
+      expect(updateVendor).toHaveBeenCalledWith('vendor-1', saved(0.5));
+    });
+
+    it('keeps a saved 0', async () => {
+      useLLMVendorsStore.setState({ vendors: [{ ...SAVED, cached_input_cost_per_million_tokens: 0 }] });
+      const user = await openSaved();
+      expect(cachedCost()).toHaveValue(0);
+      await user.click(screen.getByText('Update'));
+      expect(updateVendor).toHaveBeenCalledWith('vendor-1', saved(0));
+    });
   });
 });

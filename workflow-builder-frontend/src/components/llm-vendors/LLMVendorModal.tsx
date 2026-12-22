@@ -28,6 +28,7 @@ interface VendorForm {
   model_name: string;
   input_cost_per_million_tokens: number | '' | null;
   output_cost_per_million_tokens: number | '' | null;
+  cached_input_cost_per_million_tokens: number | '' | null;
 }
 
 const EMPTY_FORM: VendorForm = {
@@ -35,6 +36,7 @@ const EMPTY_FORM: VendorForm = {
   model_name: '',
   input_cost_per_million_tokens: null,
   output_cost_per_million_tokens: null,
+  cached_input_cost_per_million_tokens: null,
 };
 
 /** An empty field is not a cost of 0: Number('') is. */
@@ -42,12 +44,20 @@ const typedCost = (value: string) => (value === '' ? '' : Number(value));
 
 function priceHint(price: LLMVendorPrice | null, differs: boolean): string {
   if (price === null) return 'The price could not be looked up.';
-  const { input_cost_per_million_tokens: input, output_cost_per_million_tokens: output } = price;
+  const {
+    input_cost_per_million_tokens: input,
+    output_cost_per_million_tokens: output,
+    cached_input_cost_per_million_tokens: cached,
+  } = price;
   if (input === null && output === null) {
     return `No known price for this model.${price.suggested_model ? ` Did you mean ${price.suggested_model}?` : ''}`;
   }
 
-  const listed = [input !== null && `$${input} input`, output !== null && `$${output} output`].filter(Boolean).join(', ');
+  const listed = [
+    input !== null && `$${input} input`,
+    output !== null && `$${output} output`,
+    cached != null && `$${cached} cached input`,
+  ].filter(Boolean).join(', ');
   const found = differs
     ? `The list price is ${listed} per 1M tokens.`
     : 'List price, in USD. You can change it.';
@@ -66,6 +76,7 @@ export default function LLMVendorModal({
   const [form, setForm] = useState<VendorForm>(EMPTY_FORM);
   const hintId = useId();
   const privacyId = useId();
+  const cachedHintId = useId();
   const hintRef = useRef<HTMLParagraphElement>(null);
 
   const vendorName = form.vendor_name.trim();
@@ -75,10 +86,13 @@ export default function LLMVendorModal({
   const price = useLLMVendorPrice(open, vendorName, modelName);
   const listedInput = price?.input_cost_per_million_tokens ?? null;
   const listedOutput = price?.output_cost_per_million_tokens ?? null;
+  const listedCached = price?.cached_input_cost_per_million_tokens ?? null;
   const inputCost = form.input_cost_per_million_tokens ?? listedInput ?? '';
   const outputCost = form.output_cost_per_million_tokens ?? listedOutput ?? '';
+  const cachedCost = form.cached_input_cost_per_million_tokens ?? listedCached ?? '';
   const differs = (listedInput !== null && listedInput !== inputCost)
-    || (listedOutput !== null && listedOutput !== outputCost);
+    || (listedOutput !== null && listedOutput !== outputCost)
+    || (listedCached !== null && listedCached !== cachedCost);
   const suggestedModel = price?.suggested_model;
   const costMissing = inputCost === '' || outputCost === '';
   const asksForCost = hasModel && price !== undefined && costMissing;
@@ -105,6 +119,7 @@ export default function LLMVendorModal({
         model_name: vendor.model_name,
         input_cost_per_million_tokens: vendor.input_cost_per_million_tokens,
         output_cost_per_million_tokens: vendor.output_cost_per_million_tokens,
+        cached_input_cost_per_million_tokens: vendor.cached_input_cost_per_million_tokens ?? '',
       });
       return;
     }
@@ -120,6 +135,7 @@ export default function LLMVendorModal({
       ...change,
       input_cost_per_million_tokens: refillable(current.input_cost_per_million_tokens),
       output_cost_per_million_tokens: refillable(current.output_cost_per_million_tokens),
+      cached_input_cost_per_million_tokens: refillable(current.cached_input_cost_per_million_tokens),
     }));
   };
 
@@ -130,6 +146,7 @@ export default function LLMVendorModal({
       model_name: modelName,
       input_cost_per_million_tokens: inputCost,
       output_cost_per_million_tokens: outputCost,
+      cached_input_cost_per_million_tokens: cachedCost === '' ? null : cachedCost,
     });
   };
 
@@ -139,6 +156,7 @@ export default function LLMVendorModal({
       ...current,
       ...(listedInput !== null && { input_cost_per_million_tokens: vendor ? listedInput : null }),
       ...(listedOutput !== null && { output_cost_per_million_tokens: vendor ? listedOutput : null }),
+      ...(listedCached !== null && { cached_input_cost_per_million_tokens: vendor ? listedCached : null }),
     }));
     // The button goes away, and would take the focus with it.
     hintRef.current?.focus();
@@ -158,6 +176,7 @@ export default function LLMVendorModal({
         form.vendor_name !== (vendor?.vendor_name ?? '') || form.model_name !== (vendor?.model_name ?? '')
         || inputCost !== (vendor?.input_cost_per_million_tokens ?? '')
         || outputCost !== (vendor?.output_cost_per_million_tokens ?? '')
+        || cachedCost !== (vendor?.cached_input_cost_per_million_tokens ?? '')
       }
     >
       <div className="space-y-4">
@@ -221,6 +240,21 @@ export default function LLMVendorModal({
               output_cost_per_million_tokens: typedCost(e.target.value),
             }))}
           />
+          <Input
+            label="Cached Input Cost / 1M Tokens"
+            type="number"
+            min="0"
+            step="0.000001"
+            aria-describedby={`${cachedHintId} ${hintId}`}
+            value={cachedCost}
+            onChange={(e) => setForm((current) => ({
+              ...current,
+              cached_input_cost_per_million_tokens: typedCost(e.target.value),
+            }))}
+          />
+          <p id={cachedHintId} className="self-end pb-2 text-xs text-spotify-silver">
+            Optional. If empty, the normal input price is used.
+          </p>
         </div>
         <div className="flex items-center justify-between gap-3">
           <p

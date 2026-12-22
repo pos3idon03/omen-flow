@@ -3,6 +3,8 @@ import type { StopOutcome } from './execution';
 export interface TokenUsagePoint {
   date: string;
   prompt_tokens: number;
+  /** The part of `prompt_tokens` that came from the provider's cache. Never add it to a total. 0: none, or not recorded. */
+  cached_prompt_tokens?: number;
   completion_tokens: number;
   total_tokens: number;
   prompt_tokens_cost: number;
@@ -55,6 +57,9 @@ export interface OtherUsage {
 
 export interface UsageSummary {
   total_tokens: number;
+  prompt_tokens?: number;
+  /** The part of `prompt_tokens` that came from the provider's cache. Never add it to a total. 0: none, or not recorded. */
+  cached_prompt_tokens?: number;
   prompt_tokens_cost: number;
   completion_tokens_cost: number;
   total_cost: number;

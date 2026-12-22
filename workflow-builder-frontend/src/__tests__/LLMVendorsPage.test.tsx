@@ -91,6 +91,7 @@ describe('LLMVendorsPage', () => {
         model_name: 'claude-3-5-sonnet',
         input_cost_per_million_tokens: 3,
         output_cost_per_million_tokens: 15,
+        cached_input_cost_per_million_tokens: null,
       });
       expect(mockAddToast).toHaveBeenCalledWith('LLM vendor created', 'success');
     });
@@ -112,6 +113,7 @@ describe('LLMVendorsPage', () => {
         model_name: 'gpt-4.1',
         input_cost_per_million_tokens: 2.5,
         output_cost_per_million_tokens: 10,
+        cached_input_cost_per_million_tokens: null,
       });
       expect(mockAddToast).toHaveBeenCalledWith('LLM vendor updated', 'success');
     });
@@ -137,6 +139,7 @@ describe('LLMVendorsPage', () => {
         model_name: 'gpt-4o',
         input_cost_per_million_tokens: 2.5,
         output_cost_per_million_tokens: 10,
+        cached_input_cost_per_million_tokens: null,
       });
     });
   });

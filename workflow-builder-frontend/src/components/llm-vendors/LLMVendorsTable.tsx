@@ -37,6 +37,7 @@ export default function LLMVendorsTable({
             <SortableHeader label="Model" sortKey="model_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Input Cost / 1M Tokens" sortKey="input_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Output Cost / 1M Tokens" sortKey="output_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+            <SortableHeader label="Cached Input Cost / 1M Tokens" sortKey="cached_input_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             {canBuild && <th className="py-3 px-4">Actions</th>}
           </tr>
         </thead>
@@ -55,6 +56,11 @@ export default function LLMVendorsTable({
               <td className="py-3 px-4 text-spotify-silver">{vendor.model_name}</td>
               <td className="py-3 px-4 text-spotify-silver">{formatCost(vendor.input_cost_per_million_tokens)}</td>
               <td className="py-3 px-4 text-spotify-silver">{formatCost(vendor.output_cost_per_million_tokens)}</td>
+              <td className="py-3 px-4 text-spotify-silver">
+                {vendor.cached_input_cost_per_million_tokens == null
+                  ? 'Same as input'
+                  : formatCost(vendor.cached_input_cost_per_million_tokens)}
+              </td>
               {canBuild && (
                 <td className="py-3 px-4">
                   <div className="flex gap-2">
