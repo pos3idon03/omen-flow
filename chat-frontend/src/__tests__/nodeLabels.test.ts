@@ -5,7 +5,9 @@ describe('getNodeLabel', () => {
   it('returns exact match for known nodes', () => {
     expect(getNodeLabel('supervisor')).toBe('Coordinating agents...');
     expect(getNodeLabel('retriever')).toBe('Scanning knowledge base...');
-    expect(getNodeLabel('router')).toBe('Routing request...');
+    expect(getNodeLabel('router')).toBe('Choosing the next step...');
+    expect(getNodeLabel('transformer')).toBe('Running the code step...');
+    expect(getNodeLabel('human')).toBe('Waiting for approval...');
   });
 
   it('returns pattern match for retriever-like names', () => {

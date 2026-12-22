@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.observability import activity_manager
-from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent
+from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent, since_request
 from app.features.workflow.llm_provider import build_llm_from_config_row
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.graph.state import WorkflowState
@@ -83,7 +83,7 @@ def _extract_clarification_question(state: WorkflowState) -> str | None:
 
 
 def _extract_conversation_context(state: WorkflowState) -> str:
-    """Extract recent agent outputs as context for the human reviewer.
+    """Extract the agent outputs of this request as context for the human reviewer.
 
     Walks messages in reverse collecting what the agents said, without the
     app's notes, until the context budget is exhausted. This provides the
@@ -93,7 +93,7 @@ def _extract_conversation_context(state: WorkflowState) -> str:
     snippets: list[str] = []
     budget = _MAX_CONTEXT_LEN
 
-    for msg in reversed(state.get("messages", [])):
+    for msg in reversed(since_request(state.get("messages", []))):
         text = said_by_agent(msg)
         if not text or not msg.additional_kwargs.get("agent"):
             continue

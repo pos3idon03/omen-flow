@@ -77,9 +77,10 @@ describe.each(['agent', 'node'] as const)('guards of the %s form', (form) => {
     expect(onConfigChange.mock.calls.at(-1)![0].deep_agent_config.interrupt_tools).toEqual(['gone']);
   });
 
-  it('says when the limit is not used', async () => {
-    await open('Config', { execution_mode: 'solo' });
-    expect(screen.getByText('Not used when a supervisor plans the steps.')).toBeInTheDocument();
+  it('offers no limit that nothing counts', async () => {
+    await open('Config', { execution_mode: 'solo', max_iterations: 4 });
+    expect(screen.getByLabelText('Max Tool Rounds')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Max Iterations')).not.toBeInTheDocument();
   });
 
   it('says what the retries are for', async () => {
@@ -95,15 +96,7 @@ describe.each(['agent', 'node'] as const)('guards of the %s form', (form) => {
   });
 });
 
-describe('the supervisor', () => {
-  it('points to the human step instead of the gate', async () => {
-    const user = userEvent.setup();
-    render(FORMS.node({ gate_config: { enabled: true } }, 'supervisor'));
-    await user.click(screen.getByRole('button', { name: 'Config' }));
-    expect(screen.queryByText(/Gate:/)).not.toBeInTheDocument();
-    expect(screen.getByText(/add a Human step/i)).toBeInTheDocument();
-  });
-
+describe('a stored node', () => {
   it('drops a saved gate on the next save', async () => {
     const user = userEvent.setup();
     useWorkflowStore.setState({
@@ -111,7 +104,7 @@ describe('the supervisor', () => {
         id: 'wf', name: 'W', description: '', created_at: '', updated_at: null, edges: [],
         state_config: null, memory_config: null,
         nodes: [{
-          id: 'n', workflow_id: 'wf', node_type: 'supervisor', name: 'Boss', description: '',
+          id: 'n', workflow_id: 'wf', node_type: 'agent', name: 'Boss', description: '',
           config: { max_iterations: 4, gate_config: { enabled: true } }, department_id: null,
         }],
       } as never,

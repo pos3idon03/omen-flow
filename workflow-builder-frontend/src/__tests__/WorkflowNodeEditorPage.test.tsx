@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import WorkflowNodeEditorPage from '../pages/WorkflowNodeEditorPage';
+import { updateNode } from '../api/nodes';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useUIStore } from '../stores/uiStore';
 import { useToolStore } from '../stores/toolStore';
@@ -88,12 +89,10 @@ function seedStores(nodes: NodeResponse[] = [MOCK_AGENT_NODE, MOCK_ROUTER_NODE])
   });
   useRAGStore.setState({
     stores: [],
-    allStores: [],
     currentStore: null,
     loading: false,
     error: null,
     fetchStores: vi.fn().mockResolvedValue(undefined),
-    fetchAllStores: vi.fn().mockResolvedValue(undefined),
     fetchStore: vi.fn(),
     createStore: vi.fn(),
     deleteStore: vi.fn(),
@@ -211,4 +210,13 @@ describe('WorkflowNodeEditorPage', () => {
     renderPage('node-1');
     expect(screen.queryByRole('button', { name: 'General' })).not.toBeInTheDocument();
   });
+
+  it.each([['semantic', 'rule'], ['classifier', 'rule'], ['plan', 'rule'], ['decision', 'decision']])(
+    'saves a stored Decision of the kind %s as %s', async (router_type, saved) => {
+      seedStores([{ ...MOCK_ROUTER_NODE, config: { router_type, rules: { a: 'b' } } }]);
+      renderPage('node-2');
+      await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      expect(vi.mocked(updateNode).mock.calls[0][2].config).toEqual({ router_type: saved, rules: { a: 'b' } });
+    },
+  );
 });

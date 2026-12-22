@@ -841,7 +841,7 @@ export default function AgentConfigTabs({
                   {String(config.execution_mode || 'solo') === 'plan_execute'
                     ? 'Agent creates a step-by-step plan first, then executes each step with tools.'
                     : String(config.execution_mode || 'solo') === 'crew'
-                      ? 'A team of specialized roles collaborates via an internal supervisor to solve the task.'
+                      ? 'A team of specialized roles collaborates through an internal coordinator to solve the task.'
                       : String(config.execution_mode || 'solo') === 'debate'
                         ? 'Multiple perspectives argue for/against a position across rounds and converge on an answer.'
                         : String(config.execution_mode || 'solo') === 'deep_agent'
@@ -1040,12 +1040,6 @@ export default function AgentConfigTabs({
               )}
               {isFieldVisible(currentMode, 'capability') && (
                 <Select label="Capability" value={String(config.capability || 'read_only')} onChange={(e) => updateConfig('capability', e.target.value)} options={[{ value: 'read_only', label: 'Read Only' }, { value: 'actionable', label: 'Actionable' }]} />
-              )}
-              {isFieldVisible(currentMode, 'max_iterations') && (
-                <div>
-                  <Input label="Max Iterations" type="number" placeholder="10" value={String(config.max_iterations ?? 10)} onChange={(e) => updateConfig('max_iterations', Math.max(1, parseInt(e.target.value) || 10))} />
-                  <p className="text-xs text-spotify-silver mt-1">Not used when a supervisor plans the steps.</p>
-                </div>
               )}
               {isFieldVisible(currentMode, 'max_tool_rounds') && (
                 <Input label="Max Tool Rounds" type="number" placeholder="30" value={String(config.max_tool_rounds ?? 30)} onChange={(e) => updateConfig('max_tool_rounds', Math.max(1, parseInt(e.target.value) || 30))} />

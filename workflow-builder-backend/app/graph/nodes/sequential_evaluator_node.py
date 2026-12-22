@@ -49,6 +49,8 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
     async def sequential_evaluator_node(state: WorkflowState) -> dict[str, Any]:
         messages = state.get("messages", [])
         retries = (state.get("sequential_eval_retries") or {}).get(agent_graph_name, 0)
+        if retries >= max_retries:  # used up in an earlier round of a loop
+            retries = 0
         all_feedback = state.get("agent_feedback") or {}
         feedback = (
             all_feedback.get(agent_graph_name)
@@ -151,6 +153,7 @@ def _build_pass_result(
     return {
         "evaluation_status": "pass",
         "sequential_eval_retries": {agent_graph_name: 0},
+        "agent_instructions": {agent_graph_name: ""},  # in the next round of a loop it works on its own task again
         "actions": [f"{node_name}:{'not_checked' if not_checked else 'pass'}"],
         "invocations": {graph_name: 1},
         "messages": [
@@ -182,9 +185,10 @@ def _build_fail_result(
             f"{max_retries} retries. Proceeding. Reason: {reason}"
         )
 
-    result: dict[str, Any] = {
+    return {
         "evaluation_status": "fail",
         "sequential_eval_retries": {agent_graph_name: retry_count},
+        "agent_instructions": {agent_graph_name: retry_instruction if retry_count < max_retries else ""},
         "actions": [f"{node_name}:fail:retry_{retry_count}"],
         "invocations": {graph_name: 1},
         "messages": [
@@ -194,11 +198,6 @@ def _build_fail_result(
             )
         ],
     }
-
-    if retry_instruction:
-        result["agent_instructions"] = {agent_graph_name: retry_instruction}
-
-    return result
 
 
 def _extract_agent_output(

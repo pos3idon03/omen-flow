@@ -42,12 +42,10 @@ function seedStores() {
   });
   useRAGStore.setState({
     stores: [],
-    allStores: [],
     currentStore: null,
     loading: false,
     error: null,
     fetchStores: vi.fn().mockResolvedValue(undefined),
-    fetchAllStores: vi.fn().mockResolvedValue(undefined),
     fetchStore: vi.fn(),
     createStore: vi.fn(),
     deleteStore: vi.fn(),
@@ -141,16 +139,6 @@ describe('WorkflowNodeConfigTabs', () => {
     expect(screen.getByRole('button', { name: 'Config' })).toBeInTheDocument();
   });
 
-  it('renders General, LLM, Prompt, Config tabs for supervisor nodes', () => {
-    renderTabs('supervisor');
-    expect(screen.getByRole('button', { name: 'General' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'LLM' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Prompt' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Config' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Skills' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Templates' })).not.toBeInTheDocument();
-  });
-
   it('renders General and Config tabs for router nodes', () => {
     renderTabs('router');
     expect(screen.getByRole('button', { name: 'General' })).toBeInTheDocument();
@@ -168,11 +156,11 @@ describe('WorkflowNodeConfigTabs', () => {
     expect(screen.queryByRole('button', { name: 'Prompt' })).not.toBeInTheDocument();
   });
 
-  it('renders General, LLM, Prompt, Config tabs for human nodes', () => {
+  it('shows no prompt of an Approval, because nothing reads one', () => {
     renderTabs('human');
     expect(screen.getByRole('button', { name: 'General' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'LLM' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Prompt' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Prompt' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Config' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Skills' })).not.toBeInTheDocument();
   });
@@ -241,19 +229,6 @@ describe('WorkflowNodeConfigTabs', () => {
     expect(screen.getByDisplayValue('Test constraints')).toBeInTheDocument();
     expect(screen.getByLabelText('Output Structure')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Test structure')).toBeInTheDocument();
-  });
-
-  it('renders supervisor-specific labels on the Prompt tab', async () => {
-    const user = userEvent.setup();
-    renderTabs('supervisor', 'edit', {
-      prompt: { role: 'Supervisor role', task: 'Operating principles', constraints: '', structure: '' },
-    });
-
-    await user.click(screen.getByRole('button', { name: 'Prompt' }));
-
-    expect(screen.getByLabelText('Role')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('Supervisor role')).toBeInTheDocument();
-    expect(screen.getByLabelText('Operating Principles')).toBeInTheDocument();
   });
 
   it('calls onConfigChange when editing a prompt field inline', async () => {
@@ -367,88 +342,6 @@ describe('WorkflowNodeConfigTabs', () => {
     expect(screen.getByText(/MarkItDown converts the entire PDF to Markdown/)).toBeInTheDocument();
   });
 
-  it('renders Planning Examples field for supervisor nodes on the Prompt tab', async () => {
-    const user = userEvent.setup();
-    renderTabs('supervisor', 'edit', {
-      prompt: { role: 'Supervisor', task: '', constraints: '', structure: '', examples: 'Query: test plan' },
-    });
-
-    await user.click(screen.getByRole('button', { name: 'Prompt' }));
-
-    const examplesField = screen.getByLabelText('Planning Examples') as HTMLTextAreaElement;
-    expect(examplesField).toBeInTheDocument();
-    expect(examplesField.value).toBe('Query: test plan');
-  });
-
-  it('does not render Planning Examples field for agent nodes', async () => {
-    const user = userEvent.setup();
-    renderTabs('agent', 'edit', {
-      prompt: { role: '', task: '', constraints: '', structure: '' },
-    });
-
-    await user.click(screen.getByRole('button', { name: 'Prompt' }));
-
-    expect(screen.queryByLabelText('Planning Examples')).not.toBeInTheDocument();
-  });
-
-  it('calls onConfigChange when editing the examples field', async () => {
-    const user = userEvent.setup();
-    renderTabs('supervisor', 'edit', {
-      prompt: { role: '', task: '', constraints: '', structure: '', examples: '' },
-    });
-
-    await user.click(screen.getByRole('button', { name: 'Prompt' }));
-
-    const examplesField = screen.getByLabelText('Planning Examples');
-    await user.type(examplesField, 'Q');
-
-    expect(mockOnConfigChange).toHaveBeenCalled();
-    const lastCall = mockOnConfigChange.mock.calls[mockOnConfigChange.mock.calls.length - 1][0];
-    expect(lastCall.prompt.examples).toContain('Q');
-  });
-
-  it('renders embedding model dropdown with embedding-type LLM configs for document_ingestion nodes', async () => {
-    const user = userEvent.setup();
-    useLLMStore.setState({
-      ...useLLMStore.getState(),
-      configs: [
-        { id: 'llm-1', vendor_name: 'OpenAI', name: 'text-embedding-3-small', type: 'embedding', status: 'production', max_tokens: 0, temperature: 0, has_api_key: true },
-        { id: 'llm-2', vendor_name: 'OpenAI', name: 'gpt-4o', type: 'read_only', status: 'production', max_tokens: 4096, temperature: 0.7, has_api_key: true },
-        { id: 'llm-3', vendor_name: 'Cohere', name: 'embed-english-v3.0', type: 'embedding', status: 'production', max_tokens: 0, temperature: 0, has_api_key: true },
-      ],
-    });
-    renderTabs('document_ingestion', 'edit', {});
-
-    await user.click(screen.getByRole('button', { name: 'Config' }));
-
-    const select = screen.getByLabelText('Embedding Model (optional)') as HTMLSelectElement;
-    const options = Array.from(select.options).map((o) => o.value);
-    expect(options).toContain('');
-    expect(options).toContain('text-embedding-3-small');
-    expect(options).toContain('embed-english-v3.0');
-    expect(options).not.toContain('gpt-4o');
-  });
-
-  it('calls onConfigChange when selecting an embedding model', async () => {
-    const user = userEvent.setup();
-    useLLMStore.setState({
-      ...useLLMStore.getState(),
-      configs: [
-        { id: 'llm-1', vendor_name: 'OpenAI', name: 'text-embedding-3-small', type: 'embedding', status: 'production', max_tokens: 0, temperature: 0, has_api_key: true },
-      ],
-    });
-    renderTabs('document_ingestion', 'edit', {});
-
-    await user.click(screen.getByRole('button', { name: 'Config' }));
-
-    const select = screen.getByLabelText('Embedding Model (optional)') as HTMLSelectElement;
-    await user.selectOptions(select, 'text-embedding-3-small');
-
-    expect(mockOnConfigChange).toHaveBeenCalled();
-    const lastCall = mockOnConfigChange.mock.calls[mockOnConfigChange.mock.calls.length - 1][0];
-    expect(lastCall.embedding_model).toBe('text-embedding-3-small');
-  });
-
   it('shows linked prompt banner when prompt_id is set', async () => {
     const user = userEvent.setup();
     usePromptStore.setState({
@@ -466,5 +359,41 @@ describe('WorkflowNodeConfigTabs', () => {
     const matches = screen.getAllByText('My Lib Prompt');
     expect(matches.length).toBeGreaterThanOrEqual(1);
     expect(matches.some((el) => el.tagName === 'STRONG')).toBe(true);
+  });
+
+  it('asks for the question of the reviewer, and says how an Approval goes on', async () => {
+    const user = userEvent.setup();
+    renderTabs('human');
+    expect(screen.getByLabelText('Question for the reviewer')).toHaveValue('A test node');
+
+    await user.click(screen.getByRole('button', { name: 'Config' }));
+    expect(screen.getByText(/Approved and Rejected arrows on the canvas decide what follows/)).toBeInTheDocument();
+  });
+
+  it('offers two ways to decide, and says to connect a new Decision first', async () => {
+    const user = userEvent.setup();
+    renderTabs('router', 'create');
+    await user.click(screen.getByRole('button', { name: 'Config' }));
+
+    const ways = screen.getByLabelText('How it decides') as HTMLSelectElement;
+    expect(Array.from(ways.options).map((o) => o.text)).toEqual(['By rule', 'By decision model']);
+    expect(screen.getByText(/draw its arrows first/)).toBeInTheDocument();
+  });
+
+  it('opens the editor of a Code step without a choice of kinds', async () => {
+    const user = userEvent.setup();
+    renderTabs('transformer');
+    await user.click(screen.getByRole('button', { name: 'Config' }));
+    expect(screen.getByLabelText('What should this step do?')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Transform Type')).not.toBeInTheDocument();
+  });
+
+  it('saves a Decision only when the values of its rules can be compared', () => {
+    const conditions = [{ field: 'total', operator: 'greater_than', value: '1,000', target: 'n' }];
+    const { unmount } = renderTabs('router', 'edit', { router_type: 'rule', conditions });
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+    unmount();
+    renderTabs('router', 'edit', { router_type: 'decision', conditions });
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled();
   });
 });

@@ -85,7 +85,7 @@ Run the tests of an app with `npm test` in its folder.
 | After a sign-in only an address of this app is opened | `sanitizeRedirect` | `sanitizeRedirect` |
 | Sign-up is offered only where it is open | `signUpClosed` | `signUpClosed` |
 | Each role sees only what it may do; the roles of the server are in `workflow-builder-backend/tests/features/auth/test_who_may_use_each_route.py` | - | `roleGates`, `runRights`, `viewerPages`, `modelKey`, `guardSettings` |
-| The form of an agent says when a limit is not used, and what "Max LLM Retries" counts | - | `guardSettings` |
+| The form of an agent offers no "Max Iterations", because nothing counts them, and says what "Max LLM Retries" counts | - | `guardSettings` |
 | A Viewer reads job positions, vendors, knowledge bases, settings, templates, departments and the instructions of a tool, also at an address typed by hand; one sentence says who may change them, and nothing is sent when a field is left | - | `viewerPages` |
 | What only a Builder may read (the tools of an MCP server, memories) is not offered to a Viewer and not asked for | - | `viewerPages` |
 | The password is asked for before two-factor authentication is turned on or off; a wrong one is told at the field, and it is gone after use and after Cancel | `twoFactorPassword` | `twoFactorPassword` |
@@ -107,6 +107,24 @@ Run the tests of an app with `npm test` in its folder.
 | A person can go back from a chosen model to the system default, also when no configuration is saved; the save then has no `llm_config` | - | `systemDefaultModel` |
 | Only a SuperAdmin gets the controls for SuperAdmins; others read who may change them | - | `superAdmins` |
 | There are only Telegram and Slack bots | `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
+
+## Building a workflow
+
+| Rule | Test in the chat | Test in the builder |
+| --- | --- | --- |
+| The steps are offered in three groups; Start and End only while the workflow has none | - | `NodePalette` |
+| A new Code step, Decision and Approval have the settings that the server expects; the prompt of a new agent speaks of the step before and the next one | - | `nodeDefaults` |
+| An arrow is saved as soon as it is drawn, in the direction it was drawn, also back to an earlier step; a refused one is not shown, and the reason is told | - | `flowStore` |
+| An Approval has one arrow for "Approved" and one for "Rejected", and says on the canvas who answers | - | `ApprovalNode`, `flowStore`, `flowHelpers` |
+| An arrow says when it is taken: the answer of an Approval, or the rule of a Decision. One that leads back runs beside the steps | - | `flowHelpers` |
+| Every stored arrow is drawn, also when its place on the step is gone | - | `flowHelpers` |
+| A Decision decides by rule or by decision model. Rules have an order | - | `RuleRouterFields`, `WorkflowNodeConfigTabs` |
+| A rule compares sizes only with a plain number, and looks only for a text that is not empty: the field says what to write, and the step is not saved before | - | `RuleRouterFields`, `WorkflowNodeConfigTabs` |
+| A Decision of an old kind is saved as one by rule, and says that new rules replace its old ones | - | `WorkflowNodeEditorPage`, `RuleRouterFields` |
+| Rules that the API or an import stored in another shape break neither the canvas nor the form | - | `flowHelpers`, `RuleRouterFields` |
+| "Code needs approval" stands only on a step that runs code | - | `TransformerNode` |
+| The next step is chosen by its name, connected ones first; one that is not connected yet or was deleted is called so | - | `RuleRouterFields`, `DecisionRouterFields` |
+| An Approval asks for the question of the reviewer, and shows no prompt, because nothing reads one | - | `WorkflowNodeConfigTabs` |
 
 ## Refusals, texts and edges
 

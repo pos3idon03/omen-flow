@@ -227,6 +227,19 @@ def said_by_agent(message: Any) -> str:
     return plain(message.content)
 
 
+def said_before(messages: list[Any]) -> str:
+    """The text that a step of the workflow works on: what was said last, by an agent, a step or a person, and no note of the app."""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if isinstance(message, AIMessage) and is_note(message):
+            continue
+        found = retrieved_text(messages, index)
+        text = extract_text_content(message.content) if found is None else found
+        if text.strip():
+            return text
+    return ""
+
+
 def last_agent_text(messages: Iterable[Any], *, with_questions: bool = False) -> str:
     """The last thing an agent said, as a rule without its questions. Empty when there is none."""
     for message in reversed(list(messages)):

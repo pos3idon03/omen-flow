@@ -312,12 +312,10 @@ describe('RAGPage search filtering', () => {
         { id: '2', name: 'Product Docs', description: 'Product documentation', status: 'processing', document_count: 5, triple_count: 0, created_at: '2025-01-02', updated_at: '2025-01-02' },
         { id: '3', name: 'FAQ Store', description: 'Frequently asked questions', status: 'draft', document_count: 0, triple_count: 0, created_at: '2025-01-03', updated_at: '2025-01-03' },
       ],
-      allStores: [],
       currentStore: null,
       loading: false,
       error: null,
       fetchStores: vi.fn().mockResolvedValue(undefined),
-      fetchAllStores: vi.fn().mockResolvedValue(undefined),
       createStore: vi.fn(),
       deleteStore: vi.fn(),
     });

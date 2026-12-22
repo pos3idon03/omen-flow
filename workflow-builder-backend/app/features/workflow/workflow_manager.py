@@ -5,7 +5,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.dal import workflow_dal, node_dal, edge_dal
-from app.models.nodes import USER_CREATABLE_TYPES
+from app.features.workflow.arrows import has_supervisor, problem_with
+from app.models.enums import RouterType
+from app.models.nodes import RETIRED_TYPES, USER_CREATABLE_TYPES
 from app.utils.errors import (
     WorkflowNotFoundError,
     NodeNotFoundError,
@@ -100,7 +102,12 @@ async def delete_workflow(workflow_id: str) -> bool:
     return await workflow_dal.delete_workflow(workflow_id)
 
 
-def _validate_node_type(node_type: str) -> None:
+def validate_node_type(node_type: str) -> None:
+    if node_type in RETIRED_TYPES:
+        raise InvalidNodeConfigError(
+            node_type, "This kind of node can no longer be added. Agents read documents and knowledge bases themselves, "
+            "and arrows and Decision nodes say which step comes next.",
+        )
     if node_type not in USER_CREATABLE_TYPES:
         valid = ", ".join(sorted(USER_CREATABLE_TYPES))
         raise InvalidNodeConfigError(
@@ -108,13 +115,27 @@ def _validate_node_type(node_type: str) -> None:
         )
 
 
-async def _validate_single_start(workflow_id: str) -> None:
-    """Ensure only one start node exists per workflow."""
-    nodes = await node_dal.list_nodes_by_workflow(workflow_id)
-    if any(n["node_type"] == "start" for n in nodes):
-        raise InvalidNodeConfigError(
-            "start", "Workflow already has a Start node"
-        )
+def validate_single(node_type: str, others: list[dict[str, Any]]) -> None:
+    """Ensure only one start and one end node exist per workflow."""
+    if node_type in ("start", "end") and any(n.get("node_type") == node_type for n in others):
+        raise InvalidNodeConfigError(node_type, f"Workflow already has {'a Start' if node_type == 'start' else 'an End'} node")
+
+
+def _checked_config(node_type: str, config: dict[str, Any], stored: dict[str, Any]) -> dict[str, Any]:
+    """``config`` with the kind of a Code step or a Decision, which stays the ``stored`` one when it says none."""
+    if node_type == "transformer":
+        kind = config.get("transform_type") or stored["transform_type"]
+        if kind not in ("code", stored["transform_type"]):
+            raise InvalidNodeConfigError(node_type, "A Code step runs code. Its transform_type must be 'code'.")
+        return {**config, "transform_type": kind}
+    if node_type == "router":
+        kind = config.get("router_type") or stored["router_type"]
+        if kind not in (RouterType.RULE, RouterType.DECISION):
+            raise InvalidNodeConfigError(
+                node_type, "A Decision goes by rules or asks a decision model. Its router_type must be 'rule' or 'decision'.",
+            )
+        return {**config, "router_type": kind}
+    return config
 
 
 async def add_node(
@@ -126,9 +147,9 @@ async def add_node(
     department_id: str | None = None,
 ) -> dict[str, Any]:
     await get_workflow(workflow_id)
-    _validate_node_type(node_type)
-    if node_type == "start":
-        await _validate_single_start(workflow_id)
+    validate_node_type(node_type)
+    config = _checked_config(node_type, config or {}, {"transform_type": "code", "router_type": "rule"})
+    validate_single(node_type, await node_dal.list_nodes_by_workflow(workflow_id))
     now = datetime.now(timezone.utc).isoformat()
     data: dict[str, Any] = {
         "id": str(uuid.uuid4()),
@@ -136,7 +157,7 @@ async def add_node(
         "node_type": node_type,
         "name": name,
         "description": description,
-        "config": config or {},
+        "config": config,
         "created_at": now,
     }
     if department_id:
@@ -151,6 +172,10 @@ async def update_node(node_id: str, updates: dict[str, Any]) -> dict[str, Any]:
     existing = await node_dal.get_node(node_id)
     if not existing:
         raise NodeNotFoundError(node_id)
+    if updates.get("config") is not None:
+        # What the engine takes for a stored node that does not say its kind.
+        stored = {"transform_type": "json", "router_type": "rule", **(existing.get("config") or {})}
+        updates = {**updates, "config": _checked_config(existing["node_type"], updates["config"], stored)}
     result = await node_dal.update_node(node_id, updates)
     if not result:
         raise NodeNotFoundError(node_id)
@@ -180,35 +205,13 @@ async def delete_node(node_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-_CORE_TYPES = {"start", "end", "supervisor", "agent", "human"}
-
-_VALID_SIMPLE_EDGES: set[tuple[str, str]] = {
-    ("start", "supervisor"),
-    ("start", "agent"),
-    ("agent", "supervisor"),
-    ("human", "supervisor"),
-    ("supervisor", "end"),
-    ("agent", "end"),
-    ("agent", "agent"),
-    ("human", "agent"),
-    ("agent", "human"),
-    ("human", "end"),
-}
-
-_VALID_CONDITIONAL_EDGES: set[tuple[str, str]] = {
-    ("supervisor", "agent"),
-    ("supervisor", "human"),
-    ("agent", "agent"),
-}
-
-
 async def _validate_edge_nodes(
     workflow_id: str,
     source_id: str,
     target_id: str,
     condition: str | None = None,
-) -> dict[str, dict[str, Any]]:
-    """Validate edge constraints and return the node_map for further use."""
+) -> None:
+    """Every step can lead to every other one, also to an earlier one, and to End. ``arrows`` says how many may leave it."""
     if source_id == target_id:
         raise InvalidEdgeError("Source and target cannot be the same node")
 
@@ -220,46 +223,30 @@ async def _validate_edge_nodes(
     if target_id not in node_map:
         raise InvalidEdgeError(f"Target node '{target_id}' not in workflow")
 
-    source_type = node_map[source_id]["node_type"]
+    source = node_map[source_id]
+    source_type = source["node_type"]
     target_type = node_map[target_id]["node_type"]
 
     if target_type == "start" and source_type != "trigger":
         raise InvalidEdgeError("Start node cannot be an edge target (except from a Trigger)")
+    if target_type == "trigger":
+        raise InvalidEdgeError("Trigger node cannot be an edge target")
     if source_type == "end":
         raise InvalidEdgeError("End node cannot be an edge source")
     if source_type == "trigger" and target_type != "start":
         raise InvalidEdgeError("Trigger node can only connect to a Start node")
+    if source_type == "start" and target_type == "end":
+        raise InvalidEdgeError("Start node must lead to a step, not to the End node")
+    if has_supervisor(nodes):
+        return
 
-    if source_type in _CORE_TYPES and target_type in _CORE_TYPES:
-        pair = (source_type, target_type)
-        if condition:
-            if pair not in _VALID_CONDITIONAL_EDGES:
-                raise InvalidEdgeError(
-                    f"Conditional edge from {source_type} to {target_type} "
-                    "is not allowed"
-                )
-        else:
-            if pair not in _VALID_SIMPLE_EDGES:
-                raise InvalidEdgeError(
-                    f"Simple edge from {source_type} to {target_type} "
-                    "is not allowed"
-                )
-
-    if condition and source_type == "agent" and target_type == "agent":
-        src_created = node_map[source_id].get("created_at", "")
-        tgt_created = node_map[target_id].get("created_at", "")
-        if tgt_created and src_created and tgt_created < src_created:
-            src_name = node_map[source_id].get("name", source_id)
-            tgt_name = node_map[target_id].get("name", target_id)
-            logger.warning(
-                "Conditional edge from '%s' to '%s' appears reversed "
-                "(target was created before source). Verify the intended "
-                "flow direction.",
-                src_name,
-                tgt_name,
-            )
-
-    return node_map
+    if condition and source_type not in ("router", "human"):
+        raise InvalidEdgeError("Only the arrows of a Decision or an Approval can have a condition")
+    drawn = [e for e in await edge_dal.list_edges_by_workflow(workflow_id) if e["source_id"] == source_id]
+    if any(e["target_id"] == target_id and (e.get("condition") or None) == (condition or None) for e in drawn):
+        raise InvalidEdgeError("These two steps are already connected.")
+    if problem := problem_with(source, [*drawn, {"target_id": target_id, "condition": condition}]):
+        raise InvalidEdgeError(problem)
 
 
 async def _create_edge_row(

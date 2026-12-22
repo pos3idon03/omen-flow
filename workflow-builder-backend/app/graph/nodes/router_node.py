@@ -1,13 +1,15 @@
-"""RouterNode: logical branching based on data using rules, semantics, classifiers, or plan state."""
+"""RouterNode: a Decision chooses the next step by rules or by a decision model. Behind a supervisor it goes by the plan."""
 
+import json
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
-
-from langchain_core.messages import AIMessage
 
 from typesafe_sdk import Choice
 
+from app.features.code_steps import json_in
 from app.features.decisions.decision_service import decide
 from app.features.settings.settings_manager import get_decision_confidence_threshold
+from app.features.workflow.agent_text import said_before
 from app.graph.nodes.agent_node.schema_utils import format_generated_files_as_data
 from app.graph.nodes.node_utils import handoff_of, normalize_node_name as _normalize_node_name
 from app.graph.nodes.supervisor_node.planning import _resolve_input_mode
@@ -21,44 +23,34 @@ logger = get_logger(__name__)
 async def create_router_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that evaluates routing conditions.
 
-    Supports four modes via ``router_type``:
-      - ``"rule"``       – keyword matching against the last message
-      - ``"semantic"``   – LLM-based intent classification
-      - ``"classifier"`` – alias for semantic
-      - ``"plan"``       – plan-and-execute routing based on supervisor plan state
+    Supports three modes via ``router_type``:
+      - ``"rule"``       – the first of the ``conditions`` that fits the text of the step before
       - ``"decision"``   – a decision model chooses among the connected steps (``app/features/decisions``)
+      - ``"plan"``       – plan-and-execute routing based on supervisor plan state
     """
     node_name = config.get("node_name", "router")
     graph_name = config.get("graph_name", node_name)
-    router_type = config.get("router_type", "rule")
+    router_type = config.get("router_type") or "rule"
 
     if router_type == "plan":
         return _build_plan_router(config, node_name, graph_name)
     if router_type == "decision":
         return _build_decision_router(config, node_name)
+    return _build_rule_router(config, node_name)
 
-    async def router_node(state: WorkflowState) -> dict[str, Any]:
-        messages = state.get("messages", [])
-        last_content = _get_last_message_content(messages)
 
-        if router_type == "rule":
-            result = _check_output_rule(last_content, config)
-        elif router_type == "semantic":
-            result = await _check_output_semantic(last_content, config)
-        elif router_type == "classifier":
-            result = await _check_output_classifier(last_content, config)
-        else:
-            result = {"route": "default", "reason": "Unknown router type"}
+def _build_rule_router(config: dict[str, Any], node_name: str) -> Callable:
+    """Take the target of the first condition that fits, or else ``otherwise_route``. The compiler makes both graph names."""
+    conditions: list[dict[str, str]] = config["conditions"]
 
-        next_nodes = [result.get("route", "default")]
-        logger.info("Router '%s' decided: %s", node_name, next_nodes)
+    async def rule_router_node(state: WorkflowState) -> dict[str, Any]:
+        text = said_before(state.get("messages", []))
+        data = json_in(text, parse_float=Decimal, parse_int=Decimal)
+        route = next((c["target"] for c in conditions if _fits(c, text, data)), config["otherwise_route"])
+        logger.info("Decision '%s' took '%s'", node_name, route)
+        return {"next_nodes": [route], "actions": [f"{node_name}:routed:{route}"]}
 
-        return {
-            "next_nodes": next_nodes,
-            "actions": [f"{node_name}:routed:{result.get('route', 'default')}"],
-        }
-
-    return router_node
+    return rule_router_node
 
 
 def _build_decision_router(config: dict[str, Any], node_name: str) -> Callable:
@@ -78,7 +70,7 @@ def _build_decision_router(config: dict[str, Any], node_name: str) -> Callable:
 
     async def decision_router_node(state: WorkflowState) -> dict[str, Any]:
         route, why = fallback, "no message"
-        content = _get_last_message_content(state.get("messages", []))
+        content = said_before(state.get("messages", []))
         if content:
             try:
                 answer = (await decide(content, questions, pii_guard_config=config.get("pii_guard_config"))).answers["route"]
@@ -417,49 +409,68 @@ def _find_ready_steps(
     return ready
 
 
-# ── helpers for rule / semantic / classifier modes ───────────────────
+# ── the rules of a Decision ──────────────────────────────────────────
 
-def _get_last_message_content(messages: list) -> str:
-    for msg in reversed(messages):
-        content = getattr(msg, "content", None)
-        if content and isinstance(content, str) and content.strip():
-            return content
+RULE_OPERATORS = frozenset({"contains", "equals", "greater_than", "less_than"})
+
+
+def problem_with_shape(conditions: Any) -> str:
+    """Why these are no rules at all, as a file or an old row can hold them. Empty when they are, finished or not."""
+    if not isinstance(conditions, list):
+        return "its rules are not a list."
+    for number, rule in enumerate(conditions, 1):
+        if not isinstance(rule, dict):
+            return f"rule {number} cannot be read."
+        for key in ("field", "operator", "target"):
+            if not isinstance(rule.get(key), (str, type(None))):
+                return f"rule {number} cannot be read: its {key} must be a text."
     return ""
 
 
-def _check_output_rule(content: str, config: dict[str, Any]) -> dict[str, str]:
-    """Evaluate rule-based conditions against the content."""
-    rules = config.get("rules", {})
-    for route_name, keyword in rules.items():
-        if keyword.lower() in content.lower():
-            return {"route": route_name, "reason": f"Matched keyword: {keyword}"}
-    return {"route": "default", "reason": "No rule matched"}
+def problem_with_rule(rule: dict[str, Any]) -> str:
+    """Why this rule could never fit. Empty when it can."""
+    operator, value = rule.get("operator"), rule.get("value")
+    text = "" if value is None else _as_text(value)
+    if operator not in RULE_OPERATORS:
+        return f"compares in an unknown way, '{operator}'."
+    if operator == "contains" and not text:
+        return "does not say which text to look for."
+    if operator in ("greater_than", "less_than") and _number(text) is None:
+        return f"compares numbers, but '{text}' is not one. For example, write 1000, without a separator."
+    return ""
 
 
-async def _check_output_semantic(content: str, config: dict[str, Any]) -> dict[str, str]:
-    """Semantic routing using LLM to classify intent."""
+def _fits(condition: dict[str, str], text: str, data: Any) -> bool:
+    """Whether the text, or the ``field`` of its JSON, is as the condition says. A value that is not there never is."""
+    found = text
+    if field := (condition.get("field") or "").strip():
+        found = data
+        for key in field.split("."):
+            found = found.get(key) if isinstance(found, dict) else None
+        if found is None:
+            return False
+    said, wanted = _as_text(found), _as_text(condition.get("value", ""))
+    numbers = _number(said), _number(wanted)
+    match condition["operator"]:
+        case "contains":
+            return bool(wanted) and wanted in said
+        case "equals":
+            return said == wanted or (None not in numbers and numbers[0] == numbers[1])
+        case "greater_than":
+            return None not in numbers and numbers[0] > numbers[1]
+        case "less_than":
+            return None not in numbers and numbers[0] < numbers[1]
+    return False
+
+
+def _as_text(value: Any) -> str:
+    text = json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, (bool, list, dict)) else str(value)
+    return text.strip().casefold()
+
+
+def _number(text: str) -> Decimal | None:
     try:
-        from app.features.workflow.llm_provider import init_chat_llm_from_db
-        from app.features.settings.settings_manager import get_system_llm_config
-        from langchain_core.messages import SystemMessage, HumanMessage
-
-        routes = config.get("routes", {})
-        if not routes:
-            return {"route": "default", "reason": "No routes configured"}
-
-        pii_guard_config = config.get("pii_guard_config")
-        system_row = await get_system_llm_config("primary")
-        llm = init_chat_llm_from_db(system_row, pii_guard_config=pii_guard_config)
-        route_names = ", ".join(routes.keys())
-        prompt = f"Classify the following into one of: {route_names}. Respond with only the route name."
-        response = await llm.ainvoke([SystemMessage(content=prompt), HumanMessage(content=content)])
-        chosen = response.content.strip().lower()
-        if chosen in routes:
-            return {"route": chosen, "reason": "Semantic classification"}
-    except Exception as e:
-        logger.warning("Semantic routing failed: %s", type(e).__name__)
-    return {"route": "default", "reason": "Semantic fallback"}
-
-
-async def _check_output_classifier(content: str, config: dict[str, Any]) -> dict[str, str]:
-    return await _check_output_semantic(content, config)
+        number = Decimal(text)
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() else None

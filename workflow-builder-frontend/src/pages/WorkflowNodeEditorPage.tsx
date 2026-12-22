@@ -4,12 +4,11 @@ import { useWorkflowStore } from '../stores/workflowStore';
 import { useUIStore } from '../stores/uiStore';
 import { useCanBuild } from '../hooks/useRole';
 import { updateNode } from '../api/nodes';
-import { getSupervisorDefaultPrompt } from '../utils/nodeDefaults';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import WorkflowNodeConfigTabs from '../components/editor/WorkflowNodeConfigTabs';
 import NodeTestPanel from '../components/modals/NodeTestPanel';
-import type { NodeResponse, PromptConfig } from '../types/node';
+import type { NodeResponse } from '../types/node';
 import { NODE_TYPE_LABELS } from '../types/node';
 import { ArrowLeft, Loader2, GripHorizontal } from 'lucide-react';
 
@@ -55,13 +54,8 @@ export default function WorkflowNodeEditorPage() {
     const cfg: Record<string, unknown> = { ...found.config };
     // Never had an effect and has no settings any more: the next save drops it.
     delete cfg.gate_config;
-    if (found.node_type === 'supervisor' && currentWorkflow.nodes) {
-      const freshTopology = getSupervisorDefaultPrompt(currentWorkflow.name || '', currentWorkflow.nodes);
-      const prompt = cfg.prompt as PromptConfig | undefined;
-      if (prompt) {
-        cfg.prompt = { ...prompt, role: freshTopology.role };
-      }
-    }
+    // The server saves no other kind of Decision any more, and the form shows an old one as "By rule".
+    if (found.node_type === 'router' && cfg.router_type !== 'decision') cfg.router_type = 'rule';
     setConfig(cfg);
   }, [currentWorkflow, nodeId, workflowId, navigate, addToast]);
 
@@ -153,8 +147,8 @@ export default function WorkflowNodeEditorPage() {
                   description={description}
                   config={config}
                   departmentId={departmentId}
-                  workflowName={currentWorkflow?.name}
-                  workflowNodes={currentWorkflow?.nodes}
+                  workflowNodes={currentWorkflow.nodes.filter((n) => n.id !== node.id)}
+                  connectedIds={currentWorkflow.edges.filter((e) => e.source_id === node.id).map((e) => e.target_id)}
                   onNameChange={setName}
                   onDescriptionChange={setDescription}
                   onConfigChange={setConfig}
@@ -192,8 +186,8 @@ export default function WorkflowNodeEditorPage() {
                 description={description}
                 config={config}
                 departmentId={departmentId}
-                workflowName={currentWorkflow?.name}
-                workflowNodes={currentWorkflow?.nodes}
+                workflowNodes={currentWorkflow.nodes.filter((n) => n.id !== node.id)}
+                connectedIds={currentWorkflow.edges.filter((e) => e.source_id === node.id).map((e) => e.target_id)}
                 onNameChange={setName}
                 onDescriptionChange={setDescription}
                 onConfigChange={setConfig}

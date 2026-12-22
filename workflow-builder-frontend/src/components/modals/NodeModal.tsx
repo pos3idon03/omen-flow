@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import Modal from '../shared/Modal';
 import WorkflowNodeConfigTabs from '../editor/WorkflowNodeConfigTabs';
-import type { NodeType, NodeResponse, PromptConfig } from '../../types/node';
-import { getDefaultConfig, getSupervisorDefaultPrompt } from '../../utils/nodeDefaults';
+import type { NodeType, NodeResponse } from '../../types/node';
+import { getDefaultConfig } from '../../utils/nodeDefaults';
 
 export interface NodeModalPreFill {
   name?: string;
@@ -16,7 +16,6 @@ interface NodeModalProps {
   mode: 'create' | 'edit';
   nodeType?: NodeType;
   existingNode?: NodeResponse;
-  workflowName?: string;
   workflowNodes?: NodeResponse[];
   preFill?: NodeModalPreFill;
   onSave: (data: {
@@ -34,7 +33,6 @@ export default function NodeModal({
   mode,
   nodeType: initialType,
   existingNode,
-  workflowName,
   workflowNodes,
   preFill,
   onSave,
@@ -51,17 +49,6 @@ export default function NodeModal({
   const snapshot = (n: string, d: string, dept: string, cfg: Record<string, unknown>) => JSON.stringify([n, d, dept, cfg]);
   const dirty = open && snapshot(name, description, departmentId, config) !== baseline.current;
 
-  const applySupervisorDefaults = (cfg: Record<string, unknown>) => {
-    if (!cfg.prompt || !(cfg.prompt as PromptConfig).role) {
-      const supervisorPrompt = getSupervisorDefaultPrompt(
-        workflowName || '',
-        workflowNodes || [],
-      );
-      return { ...cfg, prompt: supervisorPrompt };
-    }
-    return cfg;
-  };
-
   useEffect(() => {
     if (!open) return;
     setSaveError('');
@@ -71,13 +58,6 @@ export default function NodeModal({
       setDescription(existingNode.description);
       setDepartmentId(existingNode.department_id || '');
       const cfg = { ...existingNode.config };
-      if (existingNode.node_type === 'supervisor' && workflowNodes) {
-        const freshTopology = getSupervisorDefaultPrompt(workflowName || '', workflowNodes);
-        const prompt = cfg.prompt as PromptConfig | undefined;
-        if (prompt) {
-          cfg.prompt = { ...prompt, role: freshTopology.role };
-        }
-      }
       setConfig(cfg);
       baseline.current = snapshot(existingNode.name, existingNode.description, existingNode.department_id || '', cfg);
     } else {
@@ -86,34 +66,11 @@ export default function NodeModal({
       setName(preFill?.name || '');
       setDescription(preFill?.description || '');
       setDepartmentId('');
-      if (preFill?.config && Object.keys(preFill.config).length > 0) {
-        let cfg = { ...preFill.config };
-        if (type === 'supervisor') {
-          cfg = applySupervisorDefaults(cfg);
-        }
-        setConfig(cfg);
-        baseline.current = snapshot(preFill.name || '', preFill.description || '', '', cfg);
-      } else {
-        let defaultCfg = getDefaultConfig(type);
-        if (type === 'supervisor') {
-          defaultCfg = applySupervisorDefaults(defaultCfg);
-        }
-        setConfig(defaultCfg);
-        baseline.current = snapshot(preFill?.name || '', preFill?.description || '', '', defaultCfg);
-      }
+      const cfg = preFill?.config && Object.keys(preFill.config).length > 0 ? { ...preFill.config } : getDefaultConfig(type);
+      setConfig(cfg);
+      baseline.current = snapshot(preFill?.name || '', preFill?.description || '', '', cfg);
     }
-  }, [open, mode, existingNode, initialType, preFill, workflowName, workflowNodes]);
-
-  const handleNodeTypeChange = (nt: NodeType) => {
-    setNodeType(nt);
-    let defaultCfg = getDefaultConfig(nt);
-    if (nt === 'supervisor') {
-      defaultCfg = applySupervisorDefaults(defaultCfg);
-    }
-    // Choosing the type only fills the defaults of that type: it is not typing.
-    if (!dirty) baseline.current = snapshot(name, description, departmentId, defaultCfg);
-    setConfig(defaultCfg);
-  };
+  }, [open, mode, existingNode, initialType, preFill]);
 
   const handleSave = async () => {
     if (!name.trim()) return;
@@ -148,9 +105,7 @@ export default function NodeModal({
         name={name}
         description={description}
         config={config}
-        workflowName={workflowName}
         workflowNodes={workflowNodes}
-        onNodeTypeChange={mode === 'create' ? handleNodeTypeChange : undefined}
         onNameChange={setName}
         onDescriptionChange={setDescription}
         onConfigChange={setConfig}

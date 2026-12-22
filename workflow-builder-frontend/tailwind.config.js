@@ -21,7 +21,6 @@ export default {
         },
         node: {
           agent: '#1DB954',
-          supervisor: '#A855F7',
           router: '#3B82F6',
           human: '#F97316',
           transformer: '#14B8A6',

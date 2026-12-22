@@ -118,6 +118,23 @@ async def test_a_step_that_exits_is_told(sandbox: list[str]) -> None:
 def test_text_that_is_json_becomes_data_and_other_text_stays_text() -> None:
     assert code_steps.parse_input('{"amount": 5}') == {"amount": 5}
     assert code_steps.parse_input("five euros") == "five euros"
+    assert code_steps.parse_input('Here it is:\n```json\n{"amount": 5}\n```') == {"amount": 5}
+    assert code_steps.parse_input("null") is None
+
+
+@pytest.mark.parametrize("text", [
+    'The invoice says:\n```json\n{"amount": 1}\n```\nI read:\n```json\n{"amount": 5}\n```',
+    'The invoice says:\n```text\n{"amount": 1}\n```\nI read:\n```\n{"amount": 5}\n```',
+    'It says:\n```text\nhello\n```\n{"amount": 1}\n```json\n{"amount": 5,}\n```',  # what stands between two fences is in none
+    'It says:\n```text\n{"amount": 1}\n```',
+])
+def test_of_several_data_in_a_text_none_is_chosen(text: str) -> None:
+    assert code_steps.parse_input(text) == text
+
+
+def test_a_fence_that_is_no_json_does_not_hide_the_one_that_is() -> None:
+    text = 'It says:\n```text\nhello\n```\nI read:\n```json\n{"note": "``` is a fence"}\n```\nDone.'
+    assert code_steps.parse_input(text) == {"note": "``` is a fence"}
 
 
 # --- the step in a workflow --------------------------------------------------------------------------------------

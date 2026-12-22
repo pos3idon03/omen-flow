@@ -102,7 +102,7 @@ describe('beside the canvas', () => {
     render(<MemoryRouter><NodeConfigPanel onEditNode={vi.fn()} /></MemoryRouter>);
   };
 
-  it.each(['agent', 'supervisor', 'human'])('a new %s uses the system default', (type) => {
+  it.each(['agent', 'human'])('a new %s uses the system default', (type) => {
     show(type, {});
     expect(screen.getByText('System default model')).toBeInTheDocument();
   });

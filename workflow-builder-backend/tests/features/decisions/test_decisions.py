@@ -10,7 +10,7 @@ import uuid
 
 import httpx2
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from typesafe_sdk import Choice
 
@@ -302,9 +302,9 @@ def run(monkeypatch, fake_db, fake_redis):
 
     monkeypatch.setattr(workflow_compiler, "_create_checkpointer", give)
 
-    async def go(definition: dict, message: str = "Refund my invoice") -> list[str]:
+    async def go(definition: dict, message: str = "Refund my invoice", *more) -> list[str]:
         compiled, _ = await workflow_compiler.compile_workflow("wf-1", definition)
-        result = await compiled.ainvoke({"messages": [HumanMessage(message)]}, {"configurable": {"thread_id": "t"}})
+        result = await compiled.ainvoke({"messages": [HumanMessage(message), *more]}, {"configurable": {"thread_id": "t"}})
         return [a.split(":")[0] for a in result.get("actions", []) if ":transformed:" in a]
 
     return go
@@ -336,6 +336,24 @@ async def test_without_a_decision_model_the_router_takes_its_fallback(models, ru
     assert await run(workflow({"low_confidence_route": "support"}, "billing", "support")) == ["support"]
 
 
+async def test_an_unsure_answer_can_end_the_run(models, typesafe, run):
+    models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"}, threshold=0.6)
+    definition = workflow({"low_confidence_route": "e"}, "billing")
+    definition["edges"].append({"id": "re", "source_id": "r", "target_id": "e"})
+
+    typesafe.confidence = 0.3
+    assert await run(definition) == []
+
+
+async def test_the_model_does_not_judge_a_note_of_the_app(models, typesafe, run):
+    models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"})
+    note = AIMessage("[Sequential Evaluation] passed.", additional_kwargs={"agent": "_seq_evaluator"})
+
+    await run(workflow({}, "billing", "support"), "Refund", note)
+
+    assert json.loads(typesafe[0].content)["state"] == "Refund"
+
+
 async def test_a_decision_router_needs_two_steps_to_choose_from(fake_db, fake_redis, monkeypatch):
     monkeypatch.setattr(workflow_compiler, "_create_checkpointer", lambda: None)
     with pytest.raises(WorkflowCompilationError, match="Triage"):
@@ -343,7 +361,7 @@ async def test_a_decision_router_needs_two_steps_to_choose_from(fake_db, fake_re
 
 
 async def test_a_fallback_must_be_one_of_its_steps(fake_db, fake_redis):
-    with pytest.raises(WorkflowCompilationError, match="elsewhere"):
+    with pytest.raises(WorkflowCompilationError, match="no longer exists"):
         await workflow_compiler.compile_workflow("wf-1", workflow({"low_confidence_route": "elsewhere"}, "billing", "support"))
 
 

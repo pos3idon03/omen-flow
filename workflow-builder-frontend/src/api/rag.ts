@@ -13,14 +13,8 @@ import type {
   SyntheticGenResponse,
 } from '../types/rag';
 
-export async function listRAGStores(
-  opts?: { include_thread_scoped?: boolean },
-): Promise<RAGStore[]> {
-  const params: Record<string, string> = {};
-  if (opts?.include_thread_scoped) {
-    params.include_thread_scoped = 'true';
-  }
-  const { data } = await apiClient.get('/rag', { params });
+export async function listRAGStores(): Promise<RAGStore[]> {
+  const { data } = await apiClient.get('/rag');
   return data;
 }
 

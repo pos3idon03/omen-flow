@@ -21,8 +21,11 @@ class CreateEdgeRequest(BaseModel):
     )
     condition: Optional[str] = Field(
         None,
-        description="Optional condition expression for conditional edges",
-        examples=["status == 'approved'"],
+        description=(
+            "For an edge that leaves a human node: 'approved' or 'rejected', or null for one edge that every answer follows. "
+            "The edges of a router need none, as its config says where it leads. Null for all others."
+        ),
+        examples=["approved"],
     )
     source_handle: Optional[str] = Field(
         None,
@@ -45,7 +48,7 @@ class EdgeResponse(BaseModel):
     target_id: uuid.UUID = Field(..., description="Target node ID")
     condition: Optional[str] = Field(
         None,
-        description="Condition expression; null for unconditional edges",
+        description="'approved' or 'rejected' for an edge of a human node; null for unconditional edges",
     )
     source_handle: Optional[str] = Field(
         None,

@@ -404,7 +404,7 @@ export default function SettingsPage() {
               Decision Models
             </h3>
             <p className="text-sm text-spotify-silver mb-4">
-              Select the models that answer typed decisions, such as which step a decision router takes. Use a config
+              Select the models that answer typed decisions, such as which step a Decision by decision model takes. Use a config
               of vendor typesafe for Jev (at TypeSafe, or any host of its API through the base URL), or any chat model,
               for example one at OpenRouter or Azure, which answers in its place. Primary is tried first, then Secondary.
             </p>
@@ -420,7 +420,7 @@ export default function SettingsPage() {
                 value={decisionThreshold}
                 onChange={(e) => setDecisionThreshold(e.target.value)}
                 disabled={!canBuild}
-                tooltip="How sure a decision must be, from 0 to 1, before a router acts on it. A router can ask for more."
+                tooltip="How sure a decision must be, from 0 to 1, before a Decision step acts on it. The step can ask for more."
               />
             </div>
           </div>

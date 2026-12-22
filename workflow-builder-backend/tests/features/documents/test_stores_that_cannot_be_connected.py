@@ -38,7 +38,7 @@ def stores(fake_db, fake_redis, monkeypatch):
 
 
 def node(config: dict) -> dict:
-    return {"id": "x", "node_type": "rag", "name": "Files", "config": config}
+    return {"id": "x", "node_type": "agent", "name": "Files", "config": config}
 
 
 async def save(client, way: str, config: dict):
@@ -52,7 +52,7 @@ async def save(client, way: str, config: dict):
             "/exchange/import", files={"file": ("b.json", json.dumps(bundle).encode(), "application/json")},
         )
     method, url, more = {
-        "create a node": ("POST", f"/workflows/{WORKFLOW}/nodes", {"node_type": "rag", "name": "B"}),
+        "create a node": ("POST", f"/workflows/{WORKFLOW}/nodes", {"node_type": "agent", "name": "B"}),
         "change a node": ("PUT", f"/workflows/{WORKFLOW}/nodes/{NODE}", {}),
         "create an agent": ("POST", "/agents", {"name": "B"}),
         "change an agent": ("PUT", f"/agents/{AGENT}", {}),

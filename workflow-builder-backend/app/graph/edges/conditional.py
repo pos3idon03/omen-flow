@@ -3,6 +3,7 @@
 from typing import Any, Callable, Union
 
 from app.graph.state import WorkflowState
+from app.utils.answer_words import approves
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,6 +25,14 @@ def build_conditional_router(
     if ":" in condition and "->" in condition:
         return _route_by_keyword_map(condition, default_target)
     return _route_static(default_target)
+
+
+def build_approval_router(approved: str, rejected: str) -> Callable[[WorkflowState], str]:
+    """Follow the answer that a reviewer has just given to an Approval. Whatever does not approve rejects."""
+    def router(state: WorkflowState) -> str:
+        return approved if approves(str(state["messages"][-1].content)) else rejected
+
+    return router
 
 
 def build_supervisor_router(

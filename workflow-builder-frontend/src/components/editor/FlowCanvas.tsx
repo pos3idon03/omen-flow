@@ -1,17 +1,18 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   ReactFlow,
   Background,
   Controls,
   MiniMap,
   BackgroundVariant,
-  MarkerType,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useCanBuild } from '../../hooks/useRole';
 import { useFlowStore } from '../../stores/flowStore';
 import { nodeTypes } from './CustomNodes';
-import { EDGE_COLOR_NORMAL } from '../../utils/flowHelpers';
+import { drawArrows } from '../../utils/flowHelpers';
+import { NODE_TYPE_COLORS } from '../../types/node';
+import type { NodeType } from '../../types/node';
 
 interface FlowCanvasProps {
   onNodeDoubleClick: (nodeId: string) => void;
@@ -25,6 +26,8 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
   const onEdgesChange = useFlowStore((s) => s.onEdgesChange);
   const onConnect = useFlowStore((s) => s.onConnect);
   const selectNode = useFlowStore((s) => s.selectNode);
+
+  const arrows = useMemo(() => drawArrows(nodes, edges), [nodes, edges]);
 
   const handleNodeClick = useCallback(
     (_: React.MouseEvent, node: { id: string }) => {
@@ -48,13 +51,15 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
     <div className="flex-1 h-full">
       <ReactFlow
         nodes={nodes}
-        edges={edges}
+        edges={arrows}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         nodesDraggable={canBuild}
         nodesConnectable={canBuild}
         deleteKeyCode={canBuild ? 'Backspace' : null}
+        // Backspace removes arrows only: a step is deleted with the button of its panel, which also deletes it on the server.
+        onBeforeDelete={async ({ nodes: steps }) => steps.length === 0}
         onNodeClick={handleNodeClick}
         onNodeDoubleClick={handleNodeDoubleClick}
         onPaneClick={handlePaneClick}
@@ -62,16 +67,6 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
         fitView
         snapToGrid
         snapGrid={[20, 20]}
-        defaultEdgeOptions={{
-          type: 'default',
-          style: { stroke: EDGE_COLOR_NORMAL, strokeWidth: 2 },
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            color: EDGE_COLOR_NORMAL,
-            width: 20,
-            height: 20,
-          },
-        }}
         proOptions={{ hideAttribution: true }}
         className="bg-spotify-black"
       >
@@ -87,17 +82,7 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
             [&>button]:!text-spotify-silver [&>button:hover]:!bg-spotify-gray"
         />
         <MiniMap
-          nodeColor={(n) => {
-            const nt = n.type || 'agent';
-            const colors: Record<string, string> = {
-              agent: '#1DB954',
-              supervisor: '#A855F7',
-              router: '#3B82F6',
-              human: '#F97316',
-              transformer: '#14B8A6',
-            };
-            return colors[nt] || '#1DB954';
-          }}
+          nodeColor={(n) => NODE_TYPE_COLORS[n.type as NodeType]}
           maskColor="rgba(18, 18, 18, 0.8)"
           className="!bg-spotify-darkgray !border-spotify-gray !rounded-lg max-xl:hidden"
         />

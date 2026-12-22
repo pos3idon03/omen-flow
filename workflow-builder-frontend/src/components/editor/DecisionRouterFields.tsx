@@ -1,31 +1,21 @@
 import Input from '../shared/Input';
-import Select from '../shared/Select';
-import type { NodeResponse } from '../../types/node';
+import StepSelect, { type NextSteps } from './StepSelect';
 
-const FIRST_STEP = '';
-
-interface DecisionRouterFieldsProps {
+interface DecisionRouterFieldsProps extends NextSteps {
   config: Record<string, unknown>;
   updateConfig: (key: string, value: unknown) => void;
-  /** The steps of the workflow. Only those this router is connected to can be chosen when it runs. */
-  workflowNodes?: NodeResponse[];
-  nodeName: string;
 }
 
 /** A decision model of the settings (such as Jev) chooses which connected step comes next. */
-export default function DecisionRouterFields({ config, updateConfig, workflowNodes = [], nodeName }: DecisionRouterFieldsProps) {
-  const steps = workflowNodes.filter((n) => !['start', 'end', 'trigger'].includes(n.node_type) && n.name !== nodeName);
+export default function DecisionRouterFields({ config, updateConfig, ...next }: DecisionRouterFieldsProps) {
   const threshold = config.decision_threshold;
 
   return (
     <div className="space-y-4">
-      <div className="p-3 rounded-lg bg-sky-500/10 border border-sky-500/20">
-        <p className="text-[11px] text-sky-300">
-          The decision model of the Settings chooses one of the steps this router is connected to, by their names and
-          descriptions. Connect it to at least two steps. When the answer is less sure than the threshold, or no decision
-          model can answer, it takes the route for unsure answers.
-        </p>
-      </div>
+      <p className="text-xs text-spotify-silver">
+        The decision model of the Settings chooses one of the connected steps, by their names and descriptions. Connect
+        at least two. When it is less sure than the threshold, or cannot answer, the step for unsure answers comes next.
+      </p>
       <Input
         label="Question"
         placeholder="Which step should handle this message next?"
@@ -42,14 +32,12 @@ export default function DecisionRouterFields({ config, updateConfig, workflowNod
         value={threshold === undefined || threshold === null ? '' : String(threshold)}
         onChange={(e) => updateConfig('decision_threshold', e.target.value === '' ? undefined : Number(e.target.value))}
       />
-      <Select
-        label="Route for unsure answers"
-        value={String(config.low_confidence_route ?? FIRST_STEP)}
-        onChange={(e) => updateConfig('low_confidence_route', e.target.value || undefined)}
-        options={[
-          { value: FIRST_STEP, label: '— The first connected step —' },
-          ...steps.map((n) => ({ value: n.id, label: n.name })),
-        ]}
+      <StepSelect
+        {...next}
+        label="Step for unsure answers"
+        empty="— The first connected step —"
+        value={config.low_confidence_route as string | undefined}
+        onChange={(id) => updateConfig('low_confidence_route', id)}
       />
     </div>
   );

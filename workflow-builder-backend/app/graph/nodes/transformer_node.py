@@ -6,7 +6,7 @@ from typing import Any, Callable
 from langchain_core.messages import AIMessage
 
 from app.features import code_steps
-from app.features.workflow.agent_text import is_note, retrieved_text
+from app.features.workflow.agent_text import said_before
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 
@@ -20,7 +20,7 @@ async def create_transformer_node(config: dict[str, Any]) -> Callable:
 
     async def transformer_node(state: WorkflowState) -> dict[str, Any]:
         messages = state.get("messages", [])
-        last_content = _get_last_content(messages)
+        last_content = said_before(messages)
 
         if transform_type == "code":
             transformed, outcome = await _run_code_step(config, node_name, last_content)
@@ -58,18 +58,6 @@ async def _run_code_step(config: dict[str, Any], node_name: str, content: str) -
         logger.info("Code step '%s' failed: %s", node_name, result.error)
         return f"Step '{node_name}' could not run: {result.error}", "failed"
     return code_steps.format_output(result.output), "transformed"
-
-
-def _get_last_content(messages: list) -> str:
-    for index in range(len(messages) - 1, -1, -1):
-        msg = messages[index]
-        if isinstance(msg, AIMessage) and is_note(msg):
-            continue
-        content = getattr(msg, "content", None)
-        if content and isinstance(content, str) and content.strip():
-            found = retrieved_text(messages, index)
-            return content if found is None else found
-    return ""
 
 
 def transform_to_json(content: str) -> str:

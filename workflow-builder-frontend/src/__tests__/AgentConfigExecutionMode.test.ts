@@ -214,22 +214,20 @@ describe('Field visibility is consistent with mode change logic', () => {
     }
   });
 
-  it('deep_agent mode hides tool-loop fields but keeps max_iterations', () => {
+  it('deep_agent mode hides tool-loop fields', () => {
     const result = buildExecutionModeChange(BASE_CONFIG, 'deep_agent');
     expect(result.execution_mode).toBe('deep_agent');
     for (const field of TOOL_LOOP_FIELDS) {
       expect(isFieldVisible('deep_agent', field)).toBe(false);
     }
-    expect(isFieldVisible('deep_agent', 'max_iterations')).toBe(true);
   });
 
-  it('debate mode hides tool-loop fields and max_iterations', () => {
+  it('debate mode hides tool-loop fields', () => {
     const result = buildExecutionModeChange(BASE_CONFIG, 'debate');
     expect(result.execution_mode).toBe('debate');
     for (const field of TOOL_LOOP_FIELDS) {
       expect(isFieldVisible('debate', field)).toBe(false);
     }
-    expect(isFieldVisible('debate', 'max_iterations')).toBe(false);
   });
 
   it('plan_execute and crew modes expose all fields', () => {
@@ -237,7 +235,6 @@ describe('Field visibility is consistent with mode change logic', () => {
       for (const field of TOOL_LOOP_FIELDS) {
         expect(isFieldVisible(mode, field)).toBe(true);
       }
-      expect(isFieldVisible(mode, 'max_iterations')).toBe(true);
     }
   });
 });

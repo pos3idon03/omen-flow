@@ -1,23 +1,20 @@
 export type NodeType =
   | 'agent'
-  | 'supervisor'
   | 'router'
   | 'human'
   | 'transformer'
   | 'start'
   | 'end'
-  | 'trigger'
-  | 'rag'
-  | 'document_ingestion';
+  | 'trigger';
 
-export const CONTROL_FLOW_TYPES: ReadonlySet<NodeType> = new Set(['start', 'trigger']);
-export const NODE_TYPES_WITH_LLM: NodeType[] = ['agent', 'supervisor', 'human'];
+export const CONTROL_FLOW_TYPES: ReadonlySet<NodeType> = new Set(['start', 'end', 'trigger']);
+export const NODE_TYPES_WITH_LLM: NodeType[] = ['agent', 'human'];
 
 export type TriggerService = 'chat' | 'telegram' | 'slack';
 
 export type OutputFormat = 'markdown' | 'json' | 'text' | 'image' | 'video';
 export type Capability = 'read_only' | 'actionable';
-export type RouterType = 'rule' | 'semantic' | 'classifier' | 'plan' | 'decision';
+export type RouterType = 'rule' | 'decision';
 export type ExecutionMode = 'solo' | 'plan_execute' | 'crew' | 'debate' | 'deep_agent';
 
 export interface PlanExecuteConfig {
@@ -129,18 +126,24 @@ export interface AgentConfig {
   pdf_ocr_mode?: 'auto' | 'paddleocr' | 'pymupdf' | 'markitdown' | 'llm_ocr';
 }
 
-export interface SupervisorConfig {
-  llm_config?: InlineLLMConfig;
-  prompt?: PromptConfig;
-  prompt_id?: string;
-  max_iterations?: number;
-  strategy?: ReasoningStrategy;
-  sequential?: boolean;
+export type RuleOperator = 'contains' | 'equals' | 'greater_than' | 'less_than';
+
+export interface RuleCondition {
+  /** Empty: the whole text of the step before. Otherwise that text is read as JSON. */
+  field: string;
+  operator: RuleOperator;
+  value: string;
+  /** Node id. */
+  target: string;
 }
 
 export interface RouterConfig {
   router_type?: RouterType;
+  /** Rule mode: the first condition that fits wins, else the node id of `otherwise_route`. */
+  conditions?: RuleCondition[];
+  /** How rules were stored before `conditions`. They are followed only while there are no conditions. */
   rules?: Record<string, string>;
+  otherwise_route?: string;
   /** Decision mode: what the decision model is asked; how sure it must be (else the Settings); the node id taken when unsure. */
   decision_instructions?: string;
   decision_threshold?: number;
@@ -165,8 +168,6 @@ export interface HumanConfig {
   slack_channel_id?: string;
   slack_bot_id?: string;
   operational_role_id?: string;
-  prompt?: PromptConfig;
-  prompt_id?: string;
   llm_config?: InlineLLMConfig;
 }
 
@@ -183,6 +184,7 @@ export interface TriggerConfig {
   trigger_service: TriggerService;
 }
 
+/** The knowledge of an agent. */
 export interface RAGConfig {
   rag_store_id?: string;
   top_k?: number;
@@ -190,22 +192,12 @@ export interface RAGConfig {
   use_vector?: boolean;
 }
 
-export interface DocumentIngestionConfig {
-  embedding_model?: string;
-  chunking_strategy?: 'fixed' | 'semantic' | 'section';
-  chunk_size?: number;
-  chunk_overlap?: number;
-}
-
 export type NodeConfig =
   | AgentConfig
-  | SupervisorConfig
   | RouterConfig
   | HumanConfig
   | TransformerConfig
-  | TriggerConfig
-  | RAGConfig
-  | DocumentIngestionConfig;
+  | TriggerConfig;
 
 export interface NodeResponse {
   id: string;
@@ -239,32 +231,24 @@ export interface NodeListResponse {
 
 export interface CreateNodeResponse {
   node: NodeResponse;
-  auto_created_nodes: Record<string, unknown>[];
-  auto_created_edges: { id: string; workflow_id: string; source_id: string; target_id: string; condition: string | null }[];
 }
 
 export const NODE_TYPE_LABELS: Record<NodeType, string> = {
   agent: 'Agent',
-  supervisor: 'Supervisor',
-  router: 'Router',
-  human: 'Human',
-  transformer: 'Transformer',
+  router: 'Decision',
+  human: 'Approval',
+  transformer: 'Code step',
   start: 'Start',
   end: 'End',
   trigger: 'Trigger',
-  rag: 'RAG',
-  document_ingestion: 'Document Ingestion',
 };
 
 export const NODE_TYPE_COLORS: Record<NodeType, string> = {
   agent: '#1DB954',
-  supervisor: '#A855F7',
   router: '#3B82F6',
   human: '#F97316',
   transformer: '#14B8A6',
   start: '#22C55E',
   end: '#EF4444',
   trigger: '#F59E0B',
-  rag: '#06B6D4',
-  document_ingestion: '#8B5CF6',
 };
