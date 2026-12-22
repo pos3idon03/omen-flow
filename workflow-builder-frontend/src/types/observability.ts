@@ -96,6 +96,8 @@ export interface WorkflowListItem {
   total_runs: number;
   total_tokens: number;
   prompt_tokens: number;
+  /** Part of `prompt_tokens`; see `TokenUsagePoint`. */
+  cached_prompt_tokens?: number;
   completion_tokens: number;
   total_cost: number;
 }
@@ -144,6 +146,8 @@ export interface WorkflowDetail {
   workflow_name: string;
   total_runs: number;
   prompt_tokens: number;
+  /** Part of `prompt_tokens`; see `TokenUsagePoint`. */
+  cached_prompt_tokens?: number;
   completion_tokens: number;
   total_cost: number;
   cost_per_run: number;
@@ -201,6 +205,8 @@ export interface AgentListItem {
   node_type: string;
   total_runs: number;
   prompt_tokens: number;
+  /** Part of `prompt_tokens`; see `TokenUsagePoint`. */
+  cached_prompt_tokens?: number;
   completion_tokens: number;
   total_tokens: number;
   total_cost: number;
@@ -216,6 +222,8 @@ export interface AgentDetail {
   node_type: string;
   total_runs: number;
   prompt_tokens: number;
+  /** Part of `prompt_tokens`; see `TokenUsagePoint`. */
+  cached_prompt_tokens?: number;
   completion_tokens: number;
   total_cost: number;
   cost_per_run: number;

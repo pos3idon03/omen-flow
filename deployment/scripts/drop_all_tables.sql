@@ -56,6 +56,7 @@ DROP TABLE IF EXISTS public.workflows CASCADE;
 -- ============================================================
 
 DROP FUNCTION IF EXISTS public.keyword_search_rag_embeddings(TEXT, INT, UUID);
+DROP FUNCTION IF EXISTS public.keyword_search_rag_embeddings(TEXT, INT, UUID, TEXT);
 DROP FUNCTION IF EXISTS public.match_workflow_memories(VECTOR, INT, UUID, TEXT);
 DROP FUNCTION IF EXISTS public.bump_memory_access(UUID);
 DROP FUNCTION IF EXISTS public.rag_embeddings_tsv_trigger();

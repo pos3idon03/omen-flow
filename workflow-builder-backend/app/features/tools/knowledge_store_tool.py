@@ -10,6 +10,7 @@ from typing import Any
 
 from langchain_core.tools import tool
 
+from app.dtos.rag_dto import MAX_TOP_K
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -47,19 +48,19 @@ def create_knowledge_store_query_tool(rag_runtime: dict[str, Any]) -> Any:
             query: Natural language question or search terms describing
                    what information you need from the knowledge store.
             top_k: Maximum number of relevant chunks to return (default 5,
-                   minimum 3).
+                   minimum 3, maximum 50).
 
         Returns:
             Relevant knowledge excerpts matching your query with source metadata.
         """
-        from app.features.rag.rag_query import hybrid_search
+        from app.features.rag.rag_query import both_ends, hybrid_search
 
-        effective_top_k = max(top_k, 3)
+        effective_top_k = min(max(top_k, 3), MAX_TOP_K)
 
         try:
             result = await hybrid_search(
                 rag_runtime["rag_store_id"],
-                query,
+                both_ends(query),
                 database=rag_runtime["database"],
                 top_k=effective_top_k,
                 use_graph=rag_runtime["use_graph"],

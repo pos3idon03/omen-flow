@@ -18,6 +18,7 @@ import WorkflowMemoriesTab from '../components/observability/WorkflowMemoriesTab
 import * as observabilityApi from '../api/observability';
 import type { WorkflowDetail, TraceSummary } from '../types/observability';
 import { chartDay } from '../utils/chartDay';
+import { cachedTokens, formatTokens } from '../utils/tokens';
 
 type TabId = 'runs' | 'memories';
 
@@ -27,12 +28,6 @@ const TABS: { id: TabId; label: string }[] = [
 ];
 
 const TRACES_PER_PAGE = 10;
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
 
 function formatCost(n: number): string {
   if (n >= 1) return `$${n.toFixed(2)}`;
@@ -119,6 +114,7 @@ export default function WorkflowDetailPage() {
     }
   }, [workflowId]);
 
+  const cached = detail && cachedTokens(detail);
   const totalPages = Math.ceil(tracesTotal / TRACES_PER_PAGE);
 
   return (
@@ -185,7 +181,7 @@ export default function WorkflowDetailPage() {
                 <StatCard
                   label="Total Token Usage"
                   value={formatTokens(detail.prompt_tokens + detail.completion_tokens)}
-                  subtitle={`In: ${formatTokens(detail.prompt_tokens)} / Out: ${formatTokens(detail.completion_tokens)}`}
+                  subtitle={`In: ${formatTokens(detail.prompt_tokens)}${cached ? `, of which ${cached} cached` : ''} / Out: ${formatTokens(detail.completion_tokens)}`}
                 />
                 <StatCard label="Total Cost" value={formatCost(detail.total_cost)} />
                 <StatCard label="Cost per Run" value={formatCost(detail.cost_per_run)} />

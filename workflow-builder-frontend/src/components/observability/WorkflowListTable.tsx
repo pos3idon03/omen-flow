@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import type { WorkflowListItem } from '../../types/observability';
 import { useTableSort } from '../../hooks/useTableSort';
+import { cachedTokens, formatTokens } from '../../utils/tokens';
 import SortableHeader from '../shared/SortableHeader';
 
 interface Props {
@@ -13,16 +14,14 @@ interface Props {
 const SORTABLE_COLUMNS: { key: string; label: string }[] = [
   { key: 'total_runs', label: 'Total Runs' },
   { key: 'prompt_tokens', label: 'Input Tokens' },
+  { key: 'cached_prompt_tokens', label: 'Cached' },
   { key: 'completion_tokens', label: 'Output Tokens' },
   { key: 'total_tokens', label: 'Total Tokens' },
   { key: 'total_cost', label: 'Total Cost' },
 ];
 
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
+// Without this, a row that misses the number sorts last in both directions.
+const SORT_VALUES = { cached_prompt_tokens: (item: WorkflowListItem) => item.cached_prompt_tokens ?? 0 };
 
 function formatCost(n: number): string {
   if (n >= 1) return `$${n.toFixed(2)}`;
@@ -36,6 +35,7 @@ export default function WorkflowListTable({ workflows, total, loading }: Props) 
     items: workflows,
     defaultSortKey: 'total_cost',
     defaultDirection: 'desc',
+    accessors: SORT_VALUES,
   });
 
   return (
@@ -95,6 +95,9 @@ export default function WorkflowListTable({ workflows, total, loading }: Props) 
                   </td>
                   <td className="py-3 px-4 text-xs text-spotify-silver">
                     {formatTokens(wf.prompt_tokens)}
+                  </td>
+                  <td className="py-3 px-4 text-xs text-spotify-silver whitespace-nowrap">
+                    {cachedTokens(wf) ?? '–'}
                   </td>
                   <td className="py-3 px-4 text-xs text-spotify-silver">
                     {formatTokens(wf.completion_tokens)}

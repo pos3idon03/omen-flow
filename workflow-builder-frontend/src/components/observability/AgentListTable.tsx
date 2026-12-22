@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import type { AgentListItem } from '../../types/observability';
 import { useTableSort } from '../../hooks/useTableSort';
+import { cachedTokens, formatTokens } from '../../utils/tokens';
 import SortableHeader from '../shared/SortableHeader';
 
 interface Props {
@@ -16,16 +17,14 @@ const PAGE_SIZE = 10;
 const SORTABLE_COLUMNS: { key: string; label: string }[] = [
   { key: 'total_runs', label: 'Total Runs' },
   { key: 'prompt_tokens', label: 'Input Tokens' },
+  { key: 'cached_prompt_tokens', label: 'Cached' },
   { key: 'completion_tokens', label: 'Output Tokens' },
   { key: 'total_tokens', label: 'Total Tokens' },
   { key: 'total_cost', label: 'Total Cost' },
 ];
 
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
+// Without this, a row that misses the number sorts last in both directions.
+const SORT_VALUES = { cached_prompt_tokens: (item: AgentListItem) => item.cached_prompt_tokens ?? 0 };
 
 function formatCost(n: number): string {
   if (n >= 1) return `$${n.toFixed(2)}`;
@@ -41,6 +40,7 @@ export default function AgentListTable({ agents, total, loading }: Props) {
     items: agents,
     defaultSortKey: 'total_cost',
     defaultDirection: 'desc',
+    accessors: SORT_VALUES,
   });
 
   const handleSort = (key: string) => {
@@ -109,6 +109,9 @@ export default function AgentListTable({ agents, total, loading }: Props) {
                     </td>
                     <td className="py-3 px-4 text-xs text-spotify-silver">
                       {formatTokens(agent.prompt_tokens)}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-spotify-silver whitespace-nowrap">
+                      {cachedTokens(agent) ?? '–'}
                     </td>
                     <td className="py-3 px-4 text-xs text-spotify-silver">
                       {formatTokens(agent.completion_tokens)}

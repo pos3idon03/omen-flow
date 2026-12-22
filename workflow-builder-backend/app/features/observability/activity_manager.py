@@ -359,6 +359,7 @@ async def get_usage_by_model(
         item = grouped.setdefault(model, ModelUsage(model=model))
         item.total_tokens += int(row.get("total_tokens") or 0)
         item.prompt_tokens += int(row.get("prompt_tokens") or 0)
+        item.cached_prompt_tokens += int(row.get("cached_prompt_tokens") or 0)
         item.completion_tokens += int(row.get("completion_tokens") or 0)
         item.prompt_tokens_cost += float(row.get("prompt_tokens_cost") or 0.0)
         item.completion_tokens_cost += float(row.get("completion_tokens_cost") or 0.0)
@@ -428,6 +429,7 @@ async def get_usage_by_agent(
             item.node_type = node_type
         item.total_tokens += int(row.get("total_tokens") or 0)
         item.prompt_tokens += int(row.get("prompt_tokens") or 0)
+        item.cached_prompt_tokens += int(row.get("cached_prompt_tokens") or 0)
         item.completion_tokens += int(row.get("completion_tokens") or 0)
         item.prompt_tokens_cost += float(row.get("prompt_tokens_cost") or 0.0)
         item.completion_tokens_cost += float(row.get("completion_tokens_cost") or 0.0)
@@ -504,6 +506,7 @@ async def list_workflows(
                 "workflow_name": wf_name,
                 "thread_ids": set(),
                 "prompt_tokens": 0,
+                "cached_prompt_tokens": 0,
                 "completion_tokens": 0,
                 "total_tokens": 0,
                 "total_cost": 0.0,
@@ -513,6 +516,7 @@ async def list_workflows(
             entry["thread_ids"].add(run)
         if row.get("event_type") in TOKEN_EVENTS:
             entry["prompt_tokens"] += int(row.get("prompt_tokens") or 0)
+            entry["cached_prompt_tokens"] += int(row.get("cached_prompt_tokens") or 0)
             entry["completion_tokens"] += int(row.get("completion_tokens") or 0)
             entry["total_tokens"] += int(row.get("total_tokens") or 0)
             entry["total_cost"] += float(row.get("total_cost") or 0.0)
@@ -524,6 +528,7 @@ async def list_workflows(
             total_runs=len(e["thread_ids"]),
             total_tokens=e["total_tokens"],
             prompt_tokens=e["prompt_tokens"],
+            cached_prompt_tokens=e["cached_prompt_tokens"],
             completion_tokens=e["completion_tokens"],
             total_cost=e["total_cost"],
         )
@@ -628,6 +633,7 @@ async def get_workflow_detail(
     workflow_name = ""
     thread_ids: set[str] = set()
     prompt_tokens = 0
+    cached_prompt_tokens = 0
     completion_tokens = 0
     total_cost = 0.0
 
@@ -645,6 +651,7 @@ async def get_workflow_detail(
                     run_start_dates[tid] = _coerce_datetime(ts).date().isoformat()
         if row.get("event_type") in TOKEN_EVENTS:
             prompt_tokens += int(row.get("prompt_tokens") or 0)
+            cached_prompt_tokens += int(row.get("cached_prompt_tokens") or 0)
             completion_tokens += int(row.get("completion_tokens") or 0)
             total_cost += float(row.get("total_cost") or 0.0)
 
@@ -670,6 +677,7 @@ async def get_workflow_detail(
         workflow_name=workflow_name,
         total_runs=total_runs,
         prompt_tokens=prompt_tokens,
+        cached_prompt_tokens=cached_prompt_tokens,
         completion_tokens=completion_tokens,
         total_cost=total_cost,
         cost_per_run=cost_per_run,
@@ -804,6 +812,7 @@ async def list_agents(
                 "node_type": str(row.get("node_type", "") or ""),
                 "thread_ids": set(),
                 "prompt_tokens": 0,
+                "cached_prompt_tokens": 0,
                 "completion_tokens": 0,
                 "total_tokens": 0,
                 "total_cost": 0.0,
@@ -812,6 +821,7 @@ async def list_agents(
         if not entry["node_type"] and row.get("node_type"):
             entry["node_type"] = str(row["node_type"])
         entry["prompt_tokens"] += int(row.get("prompt_tokens") or 0)
+        entry["cached_prompt_tokens"] += int(row.get("cached_prompt_tokens") or 0)
         entry["completion_tokens"] += int(row.get("completion_tokens") or 0)
         entry["total_tokens"] += int(row.get("total_tokens") or 0)
         entry["total_cost"] += float(row.get("total_cost") or 0.0)
@@ -824,6 +834,7 @@ async def list_agents(
             node_type=e["node_type"],
             total_runs=len(e["thread_ids"]),
             prompt_tokens=e["prompt_tokens"],
+            cached_prompt_tokens=e["cached_prompt_tokens"],
             completion_tokens=e["completion_tokens"],
             total_tokens=e["total_tokens"],
             total_cost=e["total_cost"],
@@ -849,6 +860,7 @@ async def get_agent_detail(
     node_type = ""
     thread_ids: set[str] = set()
     prompt_tokens = 0
+    cached_prompt_tokens = 0
     completion_tokens = 0
     total_cost = 0.0
     run_start_dates: dict[str, str] = {}
@@ -870,6 +882,7 @@ async def get_agent_detail(
                     run_start_dates[tid] = _coerce_datetime(ts).date().isoformat()
         if row.get("event_type") in TOKEN_EVENTS:
             prompt_tokens += int(row.get("prompt_tokens") or 0)
+            cached_prompt_tokens += int(row.get("cached_prompt_tokens") or 0)
             completion_tokens += int(row.get("completion_tokens") or 0)
             total_cost += float(row.get("total_cost") or 0.0)
 
@@ -894,6 +907,7 @@ async def get_agent_detail(
         node_type=node_type,
         total_runs=total_runs,
         prompt_tokens=prompt_tokens,
+        cached_prompt_tokens=cached_prompt_tokens,
         completion_tokens=completion_tokens,
         total_cost=total_cost,
         cost_per_run=cost_per_run,

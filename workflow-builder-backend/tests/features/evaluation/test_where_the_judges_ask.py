@@ -4,6 +4,7 @@ import uuid
 from dataclasses import fields
 from types import SimpleNamespace
 
+import litellm
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph import START, StateGraph
@@ -46,7 +47,7 @@ def models(fake_db, monkeypatch):
     for config_id, name, address, key in zip(ids, ("first", "second"), (HOME, SECOND), ("sk-first", "sk-second")):
         fake_db.seed("llm_configs", {
             "id": config_id, "vendor_name": "openai", "name": name, "type": "read_only", "status": "production",
-            "api_key": llm_dal.encrypt_value(key), "base_url": address, "max_tokens": 10, "temperature": 0.0,
+            "api_key": llm_dal.encrypt_value(key), "base_url": address, "max_tokens": 16384, "temperature": 0.0,
         })
     fake_db.seed("system_settings", {"id": "s", "primary_llm_config_id": ids[0], "secondary_llm_config_id": ids[1]})
     return SimpleNamespace(asked=asked, answers=answers)
@@ -69,6 +70,68 @@ async def test_each_key_goes_only_to_its_own_address(models, kind):
     assert set(models.asked) == {("openai/first", HOME, "sk-first"), ("openai/second", SECOND, "sk-second")}
     assert {"task": lambda: result.checked, "trust": lambda: result.status == "completed",
             "language": lambda: result.passed}[kind]()
+
+
+def thinks_first(monkeypatch, tokens: int) -> None:
+    """The system models think for so long before they answer. What they think counts against the limit of the answer."""
+    async def complete(**kwargs):
+        cut = kwargs["max_tokens"] < tokens + 100
+        [kind] = [k for k, word in (("task", "auditor for"), ("trust", "impartial"), ("language", "language detection"))
+                  if word in kwargs["messages"][0]["content"]]
+        return {
+            "choices": [{
+                "message": {"role": "assistant", "content": None if cut else ANSWERS[kind]},
+                "finish_reason": "length" if cut else "stop",
+            }],
+            "usage": {},
+        }
+
+    monkeypatch.setattr("litellm.acompletion", complete)
+
+
+@pytest.mark.parametrize("kind", ANSWERS)
+async def test_a_judge_that_thinks_first_still_gives_its_verdict(models, monkeypatch, caplog, kind):
+    thinks_first(monkeypatch, 1900)
+    result = await ask(kind)
+    assert {"task": lambda: result.checked, "trust": lambda: result.status == "completed",
+            "language": lambda: result.passed}[kind]()
+    assert "cut off" not in caplog.text
+
+
+async def test_the_log_says_when_the_answer_was_cut_off_and_the_run_goes_on(models, monkeypatch, caplog):
+    thinks_first(monkeypatch, 1_000_000)
+    result = await ask("task")
+    assert (result.satisfied, result.checked) == (True, False)
+    assert "openai/first" in caplog.text and "cut off" in caplog.text
+
+
+@pytest.mark.parametrize("vendor,name,address,saved,allowed", [
+    ("openai", "unknown", None, 16384, 4096),
+    ("openai", "unknown", None, 2048, 2048),
+    ("openai", "small", None, 16384, 2048),
+    ("openai", "large", None, 100, 4096),  # a short answer that somebody wants of the agents is not for the judges
+    ("openai", "openai/small", None, 16384, 2048),
+    ("openrouter", "large", None, 2048, 2048),  # the catalog has it at another vendor
+    ("openai", "large", HOME, 2048, 2048),  # and it does not know this server
+    ("openai", "broken", None, 2048, 2048),
+])
+async def test_a_judge_is_asked_for_no_more_than_its_model_allows(
+    models, fake_db, monkeypatch, vendor, name, address, saved, allowed,
+):
+    monkeypatch.setattr(litellm, "model_cost", {
+        "small": {"litellm_provider": "openai", "max_output_tokens": 2048},
+        "large": {"litellm_provider": "openai", "max_output_tokens": 128_000},
+        "broken": {"litellm_provider": "openai", "max_output_tokens": "see the docs"},
+    })
+    fake_db.rows("llm_configs")[0].update(vendor_name=vendor, name=name, base_url=address, max_tokens=saved)
+    limits = []
+
+    async def complete(**kwargs):
+        limits.append(kwargs["max_tokens"])
+        return {"choices": [{"message": {"role": "assistant", "content": ANSWERS["task"]}}], "usage": {}}
+
+    monkeypatch.setattr("litellm.acompletion", complete)
+    assert (await ask("task")).checked and limits == [allowed]
 
 
 @pytest.mark.parametrize("answer", [None, "no json", "[]", "{}"])

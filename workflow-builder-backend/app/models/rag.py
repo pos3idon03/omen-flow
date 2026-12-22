@@ -7,6 +7,10 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field, model_validator
 
 
+# Of a chunk, for a model that reads it: all of one of the default size, and not everything when a store has larger ones.
+MAX_CHUNK_CHARS = 2_000
+
+
 class ChunkingConfig(BaseModel):
     strategy: str = "fixed"
     chunk_size: int = Field(default=1000, ge=1)

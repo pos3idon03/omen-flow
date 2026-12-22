@@ -347,7 +347,7 @@ async def evaluate_trace(
     try:
         with calls_of(Caller("evaluation", "llm_judge", "llm_judge", "evaluation", thread_id, workflow_id or None, workflow_name)):
             answer = await ask_judge(
-                JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=2048, caller="llm_judge", pii_guard_config=pii_guard_config,
+                JUDGE_SYSTEM_PROMPT, user_prompt, caller="llm_judge", pii_guard_config=pii_guard_config,
             )
     except Exception as exc:
         logger.error("No judge for thread %s (%s); it was not evaluated", thread_id, type(exc).__name__)

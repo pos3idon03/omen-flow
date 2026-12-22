@@ -208,7 +208,7 @@ async def validate_agent_task(
     try:
         with calls_of(Caller("evaluation", "task_judge", node_name, "task_validation", thread_id, workflow_id or None, workflow_name)):
             answer = await ask_judge(
-                TASK_JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=512, caller=f"task_judge[{node_name}]",
+                TASK_JUDGE_SYSTEM_PROMPT, user_prompt, caller=f"task_judge[{node_name}]",
                 pii_guard_config=pii_guard_config,
             )
     except PIIDetectedError:
