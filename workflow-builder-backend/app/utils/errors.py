@@ -16,6 +16,7 @@ class WorkflowBuilderError(Exception):
 
     for_people = True  # False when the text holds that of another exception
     code = ""  # for the screens, which must not compare sentences
+    for_channel = ""  # what a channel may read about it: a fixed sentence, without anything that somebody wrote
 
     def __init__(self, message: str, status_code: int = 500):
         self.message = message
@@ -485,6 +486,31 @@ class JobPositionNotFoundError(WorkflowBuilderError):
 class WorkflowCompilationError(WorkflowBuilderError):
     def __init__(self, message: str):
         super().__init__(f"Compilation failed: {message}", status_code=400)
+
+
+class CodeNotApprovedError(WorkflowBuilderError):
+    """A step has no code, or code that nobody has approved. Unlike a workflow that is gone, it can run again soon."""
+
+    for_channel = (
+        "This workflow cannot run now: one of its steps has code that nobody has approved yet. "
+        "Please tell whoever looks after the workflow."
+    )
+
+    def __init__(self, step: str, code: str) -> None:
+        problem, first = ("has code that nobody has approved yet", "") if code else ("has no code yet", "add its code, ")
+        super().__init__(
+            f"'{step}' {problem}. Open the step in the workflow editor, {first}press Test on sample, then Approve, and save.",
+            status_code=400,
+        )
+
+
+class SandboxNotRunningError(WorkflowBuilderError):
+    """The sandbox service cannot be reached, for example because it was never switched on."""
+
+    for_channel = "The code sandbox is not running, so no code can run. An administrator has to switch it on."
+
+    def __init__(self) -> None:
+        super().__init__(self.for_channel, status_code=503)
 
 
 class WorkflowExecutionError(WorkflowBuilderError):

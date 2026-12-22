@@ -42,6 +42,7 @@ describe('a second press in the same moment does nothing more', () => {
   it.each(['Approve', 'Reject'])('%s in the list of approvals', async (decision) => {
     vi.mocked(resolveApproval).mockImplementation(noAnswerYet);
     inPage(<ApprovalsPage />);
+    await userEvent.click(await screen.findByRole('button', { name: /^Open/ }));
     await twice(decision);
     expect(resolveApproval).toHaveBeenCalledTimes(1);
   });

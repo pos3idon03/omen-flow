@@ -4,12 +4,13 @@ import { Bot, Clock, MessageSquare, Paperclip, Users, Workflow } from 'lucide-re
 import type { Approval, ApprovalDecision, OriginalInput } from '../../types/approval';
 import { useApprovalStore } from '../../stores/approvalStore';
 import { useChatStore } from '../../stores/chatStore';
+import { isToolFailure } from '../../utils/actionReview';
 import { descriptionOf, whoAnswers } from '../../utils/approvalText';
 import { closedReason } from '../../utils/closedQuestion';
 import { VisibleText } from '../shared/ActionArguments';
 import ActionReview from '../shared/ActionReview';
-import MarkdownContent from '../shared/MarkdownContent';
 import Modal from '../shared/Modal';
+import RequestText from '../shared/RequestText';
 
 const FACT = 'flex min-w-0 items-center gap-1.5 rounded-md bg-spotify-gray/50 px-2.5 py-1 text-xs text-spotify-silver';
 
@@ -32,7 +33,8 @@ export default function ApprovalDetailModal({ approval, open, onClose, readOnly 
 /** What became of it. Somebody else can answer or close it while the dialog is open. */
 function outcomeOf(approval: Approval): string {
   if (approval.status === 'pending') return '';
-  return approval.status === 'superseded' ? closedReason(approval) : `This was ${approval.status}.`;
+  if (approval.status === 'superseded') return closedReason(approval);
+  return `This was ${isToolFailure(approval.metadata ?? null) ? 'answered' : approval.status}.`;
 }
 
 function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; onClose: () => void; readOnly: boolean }) {
@@ -98,17 +100,9 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
 
 /** The text about a request, for what `ActionReview` does not show in its own way. */
 function Description({ approval }: { approval: Approval }) {
-  const { metadata } = approval;
   const text = descriptionOf(approval);
   if (!text) return <p className="text-sm text-spotify-silver">No description.</p>;
-  if (metadata?.action_type === 'guard') {
-    return <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={text} /></p>;
-  }
-  return (
-    <div className="max-h-[50vh] overflow-y-auto rounded-lg border border-spotify-gray p-3 text-sm text-spotify-white">
-      <MarkdownContent untrusted text={text} />
-    </div>
-  );
+  return <RequestText text={text} metadata={approval.metadata} />;
 }
 
 function OriginalInputSection({ input }: { input: OriginalInput }) {

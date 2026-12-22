@@ -46,6 +46,7 @@ from app.routes.queue_once import queue_once, sent
 from app.routes.refusal import Refusal
 from app.routes.start_run import start_run
 from app.models.prompt import prompt_of
+from app.utils.answer_words import rejection
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -291,9 +292,7 @@ async def resume_chat(
     ctx: AuthContext = Depends(get_auth_context),
 ):
     """Enqueue the answer to a question of a standalone agent that needs no reviewer."""
-    answer = "approved" if request.decision == "approved" else "rejected"
-    if request.feedback and answer == "rejected":
-        answer = f"rejected: {request.feedback}"
+    answer = "approved" if request.decision == "approved" else rejection(request.feedback)
     return await start_run(
         request, ctx, thread_id, partial(_own, agent_id, ownership.require),
         partial(queue_manager.enqueue_user_resume, human_input=answer),

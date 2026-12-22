@@ -24,7 +24,7 @@ from app.features.channels.slack_events import SlackMessage, interpret
 from app.features.queue import queue_manager
 from app.features.workflow import run_origin
 from app.utils.answer_words import is_bare
-from app.utils.errors import ActionTooLongError, ApprovalOutOfDateError, RateLimitExceededError
+from app.utils.errors import ActionTooLongError, ApprovalOutOfDateError, CodeNotApprovedError, RateLimitExceededError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -274,8 +274,8 @@ async def _record_answer(
         )
     except ApprovalOutOfDateError as exc:
         return exc.message, True
-    except ActionTooLongError as exc:
-        return exc.message, False  # the message keeps its Reject button
+    except (ActionTooLongError, CodeNotApprovedError) as exc:
+        return exc.message, False  # it stays open, and the message keeps its buttons
     except approval_manager.ApprovalAlreadyResolvedError as exc:
         # Answered in the app: the message still shows buttons, so take them away.
         # Answered in Slack: the message already says by whom.

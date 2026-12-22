@@ -30,7 +30,7 @@ from app.features.workflow.channel_liaison_flow import (
     show_pending,
     start_attachment_summary_gate,
 )
-from app.features.workflow.interrupt_notify import ask, show_action, store_and_notify_trigger_interrupt
+from app.features.workflow.interrupt_notify import SHOW_AGAIN, ask, reopen, show_action, store_and_notify_trigger_interrupt
 from app.features.workflow.workflows_liaison_internal import needs_attachment_summary
 from app.features.channels import answer_sender, channel_replier, pairing, telegram_mention
 from app.utils.actions_begun import sentence_for_channel
@@ -40,6 +40,7 @@ from app.utils.encryption import keyed_hash
 from app.utils.errors import (
     ActionNotShownError,
     ActionTooLongError,
+    CodeNotApprovedError,
     ConversationRefusedError,
     QuestionNotReadError,
     ReviewerRequiredError,
@@ -59,6 +60,7 @@ TOO_OLD_MESSAGE = (
     f"That question is more than {sender_answers.KEEP.days} days old and is closed now. Please send your request again."
 )
 RESUME_FAILED_MESSAGE = "Something went wrong while continuing that request. Please check what was done before you ask again."
+NOT_USED_MESSAGE = "Your answer was not used. The question stays open: I will ask it again when you write next."
 NO_MODEL_MESSAGE = (
     "This bot isn't ready to run workflows yet. "
     "Ask whoever set it up to choose a model for it."
@@ -392,6 +394,8 @@ async def _answer_what_waits(
         return await show_all("asked_again", with_codes=len(waiting) > 1)
     if chosen is None:
         return await show_all("asked_which", with_codes=True)
+    if chosen.question and chosen.row.get("interrupt_prompt") == SHOW_AGAIN and not by_code:
+        return await show_all("asked_again", with_codes=False)  # nothing else waits, or a code would be needed
 
     if chosen.question:
         record = {**chosen.row, "code": chosen.code if len(waiting) > 1 else "", "by_code": by_code}
@@ -459,10 +463,14 @@ async def _resume_interrupt(
         logger.error(
             "Failed to resume workflow %s: %s", pending["workflow_id"], name_for_logs(exc),
         )
+        reason = sentence_for_channel(exc) or RESUME_FAILED_MESSAGE
+        if isinstance(exc, CodeNotApprovedError):  # nothing ran
+            await reopen(pending["id"])
+            reason = f"{reason} {NOT_USED_MESSAGE}"
         may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
         if may_tell and not await run_origin.asks_reviewer(thread_id):
             await channel_replier.send_channel_message(
-                channel, channel_type, sentence_for_channel(exc) or RESUME_FAILED_MESSAGE, event_payload,
+                channel, channel_type, reason, event_payload,
             )
         return {"status": "resume_error", "detail": type(exc).__name__}
     except asyncio.CancelledError:

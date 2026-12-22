@@ -17,9 +17,11 @@ Run the tests of an app with `npm test` in its folder.
 | An answer names its question | `chatQuestions` | `answerNamesQuestion` |
 | An answer to an outdated question approves nothing: the open question is shown instead | `chatQuestions`, `runQuestions` | `agentChatReviewer`, `executeModalWaiting`, `runQuestions` |
 | One press is one answer, also with a double click | `onePress` | `onePress` |
-| Two tabs: a question that was answered in one is replaced or closed in the other | `chatQuestions`, `approvalRowDialog` | `agentChatReviewer`, `executeModalWaiting` |
+| Two tabs: a question that was answered in one is replaced or closed in the other | `chatQuestions`, `approvalRowDialog` | `agentChatReviewer`, `executeModalWaiting`, `ApprovalsPage` |
 | Two tabs: a plan is approved once | `approvalAfterReload` | - |
 | An action is shown exactly as it runs: hidden characters, real addresses, no shortened value where it is decided | `ActionArguments` | `ActionArguments`, `ApprovalsPage` |
+| What a reviewer is asked is shown like a reply, with its tables, and loads no image; about a tool it stays plain text | `components/chat/__tests__/InterruptPrompt`, `RequestText` | `executeModalWaiting`, `agentChatReviewer`, `ApprovalsPage`, `RequestText` |
+| Hidden characters are marked in it too. The plain-text view shows everything, and it says when the formatted one may leave something out | `RequestText` | `RequestText` |
 | What is not shown in full cannot be approved, only rejected | `chatQuestions`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `executeModalWaiting` |
 | A warning that the action may be partly done stands above the action | `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `agentChatGuards` |
 | A tool that keeps failing: "Try again" or "Go on without it", never "Approved" | `chatReviewer`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `executeModalWaiting` |
@@ -27,7 +29,7 @@ Run the tests of an app with `npm test` in its folder.
 | A closed question says why, and is not called stopped or answered | `chatReviewer`, `approvalText` | `ApprovalsPage`, `executeModalWaiting`, `approvalText` |
 | A question that was answered so long ago that the rest has expired can be left | `chatReviewer` | `executeModalWaiting`; the test chat shows what is saved: `agentChatReviewer` |
 | A waiting page asks for the state once a minute, not while it is hidden, and stops with the first event | `waitForReviewer` | `waitForReviewer` |
-| A list stays on its page when it is read again | `components/approvals/__tests__/ApprovalColumn` | - |
+| A list stays on its page when it is read again | `components/approvals/__tests__/ApprovalColumn` | `ApprovalsPage` |
 
 ## Runs, plans and their events
 

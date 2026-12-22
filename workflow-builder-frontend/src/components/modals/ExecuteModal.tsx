@@ -8,6 +8,7 @@ import { terminateThread, uploadAttachment } from '../../api/execution';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import LostConnection, { type RunConnection } from '../shared/LostConnection';
+import RequestText from '../shared/RequestText';
 import UnsentStops from '../shared/UnsentStops';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
 import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
@@ -54,7 +55,8 @@ interface StreamChunk extends ToolQuestion {
 const NOT_FOLLOWED = 'This run can no longer be followed here.';
 const NEXT_IS_NEW = 'The next Run starts a new conversation.';
 
-function QuestionText({ text }: { text: string }) {
+/** What the person wrote. */
+function OwnText({ text }: { text: string }) {
   if (!text) return null;
   return (
     <p className="text-sm text-spotify-white whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
@@ -430,7 +432,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
             <p className="text-xs text-spotify-silver">
               Your last run{found.started_at && `, started ${new Date(found.started_at).toLocaleString()}`}
             </p>
-            {found.message && <div className="mt-1"><QuestionText text={found.message} /></div>}
+            {found.message && <div className="mt-1"><OwnText text={found.message} /></div>}
           </div>
         )}
 
@@ -444,7 +446,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
           >
             <ActionReview
               metadata={question.metadata}
-              fallback={isAboutTool(question.metadata) ? listed : <QuestionText text={question.text} />}
+              fallback={isAboutTool(question.metadata) ? listed : <RequestText text={question.text} metadata={question.metadata} />}
             />
           </WaitingForReviewer>
         )}
@@ -462,9 +464,9 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         {!waiting && !deciding && (
           <div ref={boxRef} className="space-y-4">
             {question && (
-              <div role="status" className="rounded-lg border border-spotify-gray bg-spotify-gray/40 p-3">
+              <div role="status">
                 <p className="text-xs text-spotify-silver mb-1">The workflow asks</p>
-                <QuestionText text={question.text} />
+                <RequestText text={question.text} metadata={question.metadata} />
               </div>
             )}
 

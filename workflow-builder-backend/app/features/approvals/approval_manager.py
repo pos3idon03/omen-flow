@@ -23,6 +23,7 @@ from app.utils.errors import (
     OUT_OF_DATE_MESSAGE,
     ActionTooLongError,
     ApprovalOutOfDateError,
+    CodeNotApprovedError,
     WorkflowBuilderError,
 )
 from app.utils.logger import get_logger
@@ -340,6 +341,27 @@ async def _ensure_plan_waits(approval: dict[str, Any]) -> None:
     raise ApprovalOutOfDateError(reason)
 
 
+async def _ensure_code_approved(approval: dict[str, Any]) -> None:
+    """Refuse an answer while its workflow has code that nobody has approved: it could not go on. The approval stays open.
+
+    When the workflow cannot be read in time the worker decides, as for the pause.
+    """
+    from app.features.code_steps import ensure_all_approved
+    from app.features.workflow.workflow_manager import get_manifest
+
+    if approval_resume.target_of(approval) != "workflow":
+        return
+    try:
+        async with asyncio.timeout(PAUSE_CHECK_SECONDS):
+            ensure_all_approved((await get_manifest(approval["workflow_id"]))["nodes"])
+    except CodeNotApprovedError:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "Code not checked before the answer: approval=%s error=%s", approval["id"], type(exc).__name__,
+        )
+
+
 def _ensure_shown_whole(approval: dict[str, Any], resolved_via: str | None) -> None:
     """Refuse to approve what the reviewer could not see in full where they answered. It stays open."""
     from app.features.channels import slack_approval
@@ -430,7 +452,8 @@ async def resolve_approval(
     given: later ones get ``ApprovalAlreadyResolvedError`` and queue nothing.
     ``ApprovalOutOfDateError`` means that the run no longer waits for this
     approval, or that another approval of the same pause was answered.
-    ``ActionTooLongError`` means that it can only be rejected (there).
+    ``ActionTooLongError`` means that it can only be rejected (there), and
+    ``CodeNotApprovedError`` that it cannot be answered yet.
     ``resolved_via`` and the Slack user who clicked are kept in the metadata.
     If the resume was certainly not queued, the approval is opened again and
     ``ApprovalNotQueuedError`` is raised. If that is uncertain the decision
@@ -445,6 +468,7 @@ async def resolve_approval(
     pause = await _current_pause(row)
     await _ensure_not_stopped(row)
     await _ensure_nothing_cut_off(row)
+    await _ensure_code_approved(row)
     if decision == "approved":
         _ensure_shown_whole(row, resolved_via)
     await _close_others(row, pause)

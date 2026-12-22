@@ -92,7 +92,7 @@ export default function ApprovalColumn({
           </span>
         </h3>
       )}
-      <div ref={cardContainerRef} className={`space-y-2 ${useFixedPageSize ? '' : 'flex-1 min-h-0 overflow-hidden'}`}>
+      <div ref={cardContainerRef} className={`space-y-2 ${useFixedPageSize ? '' : 'flex-1 min-h-0 overflow-y-auto'}`}>
         {approvals.length === 0 ? (
           <p className="text-xs text-spotify-lightgray py-4 text-center">{emptyText}</p>
         ) : (

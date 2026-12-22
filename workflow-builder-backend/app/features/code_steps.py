@@ -15,7 +15,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.features.tools.code_executor import CodeExecResult, CodeExecutor
 from app.features.tools.sandbox_tool import SandboxBusyError
-from app.utils.errors import WorkflowBuilderError
+from app.utils.errors import CodeNotApprovedError, WorkflowBuilderError
 from app.utils.llm_content import extract_text_content
 from app.utils.model_calls import counted_as
 
@@ -73,6 +73,21 @@ def code_hash(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
+def ensure_approved(step: str, config: dict[str, Any]) -> None:
+    """Refuse a step whose code is missing, or is not what somebody has approved."""
+    code = config.get("code") or ""
+    if not code or code_hash(code) != config.get("approved_code_hash"):
+        raise CodeNotApprovedError(step, code)
+
+
+def ensure_all_approved(nodes: list[dict[str, Any]]) -> None:
+    """Refuse a workflow that would come to a step whose code may not run."""
+    for node in nodes:
+        config = node.get("config") or {}
+        if node["node_type"] == "transformer" and config.get("transform_type") == "code":
+            ensure_approved(node.get("name") or node["node_type"], config)
+
+
 def json_in(text: str, default: Any = None, **options: Any) -> Any:
     """The JSON that this text is, or has in a fence, as models often write it. ``default`` when there is none.
 
@@ -128,6 +143,7 @@ async def _execute(script: str, timeout: int) -> CodeExecResult:
 
 
 async def run_code(code: str, value: Any, timeout: int = 30) -> StepResult:
+    """What came of the code. ``SandboxNotRunningError`` when there is nothing to run it in."""
     try:
         result = await _execute(_script(code, value), timeout)
     except SandboxBusyError as exc:

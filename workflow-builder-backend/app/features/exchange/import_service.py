@@ -238,11 +238,12 @@ def _forget_approval_of_code(config: dict[str, Any], node_name: str, warnings: l
     """The code of a step was approved where the file was made, or written into the file: here nobody tried it yet."""
     if config.get("approved_code_hash"):
         config["approved_code_hash"] = None
+    if config.get("transform_type") == "code" and config.get("code"):
         warnings.append(ImportWarning(
             entity_type="node",
             entity_name=node_name,
             field="config.approved_code_hash",
-            message="The step does not run until somebody here tests and approves its code",
+            message="The workflow does not start until somebody here tests and approves the code of this step",
         ))
 
 

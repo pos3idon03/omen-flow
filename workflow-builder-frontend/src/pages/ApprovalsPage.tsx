@@ -1,139 +1,27 @@
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import { listApprovals, resolveApproval } from '../api/approvals';
-import { VisibleText } from '../components/shared/ActionArguments';
-import ActionReview from '../components/shared/ActionReview';
-import ChatMarkdown from '../components/shared/ChatMarkdown';
+import ApprovalColumn from '../components/approvals/ApprovalColumn';
+import ApprovalDetailModal from '../components/approvals/ApprovalDetailModal';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import { useUIStore } from '../stores/uiStore';
 import { isToolFailure } from '../utils/actionReview';
-import { descriptionOf, whoAnswers } from '../utils/approvalText';
-import { closedReason } from '../utils/closedQuestion';
-import type { Approval, ApprovalDecision, ApprovalLists, ApprovalStatus } from '../types/approval';
+import type { Approval, ApprovalDecision, ApprovalLists } from '../types/approval';
 
 const REFRESH_MS = 15_000;
-const ALERT =
-  'flex items-center justify-between gap-3 rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-4';
-
-const STATUS: Record<ApprovalStatus, { label: string; className: string }> = {
-  pending: { label: 'Waiting', className: 'bg-spotify-yellow/20 text-spotify-yellow' },
-  approved: { label: 'Approved', className: 'bg-spotify-green/20 text-spotify-green' },
-  rejected: { label: 'Rejected', className: 'bg-spotify-red/20 text-spotify-red' },
-  superseded: { label: 'Closed', className: 'bg-spotify-silver/20 text-spotify-silver' },
-};
-
-/** Advice about a failing tool approves and rejects nothing. */
-const ANSWERED = { label: 'Answered', className: 'bg-spotify-silver/20 text-spotify-silver' };
-
-function when(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : '';
-}
-
-/** The text about a request, for what `ActionReview` does not show in its own way. */
-function Description({ approval }: { approval: Approval }) {
-  const { metadata } = approval;
-  const text = descriptionOf(approval);
-  if (!text) return null;
-  if (metadata?.action_type === 'guard') {
-    return <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={text} /></p>;
-  }
-  return (
-    <div className="max-h-72 overflow-y-auto text-sm text-spotify-silver">
-      <ChatMarkdown untrusted content={text} />
-    </div>
-  );
-}
-
-interface ApprovalCardProps {
-  approval: Approval;
-  /** This person asked for it, so somebody else answers. */
-  asked?: boolean;
-  /** Set when the person here decides. */
-  onAnswer?: (decision: ApprovalDecision, feedback?: string) => Promise<void>;
-}
-
-function ApprovalCard({ approval, asked, onAnswer }: ApprovalCardProps) {
-  const answered = approval.status === 'approved' || approval.status === 'rejected';
-  const status = answered && isToolFailure(approval.metadata) ? ANSWERED : STATUS[approval.status];
-  const facts = [
-    approval.workflow_name,
-    approval.requested_by_name && `Asked by ${approval.requested_by_name}`,
-    !asked && approval.operational_role_name && `Reviewer: ${approval.operational_role_name}`,
-    when(approval.resolved_at ?? approval.created_at),
-  ].filter(Boolean);
-
-  return (
-    <li className="rounded-lg border border-spotify-gray bg-spotify-darkgray p-4 space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-spotify-white break-words">{approval.title}</h3>
-          <p className="mt-0.5 text-xs text-spotify-silver">{facts.join(' · ')}</p>
-        </div>
-        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${status.className}`}>
-          {status.label}
-        </span>
-      </div>
-      {approval.status === 'superseded' && (
-        <p className="text-sm text-spotify-white">{closedReason(approval)}</p>
-      )}
-      <ActionReview
-        metadata={approval.metadata}
-        fallback={<Description approval={approval} />}
-        onAnswer={onAnswer}
-      />
-      {asked && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
-    </li>
-  );
-}
-
-interface SectionProps {
-  title: string;
-  items: Approval[];
-  empty: string;
-  asked?: boolean;
-  onAnswer?: (approval: Approval, decision: ApprovalDecision, feedback?: string) => Promise<void>;
-  headingRef?: RefObject<HTMLHeadingElement>;
-}
-
-function Section({ title, items, empty, asked, onAnswer, headingRef }: SectionProps) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id}>
-      <h2
-        id={id}
-        ref={headingRef}
-        tabIndex={headingRef && -1}
-        className="mb-3 rounded text-base font-semibold text-spotify-white focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
-      >
-        {title}
-      </h2>
-      {items.length === 0 ? (
-        <p className="text-sm text-spotify-silver">{empty}</p>
-      ) : (
-        <ul className="space-y-3">
-          {items.map((a) => (
-            <ApprovalCard
-              key={a.id}
-              approval={a}
-              asked={asked}
-              onAnswer={onAnswer && ((decision, feedback) => onAnswer(a, decision, feedback))}
-            />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
 
 export default function ApprovalsPage() {
   const addToast = useUIStore((s) => s.addToast);
   const [lists, setLists] = useState<ApprovalLists | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [selected, setSelected] = useState<Approval | null>(null);
   const [refusal, setRefusal] = useState('');
+  const [answers, setAnswers] = useState(0);
 
-  const refusalRef = useRef<HTMLDivElement>(null);
-  const waitingRef = useRef<HTMLHeadingElement>(null);
+  const toGiveRef = useRef<HTMLHeadingElement>(null);
+  /** The request in the open dialog, for an answer that comes back later. */
+  const openId = useRef<string | null>(null);
   const request = useRef(0);
   const failures = useRef(0);
 
@@ -154,82 +42,120 @@ export default function ApprovalsPage() {
     }
   }, []);
 
-  // The card with the buttons can be gone now, and the focus with it.
-  useEffect(() => {
-    if (refusal) refusalRef.current?.focus();
-  }, [refusal]);
-
   useEffect(() => {
     void load();
     const timer = setInterval(() => void load(true), REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
 
+  const select = (approval: Approval | null) => {
+    openId.current = approval?.id ?? null;
+    setRefusal('');
+    setSelected(approval);
+  };
+
+  // After an answer the card goes to another column.
+  useEffect(() => {
+    if (answers && !openId.current) toGiveRef.current?.focus();
+  }, [answers]);
+
+  // A closed dialog gives the focus back to its card, which can be gone by now.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !selected && document.activeElement === document.body) toGiveRef.current?.focus();
+    wasOpen.current = !!selected;
+  }, [selected]);
+
   const answer = async (approval: Approval, decision: ApprovalDecision, feedback?: string) => {
     setRefusal('');
     try {
       await resolveApproval(approval.id, decision, feedback);
-      const done = decision === 'approved' ? 'Approved' : 'Rejected';
-      addToast(isToolFailure(approval.metadata) ? 'Answered' : done, 'success');
     } catch (err) {
-      setRefusal(`${approval.title}: ${(err as Error).message}`);
+      const reason = (err as Error).message || 'The answer could not be sent.';
+      if (openId.current === approval.id) setRefusal(reason);
+      else addToast(`${approval.title}: ${reason}`, 'error');
+      // Somebody else may have answered, or the question was closed.
       await load();
       return;
     }
+    const done = decision === 'approved' ? 'Approved' : 'Rejected';
+    addToast(isToolFailure(approval.metadata) ? 'Answered' : done, 'success');
+    if (openId.current === approval.id) select(null);
     await load();
-    waitingRef.current?.focus();
+    setAnswers((n) => n + 1);
   };
+
+  const all = lists ? [...lists.to_give, ...lists.to_receive, ...lists.done] : [];
+  // Somebody else can answer or close it while it is open: then it is in another list.
+  const shown = selected && (all.find((a) => a.id === selected.id) ?? selected);
+  const isAsked = !!shown && !!lists?.to_receive.some((a) => a.id === shown.id);
+  const done = (status: Approval['status']) => lists?.done.filter((a) => a.status === status) ?? [];
 
   return (
     <>
       <TopBar title="Approvals">
-        <Button size="sm" variant="ghost" onClick={() => void load()} title="Refresh">
-          <RefreshCw size={14} />
+        <Button size="sm" variant="ghost" onClick={() => void load()} title="Refresh" aria-label="Refresh">
+          <RefreshCw size={14} aria-hidden />
         </Button>
       </TopBar>
 
-      <div className="flex-1 overflow-y-auto p-4 md:p-6">
-        <div className="max-w-3xl space-y-8">
-          {refusal && (
-            <div ref={refusalRef} role="alert" tabIndex={-1} className={`${ALERT} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-red`}>
-              <p className="text-sm text-spotify-red">{refusal}</p>
-            </div>
-          )}
-          {loadError && (
-            <div role="alert" className={ALERT}>
-              <p className="text-sm text-spotify-red">
-                {lists ? `This list may be out of date. ${loadError}` : loadError}
-              </p>
-              <Button size="sm" variant="secondary" onClick={() => void load()}>Try again</Button>
-            </div>
-          )}
-
-          {!lists && !loadError && (
-            <p role="status" className="flex items-center gap-2 text-sm text-spotify-silver">
-              <Loader2 size={16} className="animate-spin text-spotify-green" /> Loading approvals...
+      <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 md:p-6">
+        {loadError && (
+          <div
+            role="alert"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-4"
+          >
+            <p className="min-w-0 break-words text-sm text-spotify-red">
+              {lists ? `This list may be out of date. ${loadError}` : loadError}
             </p>
-          )}
+            <Button size="sm" variant="secondary" onClick={() => void load()}>Try again</Button>
+          </div>
+        )}
 
-          {lists && (
-            <>
-              <Section
-                title="Waiting for you"
-                items={lists.to_give}
-                empty="Nothing waits for you."
-                headingRef={waitingRef}
-                onAnswer={answer}
-              />
-              <Section
-                title="You asked for"
-                items={lists.to_receive}
-                empty="Nothing you asked for waits for a reviewer."
-                asked
-              />
-              <Section title="Done" items={lists.done} empty="No answers yet." />
-            </>
-          )}
-        </div>
+        {!lists && !loadError && (
+          <p role="status" className="flex items-center gap-2 text-sm text-spotify-silver">
+            <Loader2 size={16} className="animate-spin text-spotify-green motion-reduce:animate-none" aria-hidden />
+            Loading approvals...
+          </p>
+        )}
+
+        {lists && (
+          <div
+            role="group"
+            aria-label="Approvals by state"
+            tabIndex={0}
+            className="flex min-h-0 flex-1 gap-6 overflow-x-auto rounded-xl pb-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+          >
+            <ApprovalColumn
+              title="To Give"
+              approvals={lists.to_give}
+              empty="Nothing waits for you."
+              canAnswer
+              onOpen={select}
+              headingRef={toGiveRef}
+            />
+            <ApprovalColumn
+              title="To Receive"
+              approvals={lists.to_receive}
+              empty="Nothing you asked for waits for a reviewer."
+              onOpen={select}
+            />
+            <ApprovalColumn title="Approved" approvals={done('approved')} empty="Nothing approved yet." onOpen={select} />
+            <ApprovalColumn title="Rejected" approvals={done('rejected')} empty="Nothing rejected yet." onOpen={select} />
+            <ApprovalColumn title="Closed" approvals={done('superseded')} empty="Nothing closed without an answer." onOpen={select} />
+          </div>
+        )}
       </div>
+
+      {shown && (
+        <ApprovalDetailModal
+          key={shown.id}
+          approval={shown}
+          refusal={refusal}
+          onClose={() => select(null)}
+          onAnswer={isAsked ? undefined : (decision, feedback) => answer(shown, decision, feedback)}
+        />
+      )}
     </>
   );
 }

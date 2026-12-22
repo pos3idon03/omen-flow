@@ -20,7 +20,7 @@ from langchain_core.tools import StructuredTool
 
 from app.dal import storage_dal
 from app.utils.config import sandbox_has_network
-from app.utils.errors import FileStorageError, WorkflowBuilderError
+from app.utils.errors import FileStorageError, SandboxNotRunningError, WorkflowBuilderError
 from app.utils.logger import get_logger
 from app.utils.run_thread import current_thread
 from app.utils.safe_filename import sanitize_for_mcp
@@ -167,7 +167,11 @@ class SandboxSession:
         waited = 0.0
         async with sandbox_client(timeout=30) as client:
             while True:
-                resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions", **body)
+                try:
+                    resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions", **body)
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    logger.error("Sandbox service not reached: %s", type(exc).__name__)
+                    raise SandboxNotRunningError() from None
                 if resp.status_code != 429 or self._kind != "step":
                     resp.raise_for_status()
                     return resp

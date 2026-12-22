@@ -121,6 +121,7 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
             <div className="flex items-center mt-3">
               <button
                 onClick={onOpen}
+                aria-label={`Open ${approval.title}`}
                 className="flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium
                   bg-spotify-white/10 text-spotify-white hover:bg-spotify-white/20
                   transition-colors"
@@ -133,6 +134,7 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
             <div className="flex items-center mt-3">
               <button
                 onClick={onView}
+                aria-label={`View ${approval.title}`}
                 className="flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium
                   bg-spotify-white/10 text-spotify-white hover:bg-spotify-white/20
                   transition-colors"

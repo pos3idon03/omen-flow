@@ -36,11 +36,12 @@ def cut_off(exc: Exception) -> ActionCutOffError:
 def sentence_for_channel(exc: BaseException) -> str:
     """``sentence_about`` a run that failed, for a channel: after an action it says to check first, and not to try again.
 
-    No text of our own errors, as that can repeat what somebody wrote.
+    Of our own errors only ``for_channel``, as their text can repeat what somebody wrote.
     """
     sentence = sentence_about(exc)
     cause: BaseException | None = exc
     for _ in range(10):  # causes can form a ring
+        sentence = sentence or getattr(cause, "for_channel", "")
         if isinstance(cause, ActionCutOffError):
             return f"{without_try_again(sentence)} {CHECK_FIRST}" if sentence else ""
         cause = cause.__cause__ if cause else None

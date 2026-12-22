@@ -169,7 +169,7 @@ def test_a_long_action_can_be_read_and_decided_on_a_phone(workshop, user, as_use
     run.approval(Api(reviewer))
 
     page = screen(reviewer, CHAT, "/approvals", size=size, has_touch=True, is_mobile=True)
-    page.get_by_role("button", name="Open", exact=True).click()
+    page.get_by_role("button", name="requires approval").click()
     dialog = page.get_by_role("dialog")
     last_words = dialog.get_by_text(end).last
     last_words.scroll_into_view_if_needed()

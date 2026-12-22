@@ -36,12 +36,12 @@ describe('CodeStepEditor', () => {
 
     expect(generateCodeStep).toHaveBeenCalledWith('Add VAT', '');
     expect(await screen.findByText('124')).toBeInTheDocument();
-    expect(screen.getByText(/needs approval/i)).toBeInTheDocument();
+    expect(screen.getByText(/needs approval: the workflow does not start until.*approved and saved/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /approve/i }));
 
     expect(last()).toMatchObject({ code: CODE, sample_input: '{"amount": 100}', approved_code_hash: 'h1' });
-    expect(screen.getByText(/approved: this code runs/i)).toBeInTheDocument();
+    expect(screen.getByText(/approved: this code runs.*once the step is saved/i)).toBeInTheDocument();
   });
 
   it('cannot approve a step that failed on the sample', async () => {

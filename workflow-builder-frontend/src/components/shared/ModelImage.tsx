@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { defaultUrlTransform } from 'react-markdown';
 import { isSignedAddress, refreshSignedUrl } from '../../api/storedFile';
 import { usePicture } from '../../hooks/usePicture';
+import { VisibleText } from './ActionArguments';
 import ShownLink from './ShownLink';
 
 interface ImageProps {
@@ -20,7 +21,7 @@ export function keepInlineImages(url: string, key: string): string {
 
 /** An image that is not loaded: nothing asks its server before somebody follows the link. */
 export function ImageLink({ src, alt }: ImageProps) {
-  return <ShownLink href={src}>Image, not loaded{alt ? `: ${alt}` : ''}</ShownLink>;
+  return <ShownLink href={src}>Image, not loaded{alt && <>: <VisibleText text={alt} /></>}</ShownLink>;
 }
 
 /** The app's own server says where the file is. It does not know what is somebody else's. */

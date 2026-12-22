@@ -21,6 +21,8 @@ NO_PROMPT = "Please provide additional information."  # for a question without a
 NOT_DELIVERED = "An action waits for your answer. It could not be shown here, so it cannot be approved here."
 # Stored before an action that was shown with a code: a yes without it may be meant for another one.
 WITH_CODE = "Shown with a code.\n"
+# Stored when an answer could not be used: the next message may be about something else, so the question is shown first.
+SHOW_AGAIN = "To be shown again."
 
 
 def question_id(thread_id: str, pause_id: str | None) -> str:
@@ -93,15 +95,21 @@ async def ask(
     code: str = "",
 ) -> bool:
     """Send the question of ``record`` to the sender. ``code`` names it when more than one waits for them."""
+    show_again = record.get("interrupt_prompt") == SHOW_AGAIN
     if sender_question.is_action(question):
+        if show_again:
+            await _remember(record["id"], "")  # not shown yet, so a yes does not count
         return await show_action(channel, channel_type, record, question, event_payload, code)
     parts = (
         question.get("interrupt_prompt") or NO_PROMPT, question.get("interrupt_content"),
         code and f'Reply "{code}" followed by your answer.',
     )
-    return await channel_replier.send_channel_message(
+    delivered = await channel_replier.send_channel_message(
         channel, channel_type, "\n\n".join(part for part in parts if part), event_payload,
     )
+    if delivered and show_again:
+        await _remember(record["id"], parts[0])
+    return delivered
 
 
 async def show_action(
@@ -134,12 +142,18 @@ async def show_action(
     return delivered
 
 
+async def reopen(record_id: str) -> None:
+    """Let the sender answer again, once they were shown the question again."""
+    await pending_interrupt_dal.set_prompt(record_id, SHOW_AGAIN)
+    await pending_interrupt_dal.reopen_interrupt(record_id)
+
+
 async def _remember(record_id: str, told: str) -> None:
-    """Store what the sender was told about an action."""
+    """Store what the sender was told about a question."""
     try:
         await pending_interrupt_dal.set_prompt(record_id, told)
     except Exception as exc:  # a yes shows it again
-        logger.error("Shown action not stored: question=%s error=%s", record_id, type(exc).__name__)
+        logger.error("Shown question not stored: question=%s error=%s", record_id, type(exc).__name__)
 
 
 def answer_to(record: dict[str, Any], answer: str) -> Callable[[list[WaitingPause]], WaitingPause]:

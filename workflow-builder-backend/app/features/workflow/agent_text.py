@@ -17,7 +17,7 @@ from typing import Any, Iterable, NamedTuple
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.utils.actions_begun import CHECK_FIRST
-from app.utils.errors import PIIDetectedError
+from app.utils.errors import PIIDetectedError, SandboxNotRunningError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import SENTENCES, sentence_about
@@ -73,12 +73,12 @@ _EVALUATORS = frozenset({"_evaluator", "_seq_evaluator"})  # the "agent" of thei
 
 def failed_text(exc: BaseException, otherwise: str = FAILED) -> str:
     """What stands in the place of an agent's reply after ``exc``. Never its text: it can hold a prompt, an address or a key."""
-    return sentence_about(exc) or otherwise
+    return sentence_about(exc) or getattr(exc, "for_channel", "") or otherwise
 
 
 def is_failed_text(text: str) -> bool:
     """Whether this is a sentence of the app about an error, and not what an agent has said."""
-    return text == FAILED or text in SENTENCES.values()
+    return text in (FAILED, SandboxNotRunningError.for_channel) or text in SENTENCES.values()
 
 
 def what_was_found(parts: Iterable[Any], pii_guard_config: dict[str, Any] | None) -> str:
