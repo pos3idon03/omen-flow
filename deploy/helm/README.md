@@ -134,23 +134,34 @@ Sealed Secrets, External Secrets, ...) and set `secrets.existingSecret`. It need
 ## 5. Managed databases
 
 The bundled Postgres and Redis keep their data on a volume each, without replicas or backups of
-their own. For production, use the services of your cloud:
+their own. For production, use the Postgres of your cloud. [`deploy/terraform`](../terraform)
+sets this up on Azure, AWS and Google Cloud.
 
 ```yaml
 appDb:
   enabled: false
-  user: omen            # may create roles and extensions: vector, pgcrypto, uuid-ossp
+  user: omenadmin       # the admin of the server: may create roles and databases
   database: omen
-  external: {host: omen.postgres.database.azure.com, port: 5432}
+  external: {host: omen-pg.postgres.database.azure.com, port: 5432}
+  # APP_DB_PASSWORD in the Secret, or --set secrets.values.APP_DB_PASSWORD=...
 checkpointDb:
-  enabled: false        # CHECKPOINT_DB_URI in the Secret
-redis:
-  enabled: false        # with appendonly on, and REDIS_PASSWORD in the Secret
-  external: {host: omen.redis.cache.windows.net, port: 6379}
+  enabled: false
+  external: {database: checkpoints}   # on the same server; db-setup creates it
 ```
 
-The app database needs Postgres 16 with pgvector. The job `db-setup` makes the roles that
-PostgREST and the auth-gateway sign in with, and applies the migrations.
+The app database needs Postgres 16 with pgvector, pgcrypto and uuid-ossp allowed (on Azure: the
+server parameter `azure.extensions`). The job `db-setup` makes the roles that PostgREST and the
+auth-gateway sign in with, and applies the migrations. It needs no superuser: the admin of Azure
+Database for PostgreSQL, RDS or Cloud SQL is enough. Such an admin cannot give a role BYPASSRLS,
+so the job gives the backend's role a policy on each table with row level security instead.
+
+Instead of `checkpointDb.external.database`, any Postgres works for the checkpoints: put its
+address as `CHECKPOINT_DB_URI` in the Secret.
+
+Redis can be your own too (`redis.enabled: false`, `redis.external.host`, `REDIS_PASSWORD` in
+the Secret), with `appendonly yes`. It must accept connections without TLS, which rules out
+ElastiCache with a password and the default settings of Azure Cache for Redis; the Terraform
+of this repository keeps Redis in the cluster for that reason.
 
 ## 6. OpenShift
 

@@ -1,0 +1,21 @@
+# Copy to terraform.tfvars (kept out of git) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+location        = "westeurope"
+
+builder_host = "builder.example.com"
+chat_host    = "chat.example.com"
+admin_email  = "admin@example.com"
+acme_email   = "ops@example.com"
+
+image_tag         = "0.1.0"
+registry_username = "your-github-user"
+# registry_password: a GitHub token with read:packages. Better: TF_VAR_registry_password in the environment.
+
+modules = ["mcp"]
+
+# extra_values = <<-YAML
+#   app:
+#     env:
+#       LLM_MODEL: gemini/gemini-2.5-flash
+#     envFromSecrets: [llm-keys]
+# YAML

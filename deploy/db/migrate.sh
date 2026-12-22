@@ -69,6 +69,28 @@ BEGIN
   END IF;
 END
 $$;
+-- The backend reaches the tables as service_role, which bypasses row level security. Some
+-- tables have it on and no policy at all, for the backend alone. The admin of a managed
+-- Postgres (Azure, RDS, Cloud SQL) cannot give a role BYPASSRLS: there service_role gets a
+-- policy that lets it do the same on each such table. Other roles keep what they had.
+DO $$
+DECLARE r record;
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role' AND NOT rolbypassrls) THEN
+    RETURN;
+  END IF;
+  FOR r IN
+    SELECT c.oid::regclass AS tbl
+      FROM pg_class c
+     WHERE c.relrowsecurity AND c.relkind IN ('r', 'p')
+       AND pg_has_role(c.relowner, 'USAGE')
+       AND NOT EXISTS (SELECT FROM pg_policy p
+                        WHERE p.polrelid = c.oid AND p.polname = 'service_role_all')
+  LOOP
+    EXECUTE format('CREATE POLICY service_role_all ON %s FOR ALL TO service_role USING (true) WITH CHECK (true)', r.tbl);
+  END LOOP;
+END
+$$;
 NOTIFY pgrst, 'reload schema';
 SQL
 
@@ -84,6 +106,28 @@ BEGIN
 END
 $$;
 ALTER ROLE auth_gateway PASSWORD :'pw';
+
+-- Handing objects to auth_gateway needs the right to act as it. A superuser has it. The
+-- admin of a managed Postgres (Azure, RDS, Cloud SQL) made the role, so it may grant it
+-- to itself; from Postgres 16 on, making a role does not give that right by itself.
+DO $$
+BEGIN
+  IF (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
+    RETURN;
+  END IF;
+  IF current_setting('server_version_num')::int >= 160000 THEN
+    IF NOT pg_has_role(current_user, 'auth_gateway', 'SET') THEN
+      EXECUTE format('GRANT auth_gateway TO %I WITH SET TRUE', current_user);
+    END IF;
+  ELSIF NOT pg_has_role(current_user, 'auth_gateway', 'MEMBER') THEN
+    EXECUTE format('GRANT auth_gateway TO %I', current_user);
+  END IF;
+END
+$$;
+
+-- CREATE: auth-gateway/migrations/000_users.sql runs CREATE TABLE / INDEX IF NOT EXISTS in it.
+-- Before the owners below change: a new owner that is no superuser needs CREATE on the schema.
+GRANT USAGE, CREATE ON SCHEMA auth TO auth_gateway;
 
 DO $$
 DECLARE r record;
@@ -112,8 +156,6 @@ BEGIN
 END
 $$;
 
--- CREATE: auth-gateway/migrations/000_users.sql runs CREATE TABLE / INDEX IF NOT EXISTS in it.
-GRANT USAGE, CREATE ON SCHEMA auth TO auth_gateway;
 SQL
 
 echo "migrate: done"

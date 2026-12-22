@@ -194,8 +194,13 @@ checkpointDb:
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 512Mi}
-  # With enabled: false: the full address, such as postgresql://user:pw@host:5432/checkpoints,
-  # as CHECKPOINT_DB_URI in the Secret.
+  # With enabled: false, one of:
+  # - external.database: a database of its own on the server of appDb, reached with the login
+  #   of appDb. The job db-setup creates it. For a managed Postgres.
+  # - otherwise the full address, such as postgresql://user:pw@host:5432/checkpoints, as
+  #   CHECKPOINT_DB_URI in the Secret.
+  external:
+    database: ""
 
 redis:
   # false: your own Redis. It must keep its data (appendonly yes): plans that wait for an approval need it.

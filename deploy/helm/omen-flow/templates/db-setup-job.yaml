@@ -43,6 +43,10 @@ spec:
               {{- include "omen.secretRef" (dict "root" $ "key" "AUTH_DB_PASSWORD") | nindent 14 }}
             - name: PGOPTIONS
               value: "-c client_min_messages=warning"
+            {{- if and (not .Values.checkpointDb.enabled) .Values.checkpointDb.external.database }}
+            - name: CREATE_DATABASES
+              value: {{ .Values.checkpointDb.external.database | quote }}
+            {{- end }}
           {{- include "omen.containerSecurity" . | nindent 10 }}
           resources:
             {{- toYaml .Values.dbSetup.resources | nindent 12 }}

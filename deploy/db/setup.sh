@@ -10,6 +10,14 @@ until pg_isready -q; do
   sleep 2
 done
 
+# Further databases on the same server, such as the checkpoints on a managed Postgres.
+for db in ${CREATE_DATABASES:-}; do
+  case "$db" in *[!a-z0-9_]*) echo "setup: not a database name: $db"; exit 1 ;; esac
+  if [ -z "$(psql -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'")" ]; then
+    createdb "$db"
+  fi
+done
+
 POSTGRES_USER="$PGUSER" POSTGRES_DB="$PGDATABASE" \
   AUTHENTICATOR_PASSWORD="${AUTHENTICATOR_PASSWORD:?AUTHENTICATOR_PASSWORD is not set}" \
   sh /deploy/00-supabase-shim.sh

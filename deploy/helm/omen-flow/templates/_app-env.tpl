@@ -46,6 +46,11 @@
   {{- include "omen.secretRef" (dict "root" . "key" "CHECKPOINT_DB_PASSWORD") | nindent 2 }}
 - name: CHECKPOINT_DB_URI
   value: postgresql://checkpoint:$(CHECKPOINT_DB_PASSWORD)@checkpoint-db:5432/checkpoints
+{{- else if .Values.checkpointDb.external.database }}
+- name: APP_DB_PASSWORD
+  {{- include "omen.secretRef" (dict "root" . "key" "APP_DB_PASSWORD") | nindent 2 }}
+- name: CHECKPOINT_DB_URI
+  value: {{ printf "postgresql://%s:$(APP_DB_PASSWORD)@%s:%s/%s" .Values.appDb.user (include "omen.appDbHost" .) (include "omen.appDbPort" . | toString) .Values.checkpointDb.external.database | quote }}
 {{- else }}
 - name: CHECKPOINT_DB_URI
   {{- include "omen.secretRef" (dict "root" . "key" "CHECKPOINT_DB_URI") | nindent 2 }}

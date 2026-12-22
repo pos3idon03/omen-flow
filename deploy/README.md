@@ -2,7 +2,8 @@
 
 This page covers your own computer first, then
 [one Linux server](#running-on-a-server). For Kubernetes and OpenShift, see
-[`helm/README.md`](helm/README.md).
+[`helm/README.md`](helm/README.md); for Azure, AWS and Google Cloud,
+[`terraform/README.md`](terraform/README.md).
 
 The stack runs with **no `.env` files and no API keys**:
 

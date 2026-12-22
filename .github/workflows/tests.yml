@@ -38,6 +38,26 @@ jobs:
       - run: ./scripts/check-helm-files.sh
       - run: ./scripts/check-helm.sh
 
+  terraform:
+    name: Terraform (${{ matrix.dir }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [azure, aws, gcp, modules/omen-flow]
+    defaults:
+      run:
+        working-directory: deploy/terraform/${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.17"
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
   frontend:
     name: ${{ matrix.app }}
     runs-on: ubuntu-latest

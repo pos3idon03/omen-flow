@@ -1,0 +1,10 @@
+# A managed Postgres for the app and the checkpoints, as deploy/terraform sets it up.
+auth:
+  seedAdminEmail: admin@example.com
+appDb:
+  enabled: false
+  user: omenadmin
+  external: {host: omen.postgres.database.azure.com}
+checkpointDb:
+  enabled: false
+  external: {database: checkpoints}

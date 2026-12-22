@@ -27,7 +27,14 @@ BEGIN
     CREATE ROLE authenticated NOLOGIN NOINHERIT;
   END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN
-    CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
+    BEGIN
+      CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
+    EXCEPTION WHEN insufficient_privilege THEN
+      -- Managed Postgres (Azure, RDS, Cloud SQL) gives its admin no BYPASSRLS. The
+      -- policies of the migrations let every role in, so the role does without.
+      CREATE ROLE service_role NOLOGIN NOINHERIT;
+      RAISE NOTICE 'service_role made without BYPASSRLS';
+    END;
   END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticator') THEN
     CREATE ROLE authenticator LOGIN NOINHERIT;
