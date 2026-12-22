@@ -161,3 +161,27 @@ async def test_the_dashboard_shows_them_and_does_not_add_them(fake_db):
     [point] = (await activity_manager.get_token_usage_over_time()).data
     assert (summary.prompt_tokens, summary.cached_prompt_tokens, summary.total_tokens) == (207, 80, 227)
     assert (point.prompt_tokens, point.cached_prompt_tokens, point.total_tokens) == (207, 80, 227)
+
+
+async def test_every_list_shows_them_beside_the_input_and_does_not_add_them(fake_db):
+    """Also when a row is from before they were recorded, and one whose value is empty."""
+    row = {
+        "thread_id": "t", "event_type": "llm_response", "source": "node", "node_name": "Writer", "workflow_id": "w",
+        "workflow_name": "Mails", "model_name": "m", "completion_tokens": 10,
+    }
+    for prompt, cached in ((100, {"cached_prompt_tokens": 80}), (50, {"cached_prompt_tokens": None}), (7, {})):
+        fake_db.seed("logger_activity", {**row, "prompt_tokens": prompt, "total_tokens": prompt + 10, **cached})
+    fake_db.seed("logger_activity", {
+        **row, "source": "evaluation", "workflow_id": None, "workflow_name": "", "prompt_tokens": 40,
+        "cached_prompt_tokens": 30, "total_tokens": 50,
+    })
+    manager = activity_manager
+    [agent], [workflow] = (await manager.list_agents()).data, (await manager.list_workflows()).data
+    [by_agent], [by_model] = (await manager.get_usage_by_agent()).data, (await manager.get_usage_by_model()).data
+    for shown in (agent, workflow, by_agent):
+        assert (shown.prompt_tokens, shown.cached_prompt_tokens, shown.total_tokens) == (157, 80, 187)
+    assert (by_model.prompt_tokens, by_model.cached_prompt_tokens, by_model.total_tokens) == (197, 110, 237)
+    detail = await manager.get_workflow_detail("w")
+    assert (detail.prompt_tokens, detail.cached_prompt_tokens) == (157, 80)
+    detail = await manager.get_agent_detail("Writer")  # with what the judge of this agent used
+    assert (detail.prompt_tokens, detail.cached_prompt_tokens) == (197, 110)

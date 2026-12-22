@@ -1,11 +1,6 @@
 import { Hash, Activity, TrendingUp, Cpu, DollarSign, Loader2 } from 'lucide-react';
 import type { UsageSummary } from '../../types/observability';
-
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
+import { cachedShare, formatTokens } from '../../utils/tokens';
 
 function formatCost(n: number): string {
   if (n >= 1) return `$${n.toFixed(2)}`;
@@ -14,20 +9,16 @@ function formatCost(n: number): string {
   return '$0.00';
 }
 
-/** Undefined when nothing was read from a cache. Older usage has 0 there, which means that it was not recorded. */
-function cachedShare({ prompt_tokens, cached_prompt_tokens }: UsageSummary): string | undefined {
-  if (!prompt_tokens || !cached_prompt_tokens) return undefined;
-  const percent = Math.round((cached_prompt_tokens / prompt_tokens) * 100);
-  return `${percent || '<1'}% of input cached`;
-}
-
 const cards = [
   {
     key: 'total_tokens' as const,
     label: 'Total Tokens',
     icon: Hash,
-    format: (s: UsageSummary) => formatNumber(s.total_tokens),
-    subtitle: cachedShare,
+    format: (s: UsageSummary) => formatTokens(s.total_tokens),
+    subtitle: (s: UsageSummary) => {
+      const share = cachedShare(s);
+      return share && `${share} of input cached`;
+    },
   },
   {
     key: 'total_cost' as const,
@@ -43,13 +34,13 @@ const cards = [
     key: 'total_runs' as const,
     label: 'Total Runs',
     icon: Activity,
-    format: (s: UsageSummary) => formatNumber(s.total_runs),
+    format: (s: UsageSummary) => formatTokens(s.total_runs),
   },
   {
     key: 'avg' as const,
     label: 'Avg Tokens / Run',
     icon: TrendingUp,
-    format: (s: UsageSummary) => formatNumber(Math.round(s.avg_tokens_per_run)),
+    format: (s: UsageSummary) => formatTokens(Math.round(s.avg_tokens_per_run)),
   },
   {
     key: 'top_model' as const,
