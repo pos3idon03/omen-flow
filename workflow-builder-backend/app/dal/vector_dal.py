@@ -145,8 +145,8 @@ async def keyword_search(
 ) -> list[dict[str, Any]]:
     """Full-text keyword search using PostgreSQL tsvector ranking.
 
-    Relies on the Supabase RPC ``keyword_search_rag_embeddings`` created
-    by migration 021.  Returns results ordered by ts_rank descending.
+    Relies on the RPC ``keyword_search_rag_embeddings`` as migration 093
+    leaves it.  Its tests send this body, copied by hand.  Returns results ordered by ts_rank descending.
     """
     logger.info(
         "keyword_search: store=%s query_len=%d top_k=%d",

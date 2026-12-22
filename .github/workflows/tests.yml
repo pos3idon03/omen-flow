@@ -137,6 +137,7 @@ jobs:
       - run: sh tests/migrations/run_090.sh
       - run: sh tests/migrations/run_091.sh
       - run: sh tests/migrations/run_092.sh
+      - run: sh tests/migrations/run_093.sh
       - run: pip install -r requirements.txt
       - run: PYTHON=python sh tests/postgres/run_old_plan_records.sh
 

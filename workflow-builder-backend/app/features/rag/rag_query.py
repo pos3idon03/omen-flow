@@ -17,9 +17,19 @@ from app.features.rag.embedding_manager import get_query_embedding
 from app.features.rag.fusion import reciprocal_rank_fusion, deduplicate_results
 from app.features.rag.multi_query import generate_query_variations
 from app.features.rag.reranker import rerank
+from app.models.rag import MAX_CHUNK_CHARS
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Of each end of a long query: most embedding models take no more. A question often stands before a pasted text, and the
+# task of a plan's step after the results of the steps before it.
+_QUERY_CHARS = 4_000
+
+
+def both_ends(query: str) -> str:
+    """The query, without the middle of a long one."""
+    return query if len(query) <= 2 * _QUERY_CHARS else f"{query[:_QUERY_CHARS]}\n...\n{query[-_QUERY_CHARS:]}"
 
 
 async def hybrid_search(
@@ -259,7 +269,7 @@ def _build_context(
                 score_info = f" [relevance: {item['rerank_score']:.1f}/10]"
             elif "rrf_score" in item:
                 score_info = f" [rrf: {item['rrf_score']:.4f}]"
-            chunk_parts.append(f"- {text[:500]}{score_info}")
+            chunk_parts.append(f"- {text[:MAX_CHUNK_CHARS]}{score_info}")
 
     if chunk_parts:
         parts.append("\n=== Relevant Document Chunks ===")

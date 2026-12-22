@@ -14,13 +14,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.features.rag.embedding_manager import resolve_model_connection
 from app.features.workflow.llm_provider import init_chat_llm
+from app.models.rag import MAX_CHUNK_CHARS
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
-_MAX_CHUNK_CHARS = 500
 _BATCH_SIZE = 10
 
 _SYSTEM_PROMPT = (
@@ -127,7 +127,7 @@ def _format_passages(
     """Build a numbered passage list for the LLM prompt."""
     lines: list[str] = []
     for idx, item in enumerate(batch):
-        text = str(item.get(text_key, item.get("source", "")))[:_MAX_CHUNK_CHARS]
+        text = str(item.get(text_key, item.get("source", "")))[:MAX_CHUNK_CHARS]
         lines.append(f"[{idx}] {text}")
     return "\n\n".join(lines)
 

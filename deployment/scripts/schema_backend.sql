@@ -293,9 +293,13 @@ CREATE TABLE IF NOT EXISTS public.rag_embeddings (
     created_at   TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE public.rag_embeddings ADD COLUMN IF NOT EXISTS chunk_tsv tsvector;
+ALTER TABLE public.rag_embeddings ADD COLUMN IF NOT EXISTS thread_id text;
 
 CREATE INDEX IF NOT EXISTS rag_embeddings_tsv_idx
     ON public.rag_embeddings USING gin (chunk_tsv);
+CREATE INDEX IF NOT EXISTS rag_embeddings_thread_id_idx
+    ON public.rag_embeddings (thread_id)
+    WHERE thread_id IS NOT NULL;
 
 -- Auto-populate tsvector on insert/update
 CREATE OR REPLACE FUNCTION rag_embeddings_tsv_trigger() RETURNS trigger AS $$
@@ -312,10 +316,13 @@ CREATE TRIGGER trg_rag_embeddings_tsv
     EXECUTE FUNCTION rag_embeddings_tsv_trigger();
 
 -- RPC: keyword search over rag_embeddings
-CREATE OR REPLACE FUNCTION keyword_search_rag_embeddings(
+-- The version without filter_thread_id, or PostgREST cannot choose: migrations/093_one_keyword_search.sql
+DROP FUNCTION IF EXISTS public.keyword_search_rag_embeddings(text, integer, uuid);
+CREATE OR REPLACE FUNCTION public.keyword_search_rag_embeddings(
     query_text TEXT,
     match_count INT DEFAULT 10,
-    filter_store_id UUID DEFAULT NULL
+    filter_store_id UUID DEFAULT NULL,
+    filter_thread_id TEXT DEFAULT NULL
 )
 RETURNS TABLE (
     id UUID,
@@ -326,19 +333,33 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql
 AS $$
+DECLARE
+    any_word tsquery;  -- NULL without words, which matches nothing
 BEGIN
+    -- The cast to text quotes a word as tsquery reads it. Of a long text, the 100 distinct words
+    -- nearest to its start or end, where the question stands: the time grows with their number.
+    SELECT string_agg(array_to_tsvector(ARRAY[w.lexeme])::text, ' | ')::tsquery INTO any_word
+    FROM (
+        SELECT l.lexeme
+        FROM unnest(to_tsvector('english', query_text)) l
+        ORDER BY LEAST(l.positions[1],
+                       max(l.positions[cardinality(l.positions)]) OVER () - l.positions[cardinality(l.positions)])
+        LIMIT 100
+    ) w;
+
     RETURN QUERY
     SELECT
         e.id,
         e.chunk_text,
         e.chunk_index,
         e.metadata,
-        ts_rank(e.chunk_tsv, plainto_tsquery('english', query_text))::FLOAT AS rank
-    FROM rag_embeddings e
+        ts_rank(e.chunk_tsv, any_word)::FLOAT AS rank
+    FROM public.rag_embeddings e
     WHERE
         (filter_store_id IS NULL OR e.rag_store_id = filter_store_id)
-        AND e.chunk_tsv @@ plainto_tsquery('english', query_text)
-    ORDER BY rank DESC
+        AND (filter_thread_id IS NULL OR e.thread_id = filter_thread_id)
+        AND e.chunk_tsv @@ any_word
+    ORDER BY rank DESC, e.id
     LIMIT match_count;
 END;
 $$;

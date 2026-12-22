@@ -5,6 +5,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 
+MAX_TOP_K = 50  # chunks in one search
+
+
 class CreateRAGRequest(BaseModel):
     """Create a new RAG store (knowledge base)."""
 
@@ -158,13 +161,14 @@ class RAGQueryRequest(BaseModel):
     query: str = Field(
         ...,
         min_length=1,
+        max_length=8_000,
         description="Natural-language question to answer from the knowledge base",
         examples=["What is the return policy for electronics?"],
     )
     top_k: int = Field(
         default=5,
         ge=1,
-        le=50,
+        le=MAX_TOP_K,
         description="Maximum number of chunks / results to retrieve per source",
         examples=[5, 10],
     )
