@@ -87,7 +87,7 @@ def what_the_sandbox_has() -> str:
     )
 
 
-def _resolve_mime(filename: str) -> str:
+def mime_of(filename: str) -> str:
     ext = os.path.splitext(filename)[1].lower()
     mime = _EXTENDED_MIME_MAP.get(ext)
     if mime:
@@ -300,7 +300,7 @@ def create_sandbox_tools(
                 return _too_large(path)
 
             safe_name = _sanitize_export_filename(path)
-            content_type = _resolve_mime(safe_name)
+            content_type = mime_of(safe_name)
 
             result = await storage_dal.upload_file(
                 file_bytes, safe_name, content_type, folder="agent-outputs/sandbox",

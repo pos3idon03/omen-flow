@@ -94,15 +94,15 @@ describe('MarkdownContent', () => {
       });
     });
 
-    it('falls back to original URL when refresh fails', async () => {
+    it('opens nothing when the server gives no address, and says so', async () => {
       vi.mocked(refreshSignedUrl).mockRejectedValue(new Error('fail'));
+      useUIStore.setState({ toasts: [] });
       render(<MarkdownContent text={`[Get file](${SIGNED_HREF})`} />);
 
       fireEvent.click(screen.getByRole('link', { name: 'Get file' }));
 
-      await waitFor(() => {
-        expect(window.open).toHaveBeenCalledWith(SIGNED_HREF, '_blank', 'noopener,noreferrer');
-      });
+      await waitFor(() => expect(useUIStore.getState().toasts[0]?.message).toMatch(/Try again/));
+      expect(window.open).not.toHaveBeenCalled();
     });
 
     it('says so when the file is not there for this person, and opens nothing', async () => {

@@ -106,6 +106,7 @@ export interface SSEEvent extends QuestionFields {
   workflow_name?: string;
   trace_id?: string;
   path_taken?: string[];
+  /** Of a done, an error and a terminated: the files that the run made. */
   attachments?: Attachment[];
   step?: string;
   detail?: string;

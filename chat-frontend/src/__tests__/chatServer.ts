@@ -73,6 +73,7 @@ export function rowAfter(row: Pick<MessageRecord, 'message_type' | 'metadata'>, 
   const turn: Record<string, unknown> = { ...only(KEPT, saved), run_id: runId };
   if (turn.resume_run_id === runId) delete turn.resume_run_id;
   const said = event.message || 'An unexpected error occurred';
+  const files = event.attachments?.length ? { response_attachments: event.attachments } : {};
   switch (event.type) {
     case 'done': {
       const results = events.filter((e) => e.type === 'chunk' && e.content && e.node !== '__system__').map((e) => e.content);
@@ -88,7 +89,7 @@ export function rowAfter(row: Pick<MessageRecord, 'message_type' | 'metadata'>, 
       };
     }
     case 'terminated':
-      return { message_type: 'terminated', response: event.message || STOPPED, metadata: turn };
+      return { message_type: 'terminated', response: event.message || STOPPED, metadata: { ...turn, ...files } };
     case 'route_proposal':
       return {
         message_type: 'route_proposal', response: '',
@@ -98,7 +99,7 @@ export function rowAfter(row: Pick<MessageRecord, 'message_type' | 'metadata'>, 
       const isReviewed = saved.resume_run_id === runId;
       if (isReviewed && event.code === 'no_question_waiting') return { metadata: { ...saved, closed_reason: said } };
       if (event.refused) return isReviewed ? null : { message_type: 'withdrawn', response: '', metadata: { ...turn, error: said } };
-      return { message_type: 'error', response: `Error: ${said}`, metadata: { ...turn, error: said } };
+      return { message_type: 'error', response: `Error: ${said}`, metadata: { ...turn, error: said, ...files } };
     }
     default:
       return {

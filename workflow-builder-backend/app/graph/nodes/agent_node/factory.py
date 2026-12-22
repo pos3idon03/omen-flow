@@ -43,6 +43,7 @@ from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
 from app.utils.llm_compat import adapter_for
 from app.utils.llm_compat.shared import joined_content
 from app.utils.logger import get_logger
+from app.utils.run_thread import thread_of_files
 from app.utils.tool_outcome import missing_notices, with_notices, without_try_again, writes_by_outcome
 
 from .agent_tools import AgentModel, AgentTools, BoundModel, load_agent_tools
@@ -439,7 +440,7 @@ async def _judge_and_report(
         if settings.output_format != "json":
             said = _with_line(said, missing)
 
-    if works_in_parts(settings.execution_mode) and settings.output_format != "json" and (links := links_left_out(said)):
+    if works_in_parts(settings.execution_mode) and settings.output_format != "json" and (links := links_left_out(said, _delivered(said, state))):
         said = _with_line(said, links)  # whoever puts the parts together can leave one out
 
     for msg in said:
@@ -450,6 +451,15 @@ async def _judge_and_report(
     result = result_of(said, status, feedback, count, settings)
     await log_the_end(reporter, state, started_at)
     return {"result": result}
+
+
+def _delivered(said: list[Any], state: WorkflowState) -> set[str]:
+    """The addresses of the files that the chat of this agent shows beside the answer. A plan and a channel have only its text."""
+    from app.features.workflow import made_files  # which needs this package
+
+    if not state.get("agent_id") or state.get("waits_for") or state.get("channel_type") != IN_APP:
+        return set()
+    return {file["file_url"] for file in made_files.from_results(said, thread_of_files())}
 
 
 def _with_line(said: list[Any], line: str) -> list[Any]:

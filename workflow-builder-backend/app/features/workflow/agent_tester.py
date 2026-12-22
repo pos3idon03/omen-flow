@@ -11,7 +11,7 @@ reader is connected makes no difference.
 
 import asyncio
 import uuid
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager, suppress
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -29,7 +29,7 @@ from app.features.auth import ownership
 from app.features.guardrails.pii_guardrails import output_to_show, text_to_search_with, text_to_tell
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
-from app.features.workflow import agent_history, pause_gate, reviewer_questions, run_origin, stop, thread_lock
+from app.features.workflow import agent_history, made_files, pause_gate, reviewer_questions, run_origin, stop, thread_lock
 from app.features.workflow.agent_text import APP_NOTE, NO_ANSWER, NO_RESPONSE, answer_in, doubts_told, plain, reply_in, unfinished
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
@@ -316,6 +316,7 @@ async def _agent_events(
     user_message: str = "",
     idle_seconds: float | None = None,
     tells_parts: bool = False,
+    made: list[dict[str, Any]],
 ) -> AsyncIterator[dict[str, Any]]:
     """Run the compiled graph and yield its events for the app. Errors are raised.
 
@@ -326,7 +327,10 @@ async def _agent_events(
     the chat and by the worker, for first runs and for resumes. The last event
     is ``done``, or ``guard_pending`` and ``interrupt`` when the agent waits:
     one app knows the first and another the second. ``done`` says in ``unfinished``
-    why the last answer of the model is no whole one, if it is not.
+    why the last answer of the model is no whole one, if it is not, and brings in
+    ``attachments`` the files that the agent has made a link for.
+
+    ``made`` holds these files until somebody has them, see ``_files_kept``.
 
     An agent that works in parts, as with a plan or a team, makes its answer from them at the end. So its answer is what
     its node returns, and what its model says on the way is not shown. Only with ``tells_parts`` it comes as ``part``
@@ -342,10 +346,14 @@ async def _agent_events(
     last_text_only_output: AIMessage | None = None
     node_response: str | None = None
     node_messages: list[Any] = []
+    node_actions: list[str] = []
     doubts: list[str] = []
     _emitted_hashes: set[int] = set()
     shown = output_to_show(config.get("pii_guard_config"))
     in_parts = works_in_parts(config.get("execution_mode"))
+    files_of = run_config["configurable"].get(FILES_OF) or thread_id
+    if not isinstance(query, dict):  # it goes on after a question
+        made.extend(await made_files.before_the_question(thread_id))
 
     def _dedup_text(text: str) -> bool:
         """Return True if this text was already emitted (skip it)."""
@@ -408,6 +416,7 @@ async def _agent_events(
                             node_output = (event.get("data") or {}).get("output")
                             doubts = doubts_told(node_output)
                             node_messages = (node_output.get("messages") or []) if isinstance(node_output, dict) else []
+                            node_actions = (node_output.get("actions") or []) if isinstance(node_output, dict) else []
                             logger.info(
                                 "on_chain_end[agent]: node_response=%s, output_keys=%s",
                                 "set" if node_response else "None",
@@ -424,6 +433,7 @@ async def _agent_events(
                     elif kind == "on_tool_end":
                         tool_name = event.get("name", "")
                         if tool_name:
+                            made.extend(made_files.from_tool(tool_name, (event.get("data") or {}).get("output"), files_of))
                             yield {"type": "tool_result", "name": tool_name}
 
     except Exception as exc:
@@ -440,6 +450,7 @@ async def _agent_events(
         ))
 
     if question:
+        made.clear()  # they come with the answer, see ``before_the_question``
         await held.release()
         for event in _question_events(question, agent_id, thread_id):
             yield event
@@ -481,12 +492,15 @@ async def _agent_events(
         notice = "\n\n" + "\n".join(missing)
         final_text += notice
         yield {"type": "chunk", "content": notice}
-    await save_reply(agent_id, thread_id, final_text, tool_names)  # while nobody else has the thread
+    blocked = any(PIIDetectedError.__name__ in action for action in node_actions)
+    attachments = [] if blocked else await made_files.to_deliver(agent_id, thread_id, made)
+    await save_reply(agent_id, thread_id, final_text, tool_names, attachments)  # while nobody else has the thread
+    made.clear()
     await held.release()
     acted = _acted(tool_names, node_messages)
     yield {
         "type": "done", "response": final_text, **({"unfinished": why_unfinished} if why_unfinished else {}),
-        **({"acted": acted} if acted else {}),
+        **({"acted": acted} if acted else {}), **({"attachments": attachments} if attachments else {}),
     }
 
 
@@ -506,9 +520,35 @@ def _part_to_tell(text: str, config: dict[str, Any]) -> str:
         return ""
 
 
-async def save_reply(agent_id: str, thread_id: str, text: str, tool_names: list[str]) -> None:
-    """Add what the agent said to its chat's history."""
-    await agent_history.save(agent_id, thread_id, "assistant", text, tool_calls=tool_names)
+async def save_reply(
+    agent_id: str, thread_id: str, text: str, tool_names: list[str], attachments: list[dict[str, Any]] | None = None,
+) -> None:
+    """Add what the agent said to its chat's history, with the files that it made."""
+    await agent_history.save(
+        agent_id, thread_id, "assistant", text, tool_calls=tool_names, attachments=list(attachments or []),
+    )
+
+
+@asynccontextmanager
+async def _files_kept(agent_id: str, thread_id: str) -> AsyncIterator[list[dict[str, Any]]]:
+    """The files of a run, as ``_agent_events`` notes them. When it breaks off, however that is, its chat keeps them.
+
+    Not when it waits for an answer, which brings them, nor when the guard for personal data has ended it.
+    """
+    made: list[dict[str, Any]] = []
+
+    async def keep() -> None:
+        with suppress(QuestionUnknownError):
+            if await pause_gate.open_pauses(thread_id):
+                return
+        await made_files.keep(agent_id, thread_id, made)
+
+    try:
+        yield made
+    except BaseException as exc:
+        if made and not isinstance(exc, PIIDetectedError) and not isinstance(exc.__cause__, PIIDetectedError):
+            await asyncio.shield(keep())
+        raise
 
 
 async def save_question(
@@ -555,8 +595,8 @@ async def _stream_graph_events(
     held = thread_lock.current(options["thread_id"])
     last = ""
     try:
-        async with aclosing(_agent_events(
-            compiled, query, run_config, project_name, agent_id=agent_id, idle_seconds=idle_seconds, **options,
+        async with _files_kept(agent_id, options["thread_id"]) as made, aclosing(_agent_events(
+            compiled, query, run_config, project_name, agent_id=agent_id, idle_seconds=idle_seconds, made=made, **options,
         )) as events:
             async for event in events:
                 last = event["type"]
@@ -1066,12 +1106,14 @@ async def _reject_without_agent(
     if pause is None or pause.answered:
         raise ApprovalOutOfDateError()
     await approval_resume.mark_started(approval_id)
+    attachments = await made_files.to_deliver(agent_id, thread_id, await made_files.before_the_question(thread_id))
     await pause_gate.end_questions(thread_id)
     await thread_lock.current(thread_id).release()
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
-    await save_reply(agent_id, thread_id, REJECTED_WITHOUT_AGENT, [])
-    await publish_event(run_id, {"type": "done", "response": REJECTED_WITHOUT_AGENT})
-    return {"status": "completed", "thread_id": thread_id, "response": REJECTED_WITHOUT_AGENT}
+    await save_reply(agent_id, thread_id, REJECTED_WITHOUT_AGENT, [], attachments)
+    answer = {"response": REJECTED_WITHOUT_AGENT, **({"attachments": attachments} if attachments else {})}
+    await publish_event(run_id, {"type": "done", **answer})
+    return {"status": "completed", "thread_id": thread_id, **answer}
 
 
 async def _resume_agent_to_stream(
@@ -1111,10 +1153,11 @@ async def _resume_agent_to_stream(
     held = thread_lock.current(thread_id)
     last: dict[str, Any] = {}
     try:
-        async with aclosing(_agent_events(
+        async with _files_kept(agent_id, thread_id) as made, aclosing(_agent_events(
             compiled, answer.query, run_config, get_agent_testing_project_name(agent_name, agent_id),
             agent_id=agent_id, agent_name=agent_name, thread_id=thread_id, config=config,
             requester_user_id=requester_user_id, user_message=human_input, idle_seconds=_idle_for(config, _idle_seconds()),
+            made=made,
         )) as events:
             await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
             async for event in events:

@@ -15,7 +15,7 @@ from app.features.approvals import approval_resume
 from app.features.approvals.approval_formatter import is_too_long
 from app.features.auth.context import AuthContext
 from app.features.queue.queue_manager import QueueReplyLostError
-from app.features.workflow import pause_gate, thread_lock
+from app.features.workflow import agent_history, pause_gate, thread_lock
 from app.features.workflow.run_event_stream import is_thread_stopped, terminal_status
 from app.features.workflow.run_publisher import publish_event
 from app.utils.errors import (
@@ -184,8 +184,11 @@ async def _tell_waiting_screen(approval: dict[str, Any], closed_by: str, reason:
             )
             if over and not await terminal_status(run_id):
                 default = _STOPPED_MESSAGE if closed_by == "plan_stopped" else OUT_OF_DATE_MESSAGE
+                # This run never began, so only here it is known that the files are of its turn.
+                files = await agent_history.files_of_turn(approval["thread_id"]) if closed_by in _RUN_HAS_ENDED else []
                 await publish_event(run_id, {
                     "type": "terminated", "thread_id": approval["thread_id"], "message": reason or default,
+                    **({"attachments": files} if files else {}),
                 })
     except Exception as exc:
         logger.error("App not told of a closed approval: approval=%s error=%s", approval["id"], type(exc).__name__)

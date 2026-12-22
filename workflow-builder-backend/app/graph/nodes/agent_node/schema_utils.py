@@ -1,32 +1,17 @@
 """Schema introspection and file-extraction utilities for agent nodes."""
 
-import re
 from collections.abc import Collection, Iterable
 from typing import Any
 
-from langchain_core.messages import ToolMessage
-
 from app.dal.storage_dal import extract_storage_path_from_signed_url
-
-_LINKS = ("excel", "powerpoint", "pdf", "document")  # ``get_<each>_download_link``
-
+from app.features.workflow.agent_text import LINK_TOOLS, answer_in, links_made
 
 def link_tool_for(tools_used: Iterable[str], tool_map: Collection[str]) -> str | None:
     """The tool that gives the link for what was made last, else any that the agent has."""
     made = [{"word": "document"}.get(kind, kind) for kind in (name.split("_")[0] for name in reversed([*tools_used]))]
-    names = (f"get_{kind}_download_link" for kind in (*made, *_LINKS) if kind in _LINKS)
+    kinds = LINK_TOOLS.values()
+    names = (f"get_{kind}_download_link" for kind in (*made, *kinds) if kind in kinds)
     return next((name for name in names if name in tool_map), None)
-
-
-_DOWNLOAD_LINK_RE = re.compile(r"^get_(\w+)_download_link$")
-_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
-
-_FILE_TYPE_MIME: dict[str, str] = {
-    "excel": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "powerpoint": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "pdf": "application/pdf",
-    "document": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-}
 
 
 class GuardApprovalRequired(Exception):
@@ -136,33 +121,33 @@ def format_generated_files_block(
     return "\n".join(lines)
 
 
-def extract_generated_files(messages: list[Any]) -> list[dict[str, Any]]:
-    """Scan ToolMessages for download-link results and return structured file metadata.
+def files_made(messages: list[Any]) -> list[dict[str, Any]]:
+    """The files that tools have given a link to in these messages. The one rule for the chats, the workflows and the answers.
 
-    This provides a side-channel so signed URLs reach the frontend without
-    relying on the LLM to reproduce them verbatim in its text response.
+    A link in the text of a model never counts.
     """
+    from app.features.channels.file_processor import classify_mime
+    from app.features.tools.sandbox_tool import mime_of
+
     files: list[dict[str, Any]] = []
-    for msg in messages:
-        if not isinstance(msg, ToolMessage):
-            continue
-        tool_name = getattr(msg, "name", "") or ""
-        match = _DOWNLOAD_LINK_RE.match(tool_name)
-        if not match:
-            continue
-        file_type = match.group(1)
-        content = getattr(msg, "content", "") or ""
-        link_match = _MARKDOWN_LINK_RE.search(content)
-        if link_match:
-            signed_url = link_match.group(2)
-            entry: dict[str, Any] = {
-                "original_name": link_match.group(1),
-                "file_url": signed_url,
-                "file_type": file_type,
-                "mime_type": _FILE_TYPE_MIME.get(file_type, "application/octet-stream"),
-            }
-            storage_path = extract_storage_path_from_signed_url(signed_url)
-            if storage_path:
-                entry["storage_path"] = storage_path
-            files.append(entry)
+    for tool, name, url in links_made(messages):
+        mime_type = mime_of(name)
+        kind = classify_mime(mime_type)
+        if kind == "unknown" and tool in LINK_TOOLS:
+            kind = LINK_TOOLS[tool]
+        path = extract_storage_path_from_signed_url(url)
+        files.append({
+            "original_name": name, "file_url": url, "file_type": kind, "mime_type": mime_type,
+            **({"storage_path": path} if path else {}),
+        })
     return files
+
+
+def extract_generated_files(messages: list[Any]) -> list[dict[str, Any]]:
+    """``files_made`` for a workflow, which shows them beside the answer: its agents are told not to repeat a download link.
+
+    They may repeat that of a file of the sandbox. Then it is not shown twice.
+    """
+    reply = answer_in(messages).text
+    exported = {url for tool, _, url in links_made(messages) if tool not in LINK_TOOLS}
+    return [f for f in files_made(messages) if not (f["file_url"] in exported and f["file_url"] in reply)]

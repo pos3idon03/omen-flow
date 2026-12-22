@@ -273,6 +273,7 @@ async def save_result(run_id: str, last: dict[str, Any]) -> tuple[dict[str, Any]
             events, summary = await _told_before(run_id, row) if last["type"] == "done" else ([], None)
             if summary:
                 last = {**last, "run_summary": summary}
+            last = await _with_files(run_id, turn, row, last)
             if row:
                 last = await _save_in_row(row, run_id, [*events, last])
             elif turn and turn[0].startswith(_HISTORY) and last["type"] in ("error", "terminated"):
@@ -285,6 +286,24 @@ async def save_result(run_id: str, last: dict[str, Any]) -> tuple[dict[str, Any]
         except Exception as exc:
             logger.error("Result not saved in its conversation: run=%s error=%s", run_id, type(exc).__name__)
     return last, False
+
+
+async def _with_files(
+    run_id: str, turn: tuple[str, str] | None, row: dict[str, Any] | None, last: dict[str, Any],
+) -> dict[str, Any]:
+    """The end of an agent's run without an answer, with the files that the run has made. Nothing of an earlier turn."""
+    if last["type"] not in ("error", "terminated") or last.get("refused"):
+        return last
+    in_history = turn and turn[0].startswith(_HISTORY)
+    agent_id = turn[0].removeprefix(_HISTORY) if in_history else ((row or {}).get("metadata") or {}).get("agent_id")
+    # One that never began has not saved its message, so the files there are of the turn before.
+    try:
+        thread_id = await begun_thread(run_id)
+    except Exception as exc:  # its end is saved all the same
+        logger.warning("Files of a run not looked for: run=%s error=%s", run_id, type(exc).__name__)
+        return last
+    files = await agent_history.files_of_turn(thread_id, agent_id) if thread_id else []
+    return {**last, "attachments": files} if files else last
 
 
 async def _told_before(run_id: str, row: dict[str, Any] | None) -> tuple[list[dict[str, Any]], str | None]:

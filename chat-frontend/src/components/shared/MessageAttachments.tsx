@@ -18,16 +18,6 @@ function truncateName(name: string, max = 20): string {
   return name.length > max ? name.slice(0, max) + '...' : name;
 }
 
-/** Only a web address may be a link: another scheme, like javascript:, could run in the page. */
-function webAddress(url?: string | null): string {
-  if (!url) return '';
-  try {
-    return ['http:', 'https:'].includes(new URL(url, window.location.href).protocol) ? url : '';
-  } catch {
-    return '';
-  }
-}
-
 interface MessageAttachmentsProps {
   attachments: Attachment[];
 }
@@ -36,60 +26,40 @@ function AttachmentChip({ att }: { att: Attachment }) {
   const [refreshing, setRefreshing] = useState(false);
   const Icon = TYPE_ICONS[att.file_type] || Paperclip;
 
-  const url = webAddress(att.file_url);
-  const needsRefresh = url && isSignedAddress(url);
+  // Its address is never opened, only the one that the server gives for it.
+  const isStored = !!att.storage_path || isSignedAddress(att.file_url);
 
-  const handleClick = async (e: React.MouseEvent) => {
-    if (!url) return;
-    e.preventDefault();
+  const handleClick = async () => {
     if (refreshing) return;
     setRefreshing(true);
-    await openStoredFile(url, att.storage_path || undefined);
+    await openStoredFile(att.file_url, att.storage_path || undefined);
     setRefreshing(false);
   };
 
-  const chip = (
-    <span
-      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${
-        url
-          ? 'bg-spotify-green/15 border-spotify-green/30 hover:bg-spotify-green/25 cursor-pointer transition-colors'
-          : 'bg-black/15 border-white/15'
-      }`}
-    >
-      <Icon size={10} className="shrink-0" />
+  const look = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border';
+  const content = (
+    <>
+      <Icon size={10} className="shrink-0" aria-hidden />
       {truncateName(att.original_name)}
-      {url && (
-        refreshing
-          ? <Loader2 size={9} className="shrink-0 opacity-70 animate-spin" />
-          : <Download size={9} className="shrink-0 opacity-70" />
-      )}
-    </span>
+    </>
   );
 
-  if (!url) return chip;
-
-  if (needsRefresh) {
-    return (
-      <a
-        href={url}
-        onClick={handleClick}
-        title={`Download ${att.original_name}`}
-      >
-        {chip}
-      </a>
-    );
-  }
+  if (!isStored) return <span className={`${look} bg-black/15 border-white/15`}>{content}</span>;
 
   return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      download={att.original_name}
+    <button
+      type="button"
+      onClick={handleClick}
+      aria-disabled={refreshing}
+      aria-label={`Download ${att.original_name}`}
       title={`Download ${att.original_name}`}
+      className={`${look} bg-spotify-green/15 border-spotify-green/30 hover:bg-spotify-green/25 transition-colors [@media(pointer:coarse)]:min-h-11 focus:outline-none focus-visible:ring-2 focus-visible:ring-current`}
     >
-      {chip}
-    </a>
+      {content}
+      {refreshing
+        ? <Loader2 size={9} aria-hidden className="shrink-0 opacity-70 animate-spin motion-reduce:animate-none" />
+        : <Download size={9} aria-hidden className="shrink-0 opacity-70" />}
+    </button>
   );
 }
 
