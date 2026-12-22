@@ -442,6 +442,180 @@
       ]
     },
     {
+      "name": "steps that bring files",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "step_start",
+          "step": 1,
+          "agent_name": "A",
+          "description": "d"
+        },
+        {
+          "type": "step_done",
+          "step": 1,
+          "result": "Made.",
+          "raw_output": "Made.",
+          "attachments": [
+            {
+              "original_name": "offer.pdf",
+              "file_url": "",
+              "file_type": "pdf",
+              "mime_type": "application/pdf",
+              "storage_path": "agent-outputs/deep-agent-exec-1/pdf/offer.pdf"
+            }
+          ]
+        },
+        {
+          "type": "step_start",
+          "step": 2,
+          "agent_name": "B",
+          "description": "d"
+        },
+        {
+          "type": "step_error",
+          "step": 2,
+          "content": "It was cut off.",
+          "attachments": [
+            {
+              "original_name": "half.pdf",
+              "file_url": "",
+              "file_type": "pdf",
+              "mime_type": "application/pdf",
+              "storage_path": "agent-outputs/deep-agent-exec-1/pdf/half.pdf"
+            }
+          ]
+        },
+        {
+          "type": "done",
+          "summary": "Completed 1 of 2 steps.",
+          "step_count": 2,
+          "completed_count": 1
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "step_result",
+          "content": "Made.",
+          "metadata": {
+            "step": 1,
+            "agent_name": "A",
+            "raw_output": "Made.",
+            "attachments": [
+              {
+                "original_name": "offer.pdf",
+                "file_url": "",
+                "file_type": "pdf",
+                "mime_type": "application/pdf",
+                "storage_path": "agent-outputs/deep-agent-exec-1/pdf/offer.pdf"
+              }
+            ]
+          }
+        },
+        {
+          "role": "system",
+          "message_type": "step_result",
+          "content": "Step 2 error: It was cut off.",
+          "metadata": {
+            "step": 2,
+            "error": true,
+            "attachments": [
+              {
+                "original_name": "half.pdf",
+                "file_url": "",
+                "file_type": "pdf",
+                "mime_type": "application/pdf",
+                "storage_path": "agent-outputs/deep-agent-exec-1/pdf/half.pdf"
+              }
+            ]
+          }
+        },
+        {
+          "role": "assistant",
+          "message_type": "execution_done",
+          "content": "Completed 1 of 2 steps.",
+          "metadata": {
+            "step_count": 2,
+            "completed_count": 1,
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a question that brings a file",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "step_start",
+          "step": 1,
+          "agent_name": "A",
+          "description": "d"
+        },
+        {
+          "type": "step_clarification",
+          "step": 1,
+          "agent_name": "A",
+          "message": "The agent needs additional information to proceed.",
+          "questions": [
+            {
+              "question": "Could you please specify which customer you mean?",
+              "options": [],
+              "multi_select": false
+            }
+          ],
+          "raw_output": "Could you please specify which customer you mean?",
+          "attachments": [
+            {
+              "original_name": "draft.pdf",
+              "file_url": "",
+              "file_type": "pdf",
+              "mime_type": "application/pdf",
+              "storage_path": "agent-outputs/deep-agent-exec-1/pdf/draft.pdf"
+            }
+          ]
+        },
+        {
+          "type": "execution_paused",
+          "paused_at_step": 1,
+          "remaining_steps": [
+            {
+              "step_number": 2,
+              "agent_id": "a-1",
+              "agent_name": "B",
+              "description": "d",
+              "expected_input": "i",
+              "tools": [],
+              "skills": []
+            }
+          ],
+          "accumulated_context": "What the steps before have said"
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "message",
+          "content": "{\"message\": \"The agent needs additional information to proceed.\", \"questions\": [{\"question\": \"Could you please specify which customer you mean?\", \"options\": [], \"multi_select\": false}], \"step\": 1}",
+          "metadata": {
+            "step": 1,
+            "agent_name": "A",
+            "run_id": "r1",
+            "attachments": [
+              {
+                "original_name": "draft.pdf",
+                "file_url": "",
+                "file_type": "pdf",
+                "mime_type": "application/pdf",
+                "storage_path": "agent-outputs/deep-agent-exec-1/pdf/draft.pdf"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "a plan that fails",
       "kind": "execution",
       "events": [

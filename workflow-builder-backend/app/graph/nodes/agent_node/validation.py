@@ -17,6 +17,7 @@ from app.utils.logger import get_logger
 from app.utils.tool_outcome import WRITES_DONE, writes_by_outcome
 
 from .attempts import second_attempt, tools_called
+from .cut_off import steps_before
 from .modes import AgentWork, run_mode
 
 logger = get_logger(__name__)
@@ -256,6 +257,7 @@ async def _ask_the_judge(
     state: Any,
 ) -> TaskValidationResult:
     node_name = work.settings.node_name
+    messages = [*steps_before(original_messages), *messages]  # what it has found before its limit supports it too
     tools_used = tools_called(messages)
 
     from app.features.evaluation.eval_utils import (

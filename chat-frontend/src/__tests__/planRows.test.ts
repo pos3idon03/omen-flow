@@ -29,9 +29,9 @@ const shown = () => ({
   waiting: s().waiting?.threadId,
   pausedExecution: s().pausedExecution,
   currentPlan: s().currentPlan,
-  messages: s().messages.filter((m) => !isEnd(m)).map(({ role, content, messageType, plan, questions, rawOutput }) =>
+  messages: s().messages.filter((m) => !isEnd(m)).map(({ role, content, messageType, plan, questions, rawOutput, metadata }) =>
     ({
-      role, content, messageType, plan, questions,
+      role, content, messageType, plan, questions, attachments: metadata?.attachments,
       // The row of a question does not keep it.
       rawOutput: messageType === 'step_clarification' ? undefined : rawOutput,
     })),

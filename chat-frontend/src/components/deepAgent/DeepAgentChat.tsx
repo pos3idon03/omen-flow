@@ -267,6 +267,13 @@ function Questions({ message, onAnswer, disabled }: Pick<MessageBubbleProps, 'me
   );
 }
 
+/** The files that a step has made. Those that the person has sent are in `query_attachments`. */
+function StepFiles({ message }: Pick<MessageBubbleProps, 'message'>) {
+  const files = message.metadata?.attachments;
+  if (!Array.isArray(files) || files.length === 0) return null;
+  return <div className="mt-2"><MessageAttachments attachments={files as Attachment[]} /></div>;
+}
+
 function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }: MessageBubbleProps) {
   // An open clarification takes the width that its choices need on a phone.
   const width = onAnswer ? 'flex-1 max-w-xl' : 'max-w-[85%]';
@@ -316,6 +323,7 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
           )}
           <p className="text-sm text-spotify-silver mb-2 break-words">{safeString(message.content)}</p>
           <Questions message={message} onAnswer={onAnswer} disabled={disabled} />
+          <StepFiles message={message} />
         </div>
       </div>
     );
@@ -381,6 +389,7 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
         ) : (
           <MarkdownContent text={safeString(message.content)} />
         )}
+        {message.messageType === 'step_result' && <StepFiles message={message} />}
         {hasRawOutput && (
           <div className="mt-2 border-t border-spotify-gray/30 pt-1.5">
             <button

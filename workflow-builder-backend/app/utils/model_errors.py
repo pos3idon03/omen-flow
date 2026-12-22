@@ -36,7 +36,12 @@ SENTENCES = {
     ),
 }
 _LIBRARIES = ("litellm.", "openai.", "google.genai.")
-_TOO_LONG = re.compile(r"maximum context length|context_length_exceeded|context window|prompt is too long|maximum number of tokens")
+_TOO_LONG = re.compile(
+    r"maximum (context|prompt) length|context_length_exceeded|context window|prompt is too long|maximum number of tokens|"
+    r"reduce the length of the messages|exceed context limit|longer than the model.s context length|"
+    r"exceeds the available context size|greater than the context length|input is too long for requested model|"
+    r"request too large|tokens must be reduced"  # a 429 of OpenAI: this one request is over the limit per minute
+)
 _SPENT = re.compile(
     r"insufficient[ _](quota|credit|balance|funds)|key limit exceeded|credit (balance|limit)|available credits|"
     r"spending limit|api usage limits|billing[ _]hard[ _]limit"
@@ -73,6 +78,8 @@ def _kind(refusal: BaseException) -> str:
     text = f"{refusal} {getattr(refusal, 'body', None)}".lower().split("traceback")[0].replace("apiconnectionerror", "")
     status = _status(refusal)
     if status is None or status >= 500:
+        if _TOO_LONG.search(text):  # a provider behind another one, or in the middle of a stream
+            return "too long"
         # LiteLLM gives 500 also to what never reached a provider.
         if _BAD_KEY.search(text):
             return "key"

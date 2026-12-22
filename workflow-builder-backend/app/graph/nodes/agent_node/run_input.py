@@ -1,5 +1,6 @@
 """What an agent works on in one run: its task, what it sees of the conversation, and its prompt."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,7 +17,9 @@ from app.utils.logger import get_logger
 
 from .base_prompt import with_section
 from .context import build_scoped_context, strip_orchestration_messages, unanswered
+from .cut_off import with_steps_before
 from .documents import attached_documents, whole_documents
+from .modes import works_in_parts
 from .schema_utils import format_generated_files_as_data, format_generated_files_block
 from .settings import AgentSettings
 from .triggers import build_trigger_reply_instructions
@@ -36,7 +39,9 @@ class RunInput:
 
 def read_input(
     state: WorkflowState, settings: AgentSettings, base_prompt: str, templates: str, tool_names: list[str],
+    begun: Sequence[dict[str, Any]] = (),
 ) -> RunInput:
+    """``begun`` are the actions that turns of this conversation have begun, see ``begun_actions``."""
     count = _count_in_this_turn(state, settings)
     messages = strip_orchestration_messages(list(state.get("messages", [])))
     instruction, input_mode = _task_and_input_mode(state, messages, settings)
@@ -54,9 +59,19 @@ def read_input(
         input_mode=input_mode,
         available_tool_names=sorted(tool_names) if tool_names and not settings.tools_optional else None,
     )
+    if input_mode == "full" and can_go_on(state, settings):
+        messages = with_steps_before(
+            messages, state.get("messages", []), state["agent_id"], list(begun), settings.llm_config,
+        )
     if others:
         messages[-1].additional_kwargs[APP_NOTE] = others  # so that it supports nothing that the agent writes
     return RunInput(count, instruction, messages, _prompt(state, base_prompt, templates))
+
+
+def can_go_on(state: WorkflowState, settings: AgentSettings) -> bool:
+    """Whether the next message to this agent lets it go on after its limit of tool rounds: in its own chat, when it speaks
+    for itself. A plan and a workflow go their own way."""
+    return bool(state.get("agent_id")) and not state.get("waits_for") and not works_in_parts(settings.execution_mode)
 
 
 def _count_in_this_turn(state: WorkflowState, settings: AgentSettings) -> int:

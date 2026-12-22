@@ -19,7 +19,7 @@ others see of it in ``reporting``.
 """
 
 import functools
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Callable
@@ -46,9 +46,11 @@ from app.utils.logger import get_logger
 from app.utils.run_thread import thread_of_files
 from app.utils.tool_outcome import missing_notices, with_notices, without_try_again, writes_by_outcome
 
+from . import begun_actions
 from .agent_tools import AgentModel, AgentTools, BoundModel, load_agent_tools
 from .attempts import retries_in
 from .base_prompt import build_base_prompt
+from .cut_off import goes_on, is_unfinished, mark_unfinished, perhaps_done, steps_before
 from .documents import cleanup_document_resources, clear_scratchpad_only, notes_owner
 from .llm_setup import build_llm
 from .manuals import Manuals, manuals_of
@@ -76,7 +78,7 @@ from .reporting import (
     result_of,
 )
 from .reviewed_calls import AgentRun, is_rejected, not_run, once_it_has_acted, run_in_steps
-from .run_input import RunInput, read_input, request_of, with_whole_documents
+from .run_input import RunInput, can_go_on, read_input, request_of, with_whole_documents
 from .run_tools import approved_call, tool_caller, tools_for_run
 from .schema_utils import GuardApprovalRequired
 from .settings import AgentSettings, read_settings
@@ -116,6 +118,14 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             settings.template_ids, settings.node_name, available_tool_names=tool_names,
         )
 
+        conversation = state.get("messages", [])
+        begun: list[dict[str, Any]] = []
+        written_down: AbstractContextManager[None] = nullcontext()
+        if can_go_on(state, settings) and goes_on(conversation, state["agent_id"]):
+            thread_id = notes_owner(state)
+            begun = await begun_actions.of(thread_id)
+            written_down = begun_actions.written_down(thread_id, len(conversation))
+
         async def run_call(call: dict[str, Any], transcript: list[Any]) -> Any:
             given = read_input(state, settings, agent.prompt, templates or "", list(agent.bound.tool_map))
             with _material(agent, state, templates or "", given, transcript):
@@ -123,11 +133,11 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         with (
             once_it_has_acted(), memories_for(state.get("agent_id"), config.get("extra_skills") or ()),
-            agent_at_work(settings.node_name, settings.pii_guard_config),
+            agent_at_work(settings.node_name, settings.pii_guard_config), written_down,
         ):
             try:
                 return await run_in_steps(
-                    functools.partial(_work, agent, state, templates or ""), run_call, settings.node_name,
+                    functools.partial(_work, agent, state, templates or "", begun), run_call, settings.node_name,
                 )
             except GraphBubbleUp:  # it waits for a reviewer, and has said so
                 raise
@@ -197,7 +207,8 @@ async def _build(config: dict[str, Any]) -> _Agent:
 
 
 async def _work(
-    agent: _Agent, state: WorkflowState, templates: str, transcript: list[Any], queued: dict[str, Any] | None = None,
+    agent: _Agent, state: WorkflowState, templates: str, begun: list[dict[str, Any]], transcript: list[Any],
+    queued: dict[str, Any] | None = None,
 ) -> AgentRun:
     """Let the agent go on after ``transcript``, until it is done or needs a reviewer. Then it says so.
 
@@ -205,7 +216,7 @@ async def _work(
     a guard, and the agent other tools than whoever made the call: then it is asked about, or not made.
     """
     settings = agent.settings
-    given = read_input(state, settings, agent.prompt, templates, list(agent.bound.tool_map))
+    given = read_input(state, settings, agent.prompt, templates, list(agent.bound.tool_map), begun)
 
     # The steps of a plan are no loop of this agent: the supervisor and the graph limit them.
     if given.count >= settings.max_iterations and settings.graph_name not in steps_at_work(state):
@@ -253,7 +264,10 @@ async def _work_on(
     needs_tools = settings.execution_mode not in WITHOUT_TOOLS
     # Skills are no tools to work with: with only them, the agent would claim what it cannot do.
     if agent.tools.missing and needs_tools and not set(tools.tool_map) - {READ_SKILL} and not asked:
-        return {"result": no_tools_result([name for _, name in agent.tools.missing], transcript, given.count, settings)}
+        result = no_tools_result([name for _, name in agent.tools.missing], transcript, given.count, settings)
+        if steps_before(given.messages):
+            mark_unfinished(result["messages"], state["agent_id"], settings.llm_config, given.messages, failed=True)
+        return {"result": result}
 
     messages = given.messages
     if not needs_tools:
@@ -279,9 +293,10 @@ async def _work_on(
         publish_status=agent.reporter.status,
         deep_review=agent.tools.deep_review,
         in_app=state.get("channel_type") == IN_APP,
+        can_go_on=can_go_on(state, settings),
     )
 
-    paused = False
+    paused = bool(steps_before(given.messages))  # when it breaks off, the next turn goes on from them too
     try:
         if queued:
             paused = True
@@ -303,13 +318,14 @@ async def _work_on(
             agent, state, work, given.instruction, messages, said, status,
             transcript=transcript, count=given.count, started_at=started_at,
         )
-        paused = "waiting" in done
+        paused = "waiting" in done or is_unfinished(done["result"]["messages"])
         return done
     except GraphBubbleUp:  # a deep agent's tool asks a reviewer
         paused = True
         raise
     finally:
-        # While paused, the rest of the run still reads them. A suite of the simulator runs again with them.
+        # While paused, the rest of the run still reads them, and after a limit the next turn. A suite of the simulator runs
+        # again with them.
         if tools.document_ids and not paused and not settings.dry_run:
             if state.get("workflow_id") and not state.get("agent_id"):
                 clear_scratchpad_only(notes_owner(state))  # the run deletes them at its end
@@ -427,9 +443,16 @@ async def _judge_and_report(
             return {"transcript": said, "waiting": waiting}
         verdict = Verdict(satisfied, reason, judge_status)
 
+    if work.can_go_on:
+        text = said_by_agent(said[-1])
+        failed = status.startswith("failure") and (not text or is_failed_text(text))
+        mark_unfinished(said, state["agent_id"], settings.llm_config, messages, failed=failed)
+
     if writes_by_outcome(said)[1] and status.startswith("success"):
         status = OUTCOME_UNKNOWN  # also in the place of success:partial: nobody is to go on before it is checked
     done, unknown = writes_by_outcome(said, to_tell=True)
+    earlier = [] if is_unfinished(said) else perhaps_done(messages, said)  # no later turn is told of them, so the answer says it
+    unknown += earlier
     if done or unknown:
         # What reads JSON takes no other text. The feedback tells it.
         said = _tell_the_person(said, [] if settings.output_format == "json" else unknown)
@@ -448,6 +471,7 @@ async def _judge_and_report(
             msg.additional_kwargs["agent"] = settings.node_name
 
     feedback = await feedback_of(said, status, verdict, sorted(work.tool_map), settings)
+    feedback.outcome_unknown.extend(earlier)  # by it the chat shows the notices
     result = result_of(said, status, feedback, count, settings)
     await log_the_end(reporter, state, started_at)
     return {"result": result}

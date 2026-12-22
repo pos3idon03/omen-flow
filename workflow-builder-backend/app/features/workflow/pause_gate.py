@@ -61,6 +61,7 @@ _CHECKPOINTER = "__pregel_checkpointer"  # in the "configurable" of a step that 
 _GIVEN = "__pregel_resume_map"  # there too: the answers this run was started with, by pause
 _ANSWERED_STEP = "answered_step"  # our own, there too: the step of the outermost graph that this run answers
 
+_MOST_BEGUN = 50  # of ``begun_actions``
 _CUT_OFF = "cut_off"  # the mark of the note that ``end_questions`` adds
 
 DEFAULT_CHANNEL = "approvals_page"
@@ -604,7 +605,7 @@ def _documents_thread(thread_id: str) -> str:
 async def delete_state(thread_id: str) -> None:
     """Delete all that is stored for one conversation. Only for the holder of a thread that waits for nothing."""
     if checkpointer := await get_async_postgres_saver():
-        for stored in (thread_id, _documents_thread(thread_id)):
+        for stored in (thread_id, _documents_thread(thread_id), _begun_thread(thread_id)):
             await checkpointer.adelete_thread(stored)
 
 
@@ -616,6 +617,30 @@ async def documents_of(thread_id: str) -> list[str]:
 async def set_documents(thread_id: str, ids: list[str]) -> None:
     """See ``documents_of``. Kept for good: another process may go on with the run after a question."""
     await _write_state(_documents_thread(thread_id), _Documents, {"ids": ids}, "nothing")
+
+
+class _BegunActions(TypedDict):
+    actions: list[dict[str, Any]]
+
+
+def _begun_thread(thread_id: str) -> str:
+    return f"begun-{thread_id}"
+
+
+async def begun_actions(thread_id: str) -> list[dict[str, Any]]:
+    """The newest actions that turns of this conversation have begun, as ``add_begun_action`` was told of them."""
+    actions = (await state_of(_begun_thread(thread_id))).get("actions") or []
+    # A chat could have this id before it was kept for the app, with "actions" of its own.
+    return [a for a in actions if isinstance(a, dict) and isinstance(a.get("name"), str) and isinstance(a.get("at"), int)]
+
+
+async def add_begun_action(thread_id: str, at: int, name: str) -> None:
+    """Keep for good that the tool ``name`` begins now, in the turn that began with ``at`` messages in the conversation.
+
+    A turn that is stopped, or whose worker is killed, leaves nothing else of what it has done.
+    """
+    actions = [*await begun_actions(thread_id), {"at": at, "name": name}][-_MOST_BEGUN:]
+    await _write_state(_begun_thread(thread_id), _BegunActions, {"actions": actions}, "nothing")
 
 
 def plan_run_thread(run_id: str) -> str:

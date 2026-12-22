@@ -29,7 +29,7 @@ from app.utils.errors import ConversationNotFoundError, OwnerUnknownError, RunNo
 
 NOBODY = ""
 PLAN_THREAD = "deep-agent-exec-"  # + the id of the conversation
-_RECORDS = ("documents-", "plan-run-", "plan-pause-")  # threads on which the app keeps notes of its own
+_RECORDS = ("documents-", "begun-", "plan-run-", "plan-pause-")  # threads on which the app keeps notes of its own
 _SCHEDULED = re.compile(r"thread_[0-9a-f]{32}")  # the runs of users have shorter ids
 BOT_THREAD = "-bot-"  # in the id of the conversation of a sender with a bot, which no client may begin
 

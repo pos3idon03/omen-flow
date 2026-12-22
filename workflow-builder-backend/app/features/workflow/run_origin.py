@@ -21,9 +21,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.dal import pending_interrupt_dal, run_origin_dal, trigger_channel_dal
-from app.features.channels import channel_replier
+from app.features.channels import answer_sender, channel_replier
 from app.features.queue.redis_pool import redis_manager
-from app.features.workflow import pause_gate, thread_lock
+from app.features.workflow import answer_files, pause_gate, thread_lock
 from app.features.workflow.agent_text import NO_RESPONSE, last_agent_text
 from app.features.workflow.interrupt_notify import question_id, store_and_notify_trigger_interrupt
 from app.utils.errors import QuestionNotReadError, QuestionUnknownError
@@ -245,6 +245,8 @@ async def run_of_job_goes_on(job_id: str) -> bool:
     """
     if not job_id:
         return False
+    if await answer_sender.told_by(job_id):
+        return True
     try:
         origin = await run_origin_dal.get_of_job(job_id)
         if origin is None:
@@ -376,7 +378,7 @@ async def _tell_end(thread_id: str, texts: list[str], status: str | None) -> Non
     if origin is None:
         return
     if texts:
-        await _send(origin, texts)
+        await _send(origin, texts, has_files=status == "completed")
     else:
         logger.warning("Run ended, nothing to tell: thread=%s status=%s", thread_id, status)
 
@@ -394,6 +396,24 @@ def reply_of(result: dict[str, Any]) -> str:
     """What the sender gets of the result of a run. Empty when there was no reply."""
     response = result.get("agent_response", result.get("response")) or ""
     return "" if response == NO_RESPONSE else response
+
+
+async def send_result(
+    channel: dict[str, Any], channel_type: str, result: dict[str, Any], event_payload: dict[str, Any],
+) -> None:
+    """For the channel flow: tell the sender how a run ended, with the files of its answer."""
+    thread_id, text = result["thread_id"], reply_of(result)
+    await _send_with_files(channel, channel_type, text, event_payload, thread_id, result.get("workflow_id") or "")
+
+
+async def _send_with_files(
+    channel: dict[str, Any], channel_type: str, text: str, event_payload: dict[str, Any], thread_id: str, workflow_id: str,
+) -> bool:
+    chosen = await answer_files.choose(thread_id, workflow_id, text)
+    return await answer_sender.send_answer(
+        channel, channel_type, text, event_payload, chosen.files, thread_id,
+        held=chosen.held, note=chosen.note, job=this_job.get(),
+    )
 
 
 def _texts_of_end(human_input: str, result: dict[str, Any], state: dict[str, Any]) -> list[str]:
@@ -431,17 +451,22 @@ async def _channel_of(origin: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-async def _send(origin: dict[str, Any], texts: list[str]) -> None:
-    """Never raises, except when cancelled."""
+async def _send(origin: dict[str, Any], texts: list[str], *, has_files: bool = False) -> None:
+    """With ``has_files`` the last text is the answer, and its files follow. Never raises, except when cancelled."""
     sent = False
     try:
         channel = await _channel_of(origin)
         if channel is None:
             return
         for text in texts:
-            sent = await channel_replier.send_channel_message(
-                channel, origin["channel_type"], text, origin["event_payload"],
-            )
+            if has_files and text is texts[-1]:
+                sent = await _send_with_files(
+                    channel, origin["channel_type"], text, origin["event_payload"], origin["thread_id"], origin["workflow_id"],
+                )
+            else:
+                sent = await channel_replier.send_channel_message(
+                    channel, origin["channel_type"], text, origin["event_payload"],
+                )
             if not sent:
                 break
     except Exception as exc:

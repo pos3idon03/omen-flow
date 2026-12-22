@@ -18,7 +18,6 @@ from app.features.observability import activity_manager
 from app.features.tools.web_tools import limited_to
 from app.features.workflow.live_status import tell, tell_tool
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
-from app.utils.actions_begun import mark_action_begun
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import READ_ONLY_TOOLS
 from app.utils.tool_outcome import (
@@ -35,6 +34,7 @@ from app.utils.tool_outcome import (
     unknown_tool_answer,
 )
 
+from . import begun_actions
 from .reviewed_calls import arguments_digest, not_run, refuse
 from .schema_utils import GuardApprovalRequired, get_required_params
 
@@ -284,7 +284,7 @@ async def execute_single_tool(
             )
 
         if changes:
-            mark_action_begun(tool_name)
+            await begun_actions.begin(tool_name)
         with limited_to(tool_timeout, max_result_chars):
             result = await asyncio.wait_for(tool.ainvoke(tool_args), timeout=tool_timeout)
         elapsed = time.monotonic() - t0

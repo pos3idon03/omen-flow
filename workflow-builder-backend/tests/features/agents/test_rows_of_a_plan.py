@@ -23,6 +23,18 @@ WORKS = [{"type": "tool_call", "name": "search"}, {"type": "tool_result", "name"
 NOBODY = [{"type": "interrupt", "agent_id": "a-1", "thread_id": "t1", "notification_channel": "chat"}]
 REVIEWER = [{**NOBODY[0], "notification_channel": "slack", "resume_run_id": "r9"}]
 
+
+def file(name: str) -> dict:
+    return {
+        "original_name": name, "file_url": "", "file_type": "pdf", "mime_type": "application/pdf",
+        "storage_path": f"agent-outputs/deep-agent-exec-1/pdf/{name}",
+    }
+
+
+def brings(name: str, text: str, **more) -> list:
+    return [{"type": "done", "response": text, "attachments": [file(name)], **more}]
+
+
 # The cases of the file: what the model answers, and what the agents of the two steps send.
 PLANNINGS = {
     "a plan": MADE,
@@ -36,6 +48,8 @@ RUNS = {
     "a step that fails": [WORKS, [{"type": "error", "message": "The model did not answer."}]],
     "a step that asks the person": [WORKS, ends(ASKS)],
     "a step that waits for a reviewer": [WORKS, REVIEWER],
+    "steps that bring files": [brings("offer.pdf", "Made."), brings("half.pdf", "Half", unfinished="It was cut off.")],
+    "a question that brings a file": [brings("draft.pdf", ASKS)],
     "a plan that fails": [WORKS, NOBODY],
     "a plan that is stopped": [WORKS, None],
     "a plan that is lost": "lost",

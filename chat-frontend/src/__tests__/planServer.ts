@@ -55,17 +55,17 @@ type Row = Pick<DeepAgentMessage, 'role' | 'content' | 'message_type' | 'metadat
 /** What the server saves of the last of these events, before it tells it. It is held to plan_rows.json, as the backend is. */
 export function rowsAfter(kind: Run['kind'], run_id: string, events: DeepAgentSSEEvent[], origin?: string): Row[] {
   const event = events[events.length - 1];
-  const { type, step, message, questions, raw_output } = event;
+  const { type, step, message, questions, raw_output, attachments } = event;
   const agent_name = events.filter((e) => e.step === step && e.agent_name).pop()?.agent_name;
   const row = (role: string, content: unknown, message_type: string, metadata: object): Row[] =>
     [JSON.parse(JSON.stringify({ role, content: typeof content === 'string' ? content : JSON.stringify(content), message_type, metadata }))];
   if (type === 'plan') return row('assistant', event.plan, 'plan', { saves_approval: true, run_id, origin });
   if (type === 'clarification') return row('assistant', { message, questions }, 'message', { run_id });
   if (type === 'step_clarification') {
-    return event.waits_for_reviewer ? [] : row('assistant', { message, questions, step }, 'message', { step, agent_name, run_id });
+    return event.waits_for_reviewer ? [] : row('assistant', { message, questions, step }, 'message', { step, agent_name, run_id, attachments });
   }
-  if (type === 'step_done') return row('assistant', event.result, 'step_result', { step, agent_name, raw_output });
-  if (type === 'step_error') return row('system', `Step ${step} error: ${event.content}`, 'step_result', { step, error: true });
+  if (type === 'step_done') return row('assistant', event.result, 'step_result', { step, agent_name, raw_output, attachments });
+  if (type === 'step_error') return row('system', `Step ${step} error: ${event.content}`, 'step_result', { step, error: true, attachments });
   if (kind === 'planning') {
     if (type === 'error') return row('system', event.content, 'message', { type: 'plan_error', run_id });
     if (type === 'terminated') return row('system', message, 'message', { type: 'plan_stopped', run_id });

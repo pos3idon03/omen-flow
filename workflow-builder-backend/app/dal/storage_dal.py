@@ -223,13 +223,10 @@ def _ascii(text: str) -> str:
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
 
-def _build_storage_path(original_name: str, folder: str = "") -> str:
-    """A path of its own for every file: ``<folder>/<random>_<name>``, in letters that the storage takes.
+def stored_name(original_name: str) -> str:
+    """The name that a file gets in its path, after the random part, in letters that the storage takes.
 
     Supabase takes only plain ones. A folder of this server takes those of every alphabet.
-
-    The folder says whose the file is (see ``shared_files.whose``). What a run makes
-    goes into the one of its conversation, whichever tool made it.
     """
     try:
         # A Mac writes an accent as a letter of its own, which would be lost below.
@@ -239,11 +236,19 @@ def _build_storage_path(original_name: str, folder: str = "") -> str:
     if not keeps_files_itself():
         stem, ext = _ascii(stem), _ascii(ext)
     name = re.sub(r"[^\w.-]", "_", (stem.strip("_.-") or "file") + ext)
+    return fit(name, MAX_FILENAME_LENGTH - len(f"{uuid.uuid4().hex}_"))
+
+
+def _build_storage_path(original_name: str, folder: str = "") -> str:
+    """A path of its own for every file: ``<folder>/<random>_<name>``.
+
+    The folder says whose the file is (see ``shared_files.whose``). What a run makes
+    goes into the one of its conversation, whichever tool made it.
+    """
     first, _, rest = folder.partition("/")
     if first == MADE_BY_RUNS:
         folder = "/".join(part for part in (first, path_part(thread_of_files()), rest) if part)
-    start = f"{uuid.uuid4().hex}_"
-    unique_name = start + fit(name, MAX_FILENAME_LENGTH - len(start))
+    unique_name = f"{uuid.uuid4().hex}_{stored_name(original_name)}"
     return f"{folder}/{unique_name}" if folder else unique_name
 
 
@@ -377,6 +382,13 @@ async def download_file(path: str) -> bytes:
     if keeps_files_itself():
         return await local_files.read(path)
     return await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).download(path))
+
+
+async def size_of(path: str) -> int:
+    """The bytes that a stored file has, without reading them. Raises when there is none."""
+    if keeps_files_itself():
+        return await local_files.size_of(path)
+    return int((await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).info(path)))["size"])
 
 
 def pages_path(path: str) -> str:

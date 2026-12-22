@@ -665,15 +665,16 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent, id?: string): void {
 
     case 'step_done':
     case 'step_error': {
+      const { attachments } = event;
       const isError = event.type === 'step_error';
       const change = { streamingContent: '', activeStep: null };
       if (isKnownStep(event.step)) useDeepAgentStore.setState(change);
       else if (isError) {
         const content = `Step ${event.step} error: ${toStr(event.content) || 'Unknown error'}`;
-        add(newMessage('system', 'step_result', content, { metadata: { step: event.step, error: true } }), change);
+        add(newMessage('system', 'step_result', content, { metadata: { step: event.step, error: true, attachments } }), change);
       } else {
         add(newMessage('assistant', 'step_result', toStr(event.result), {
-          rawOutput: event.raw_output, metadata: { step: event.step, ...(event.went_idle ? { went_idle: true } : {}) },
+          rawOutput: event.raw_output, metadata: { step: event.step, ...(event.went_idle ? { went_idle: true } : {}), attachments },
         }), change);
       }
       break;
@@ -686,7 +687,8 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent, id?: string): void {
       if (last?.messageType === 'step_clarification') useDeepAgentStore.setState(change);
       else {
         add(newMessage('assistant', 'step_clarification', content, {
-          questions: toQuestions(event.questions), rawOutput: event.raw_output, metadata: { step: event.step, agent_name: event.agent_name },
+          questions: toQuestions(event.questions), rawOutput: event.raw_output,
+          metadata: { step: event.step, agent_name: event.agent_name, attachments: event.attachments },
         }), change);
       }
       break;

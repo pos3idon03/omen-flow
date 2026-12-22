@@ -12,7 +12,6 @@ from app.features.auth.context import AuthContext
 from app.features.channels import channel_replier
 from app.features.decisions.decision_service import DecisionFailedError, NoDecisionModelError
 from app.features.workflow import run_origin, workflow_executor
-from app.features.workflow.agent_text import NOTHING_TO_SHOW
 from app.features.workflow.workflows_liaison_internal import (
     fetch_candidate_workflows,
     liaison_result_to_matches,
@@ -194,9 +193,7 @@ async def _execute_selected(
     else:
         if has_origin:
             await run_origin.clear_origin(thread_id)
-        await channel_replier.send_channel_message(
-            channel, channel_type, run_origin.reply_of(result) or NOTHING_TO_SHOW, event_payload,
-        )
+        await run_origin.send_result(channel, channel_type, {**result, "thread_id": thread_id}, event_payload)
     return {
         "workflow_id": workflow_id,
         "response": result.get("response", ""),

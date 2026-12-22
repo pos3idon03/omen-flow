@@ -19,6 +19,7 @@ RESPONSE_URL_PREFIX = "https://hooks.slack.com/"
 MAX_TEXT_LENGTH = 3500
 SIGNATURE_MAX_AGE_SECONDS = 300
 _HTTP_TIMEOUT = 10.0
+_UPLOAD_TIMEOUT = 120.0
 
 
 # Local codes, plus the ok:false codes Slack uses for its own outages and rate limits.
@@ -56,11 +57,12 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False)
 
 
-async def _send(url: str, *, token: str | None, payload: dict) -> httpx.Response:
+async def _send(url: str, *, token: str | None, timeout: float = _HTTP_TIMEOUT, **body) -> httpx.Response:
+    """``body`` is ``json``, ``data`` for a form, or ``content``, as httpx names them."""
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         async with _client() as client:
-            resp = await client.post(url, json=payload, headers=headers)
+            resp = await client.post(url, headers=headers, timeout=timeout, **body)
     except httpx.TimeoutException:
         raise SlackError("timeout") from None
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
@@ -73,8 +75,8 @@ async def _send(url: str, *, token: str | None, payload: dict) -> httpx.Response
     return resp
 
 
-async def _api_call(token: str, method: str, payload: dict) -> dict:
-    resp = await _send(f"{get_slack_api_url()}/{method}", token=token, payload=payload)
+async def _api_call(token: str, method: str, payload: dict, *, as_form: bool = False) -> dict:
+    resp = await _send(f"{get_slack_api_url()}/{method}", token=token, **{"data" if as_form else "json": payload})
     try:
         body = resp.json()
     except ValueError:
@@ -158,20 +160,46 @@ async def post_message(
         await _api_call(bot_token, "chat.postMessage", payload)
 
 
+async def upload_file(bot_token: str, channel: str, name: str, data: bytes, *, thread_ts: str) -> None:
+    """Show a file in a thread. The bot needs the scope ``files:write``: ``missing_scope`` without it.
+
+    https://docs.slack.dev/messaging/working-with-files
+    """
+    if not data:
+        raise SlackError("empty_file")
+    # This method takes no JSON.
+    place = await _api_call(
+        bot_token, "files.getUploadURLExternal", {"filename": name, "length": len(data)}, as_form=True,
+    )
+    url, file_id = place.get("upload_url"), place.get("file_id")
+    if not _is_slack_url(url) or not isinstance(file_id, str):
+        raise SlackError("invalid_upload_url")
+    await _send(url, token=None, timeout=_UPLOAD_TIMEOUT, content=data)
+    await _api_call(bot_token, "files.completeUploadExternal", {
+        "files": [{"id": file_id, "title": name}], "channel_id": channel, "thread_ts": thread_ts,
+    })
+
+
 def _is_slack_response_url(url: str) -> bool:
+    """Whether Slack takes an answer to a click there."""
+    if not _is_slack_url(url):
+        return False
+    return bool(get_env("SLACK_API_URL")) or url.startswith(RESPONSE_URL_PREFIX)
+
+
+def _is_slack_url(url: object) -> bool:
+    """Whether this address, which came from outside, is one of Slack's."""
     if not isinstance(url, str):
         return False
     if any(c in url for c in "\\@\r\n\t ") or any(ord(c) < 32 for c in url):
         return False
     if get_env("SLACK_API_URL"):  # a stand-in for Slack answers under its own address only
         return url.startswith(f"{get_slack_api_url()}/")
-    if not url.startswith(RESPONSE_URL_PREFIX):
-        return False
     try:
         parts = urlsplit(url)
         return (
             parts.scheme == "https"
-            and parts.hostname == "hooks.slack.com"
+            and (parts.hostname or "").endswith(".slack.com")
             and parts.port in (None, 443)
         )
     except ValueError:
@@ -192,7 +220,7 @@ async def post_response(
         payload = {"text": part}
         if replace_original and index == 0:
             payload["replace_original"] = "true"
-        await _send(response_url, token=None, payload=payload)
+        await _send(response_url, token=None, json=payload)
 
 
 def verify_signature(
