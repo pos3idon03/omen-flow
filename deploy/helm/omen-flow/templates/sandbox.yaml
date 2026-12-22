@@ -34,6 +34,11 @@ spec:
         - name: sandbox-service
           image: {{ include "omen.image" (dict "root" $ "name" "sandbox-service") }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # At its start it removes the sandboxes that it left: it waits for the daemon first.
+          command:
+            - sh
+            - -c
+            - 'until python -c "import docker; docker.from_env().ping()" 2>/dev/null; do sleep 1; done; exec python main.py'
           env:
             - name: HOME
               value: /tmp
@@ -96,7 +101,9 @@ spec:
             {{- toYaml .Values.sandbox.resources | nindent 12 }}
         - name: dind
           image: {{ .Values.sandbox.dindImage }}
+          # "dockerd" first: given only flags, the image adds a TCP port without TLS.
           args:
+            - dockerd
             - --host=unix:///var/run/dind/docker.sock
             - --group=0
           env:
