@@ -20,6 +20,7 @@ from app.utils.logger import get_logger
 from .adaptive_planner import build_plan_context, maybe_plan
 from .base_prompt import with_section
 from .context import for_deep_agent
+from .cut_off import steps_before
 from .manuals import Manuals
 from .reviewed_tool import Reviews
 from .schema_utils import GuardApprovalRequired
@@ -69,6 +70,7 @@ class AgentWork:
     publish_status: Callable
     deep_review: Callable
     in_app: bool = False  # started by a signed-in user in our own app
+    can_go_on: bool = False  # after its limit of tool rounds, with the next message of its chat
 
 
 @dataclass(frozen=True)
@@ -101,7 +103,7 @@ async def with_solo_prompt(messages: list[Any], work: AgentWork, first: FirstAtt
     """These messages after the prompt of a solo agent, with a plan in it when the task is complex."""
     settings = work.settings
     steps: list[str] | None = None
-    if work.tool_map and not settings.is_image_model and not first.transcript and not settings.tools_optional:
+    if work.tool_map and not settings.is_image_model and not first.transcript and not settings.tools_optional and not steps_before(messages):
         try:
             steps = await maybe_plan(
                 user_message=first.request_text,
@@ -259,6 +261,7 @@ async def _solo(messages: list[Any], work: AgentWork, first: FirstAttempt | None
         max_llm_retries=work.settings.max_llm_retries,
         fallbacks=work.fallbacks,
         manuals=work.manuals,
+        can_go_on=work.can_go_on and work.settings.output_format != "json",  # what reads JSON takes no offer
         **only_first,
     )
 

@@ -181,9 +181,10 @@ async def test_it_is_told_which_tools_it_has_and_goes_on(work, team, mode, confi
 
 @each_vendor
 async def test_an_agent_that_keeps_calling_unknown_tools_goes_on_until_its_limit(work, team, config):  # noqa: F811
-    team.says(*[asks(call(f"rocket_{n}", f"c{n}")) for n in range(40)])
-    await work("solo", config, max_tool_rounds=2)
-    assert team.ran == [] and len(team.model.seen) == 3, "one call for each round, and the first"
+    team.says(*[asks(call(f"rocket_{n}", f"c{n}")) for n in range(3)], "I could not.")
+    result = await work("solo", config, max_tool_rounds=2)
+    assert team.ran == [] and len(team.model.seen) == 4, "one call for each round, the first, and one for the last answer"
+    assert result["messages"][-1].content == "I could not."
     assert all(f"'rocket_{n}' not found" in str(team.model.seen[-1]) for n in range(2))
 
 

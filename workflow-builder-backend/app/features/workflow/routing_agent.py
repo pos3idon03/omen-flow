@@ -19,9 +19,10 @@ from app.features.agents.general_agent import GENERAL_AGENT_ID
 from app.features.approvals.approval_formatter import TOOL_FAILURE
 from app.features.auth import owner_rights, ownership
 from app.features.workflow import (
-    agent_tester, channel_liaison_flow, pause_gate, run_origin, sender_answers, thread_lock, workflow_executor,
+    agent_history, agent_tester, answer_files, channel_liaison_flow, made_files, pause_gate, run_origin, sender_answers, thread_lock,
+    workflow_executor,
 )
-from app.features.workflow.agent_text import CUT_OFF, NO_ANSWER, NOTHING_TO_SHOW
+from app.features.workflow.agent_text import CUT_OFF, NO_ANSWER
 from app.features.workflow.channel_liaison_flow import (
     handle_pending_selection,
     propose_route_and_persist,
@@ -31,7 +32,7 @@ from app.features.workflow.channel_liaison_flow import (
 )
 from app.features.workflow.interrupt_notify import ask, show_action, store_and_notify_trigger_interrupt
 from app.features.workflow.workflows_liaison_internal import needs_attachment_summary
-from app.features.channels import channel_replier, pairing, telegram_mention
+from app.features.channels import answer_sender, channel_replier, pairing, telegram_mention
 from app.utils.actions_begun import sentence_for_channel
 from app.utils.answer_words import is_bare
 from app.utils.config import get_llm_idle_seconds
@@ -215,10 +216,21 @@ async def _answer_with_general_assistant(
     Without an answer (an error, a run that went idle) the sender reads ``ASSISTANT_FAILED_MESSAGE``.
     A question, an approval or a failed tool is closed, so that the next message is answered: nobody can answer it here.
     The sender reads that it needs the app, not to try again, which would only ask again. A failed tool may work later.
-    The log holds only the kind of error.
+    The files that it has made follow, also after a run that did not end well. The log holds only the kind of error.
     """
-    async def tell(text: str) -> None:
-        await channel_replier.send_channel_message(channel, channel_type, text, event_payload)
+    thread_id = channel_thread_id(channel["id"], sender_key)
+
+    async def tell(text: str, files: list[dict[str, Any]] | None = None) -> None:
+        chosen = await answer_files.choose_for_agent(GENERAL_AGENT_ID, thread_id, text, files or [])
+        await answer_sender.send_answer(
+            channel, channel_type, text, event_payload, chosen.files, thread_id,
+            held=chosen.held, note=chosen.note, job=run_origin.this_job.get(),
+        )
+
+    async def made_now() -> list[dict[str, Any]]:
+        """What the chat has kept of a run without an answer. It may have failed before its message was there."""
+        made = await agent_history.files_of_turn(thread_id, GENERAL_AGENT_ID)
+        return [file for file in made if file.get("storage_path") not in before]
 
     owner = channel.get("user_id")  # nobody for a shared bot
     # Only the owner reaches a personal bot: ``pairing.may_write`` lets nobody else write to it.
@@ -227,13 +239,13 @@ async def _answer_with_general_assistant(
         await tell(NO_WORKFLOW_MESSAGE)
         return {"status": "no_workflows", "matched": []}
 
-    thread_id = channel_thread_id(channel["id"], sender_key)
     await ownership.record(thread_id, owner)
     if await ownership.owner_of(thread_id) != (owner or ownership.NOBODY):
         # Not the conversation of this bot: nothing of it is shown or continued.
         logger.warning("General Assistant not run, its conversation has another owner: channel=%s", channel["id"])
         await tell(ASSISTANT_FAILED_MESSAGE)
         return {"status": "general_assistant_failed", "matched": []}
+    before = {file.get("storage_path") for file in await agent_history.files_of_turn(thread_id, GENERAL_AGENT_ID)}
     last: dict[str, Any] = {}  # the event that ended the run
     try:
         async with aclosing(agent_tester.run_standalone_agent_stream(
@@ -262,14 +274,14 @@ async def _answer_with_general_assistant(
         return {"status": "general_assistant_busy", "matched": []}
     if kind == "done" and unfinished != NO_ANSWER:
         note = CUT_OFF_NOTE if unfinished == CUT_OFF else unfinished
-        await tell("\n\n".join(text for text in (last.get("response", ""), note) if text))
+        await tell("\n\n".join(text for text in (last.get("response", ""), note) if text), last.get("attachments"))
         return {"status": "general_assistant", "matched": []}
     if kind == "interrupt":
         await _close_question(thread_id)
-        await tell(_INTERRUPT_MESSAGES.get(last.get("interrupt_type"), QUESTION_MESSAGE))
+        await tell(_INTERRUPT_MESSAGES.get(last.get("interrupt_type"), QUESTION_MESSAGE), await made_now())
         return {"status": "general_assistant_interrupted", "matched": []}
     logger.warning("General Assistant gave no answer: channel=%s end=%s", channel["id"], kind or "none")
-    await tell(ASSISTANT_FAILED_MESSAGE)
+    await tell(ASSISTANT_FAILED_MESSAGE, await made_now())
     return {"status": "general_assistant_failed", "matched": []}
 
 
@@ -284,9 +296,10 @@ def channel_thread_id(channel_id: str, sender_key: str) -> str:
 
 
 async def _close_question(thread_id: str) -> None:
-    """Let the conversation wait for no answer: nobody on a channel can give it."""
+    """Let the conversation wait for no answer: nobody on a channel can give it. Its chat keeps the files made before."""
     try:
         async with thread_lock.hold(thread_id):
+            await made_files.keep(GENERAL_AGENT_ID, thread_id, await made_files.before_the_question(thread_id))
             await pause_gate.end_questions(thread_id)
     except Exception as exc:
         logger.error("Question of the General Assistant not closed: thread=%s error=%s", thread_id, type(exc).__name__)
@@ -463,9 +476,7 @@ async def _resume_interrupt(
         )
     else:
         await run_origin.clear_origin(thread_id)
-        await channel_replier.send_channel_message(
-            channel, channel_type, run_origin.reply_of(result) or NOTHING_TO_SHOW, event_payload,
-        )
+        await run_origin.send_result(channel, channel_type, {**result, "thread_id": thread_id}, event_payload)
 
     await _create_log(
         channel_id, channel_type, message, sender_info,

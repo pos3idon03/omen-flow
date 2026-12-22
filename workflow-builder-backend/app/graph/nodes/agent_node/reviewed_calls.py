@@ -22,11 +22,13 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from app.utils.actions_begun import actions_begun, cut_off, cut_off_in_run, mark_action_begun
+from app.utils.actions_begun import actions_begun, cut_off, cut_off_in_run
 from app.utils.answer_words import approves, clearly_rejects
 from app.utils.errors import ApprovalOutOfDateError
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import OUTCOME
+
+from . import begun_actions
 
 logger = get_logger(__name__)
 
@@ -138,7 +140,7 @@ async def answer_call(
         logger.error("Guarded call differs from its approval, not run: tool=%s agent=%s", name, ask.get("node"))
         return not_run(call, f"'{name}' is not the action that was approved, so it was not run."), "guard_mismatch"
     logger.info("Guarded call approved: tool=%s agent=%s", name, ask.get("node"))
-    mark_action_begun(name)
+    await begun_actions.begin(name)
     return await run_call(call), "guard_approved"
 
 

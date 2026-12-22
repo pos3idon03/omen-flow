@@ -291,12 +291,21 @@ def _catalog_costs(
 
 def output_limit(vendor: str, model: str) -> int | None:
     """The most tokens that this model can give in one answer at this vendor, or None when LiteLLM's catalog does not say."""
+    return _limit(vendor, model, "max_output_tokens")
+
+
+def input_limit(vendor: str, model: str) -> int | None:
+    """The most tokens that this model can read at once, known as in ``output_limit``."""
+    return _limit(vendor, model, "max_input_tokens")
+
+
+def _limit(vendor: str, model: str, kind: str) -> int | None:
     vendor = vendor.lower()
     model = model.lower().removeprefix(f"{vendor}/")
     catalog = _catalog()
     for key in (*(f"{name}/{model}" for name in _names_of(vendor)), model):
         entry = catalog.get(key, {})
-        if _is_of_vendor(entry, vendor) and isinstance(limit := entry.get("max_output_tokens"), int) and limit > 0:
+        if _is_of_vendor(entry, vendor) and isinstance(limit := entry.get(kind), int) and limit > 0:
             return limit
     return None
 

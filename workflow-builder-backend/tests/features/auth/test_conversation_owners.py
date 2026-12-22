@@ -159,7 +159,7 @@ async def test_an_admin_who_writes_in_a_conversation_does_not_take_it(client, fa
     assert owners(fake_db) == {"t-1": "ann"}
 
 
-@pytest.mark.parametrize("thread", ["documents-t-1", "plan-run-r1", "plan-pause-x", f"deep-agent-exec-{CONV}"])
+@pytest.mark.parametrize("thread", ["documents-t-1", "begun-t-1", "plan-run-r1", "plan-pause-x", f"deep-agent-exec-{CONV}"])
 async def test_records_of_the_app_are_no_conversations(client, fake_db, fake_redis, began, as_role, thread):
     as_role("Builder", "bob")
     response = await client.post("/runs/start", json={"workflow_id": WF, "message": "hi", "thread_id": thread})

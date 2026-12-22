@@ -70,6 +70,11 @@ async def find(path: str) -> Path:
     return await asyncio.to_thread(_file, path)
 
 
+async def size_of(path: str) -> int:
+    """The bytes that a file has. ``FileNotFoundError`` when there is none."""
+    return await asyncio.to_thread(lambda: _file(path).stat().st_size)
+
+
 async def delete(path: str) -> None:
     """Remove a file. It is no error when there is none."""
     await asyncio.to_thread(lambda: _full(path).unlink(missing_ok=True))

@@ -574,11 +574,40 @@ async def _update_conversation_status(
         )
 
 
+def _with_files(files: list[dict[str, Any]]) -> dict[str, Any]:
+    """The files of a step, as its event and its message have them. Nothing when there are none."""
+    return {"attachments": files} if files else {}
+
+
+async def _bring(
+    run: _Execution, step_num: int, event: dict[str, Any], files: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """This end of a step with the files that it has made. ``run.went`` keeps them for its message."""
+    run.went.files = await _without_those_shown(run.conversation_id, step_num, files)
+    return {**event, **_with_files(run.went.files)}
+
+
+async def _without_those_shown(
+    conversation_id: str, step_num: int, files: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """The files that no message of this step has already, as that of the question it asked. All when nobody can tell."""
+    if not files:
+        return []
+    try:
+        rows = [row.get("metadata") or {} for row in await deep_agent_conversation_dal.list_messages(conversation_id)]
+    except Exception as exc:
+        logger.warning("Messages of a plan not read: error=%s", type(exc).__name__)
+        return files
+    shown = {f.get("storage_path") for meta in rows if meta.get("step") == step_num for f in meta.get("attachments") or []}
+    return [file for file in files if file.get("storage_path") not in shown]
+
+
 async def _persist_step_result(
     run_id: str, conversation_id: str, step_num: int, agent_name: str, went: _Went,
 ) -> None:
-    """Persist how a step of the plan went. A question names the run that asks it: the answer is for that one."""
-    clarification = went.clarification
+    """Persist how a step of the plan went, with the files that it has made. A question names the run that asks it: the
+    answer is for that one."""
+    clarification, files = went.clarification, _with_files(went.files)
     if clarification:
         await _persist_message(
             conversation_id,
@@ -589,7 +618,7 @@ async def _persist_step_result(
                 "step": step_num,
             }),
             message_type="message",
-            metadata={"step": step_num, "agent_name": agent_name, "run_id": run_id},
+            metadata={"step": step_num, "agent_name": agent_name, "run_id": run_id, **files},
         )
         return
 
@@ -600,7 +629,7 @@ async def _persist_step_result(
             role="system",
             content=f"Step {step_num} error: {went.told}",
             message_type="step_result",
-            metadata={"step": step_num, "error": True},
+            metadata={"step": step_num, "error": True, **files},
         )
     else:
         truncated_raw = raw_result[:_RAW_OUTPUT_MAX_CHARS]
@@ -613,6 +642,7 @@ async def _persist_step_result(
                 "step": step_num,
                 "agent_name": agent_name,
                 "raw_output": truncated_raw,
+                **files,
             },
         )
 
@@ -897,6 +927,7 @@ class _Went:
     clarification: dict[str, Any] | None = None  # what it asks the user
     waiting: bool = False  # for a reviewer
     failed: str | None = None  # why the plan cannot go on
+    files: list[dict[str, Any]] = field(default_factory=list)  # that it has made, for the person
 
     def for_the_next(self, step_num: int, agent_name: str) -> str:
         """What the steps after it are told. What its agent said can hold text from anywhere, so it is no instruction."""
@@ -976,12 +1007,15 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
 
     The events are ``step_start``, those of the tools, and at last ``step_done``,
     ``step_clarification`` if the agent asks the user something, or ``step_error``.
+    These have in ``attachments`` the files that the step has made, if any. Those of a
+    step that waits for a reviewer come with its end.
 
     A step is stopped when its agent does nothing for ``_step_idle_seconds``. Then it is
     done with what the agent has said so far, or failed if that is not much. A step
     that failed has no ``step_done``, whatever its agent had said.
     """
     from app.features.agents import waiting_steps
+    from app.features.workflow import agent_history
     from app.features.workflow.agent_tester import run_standalone_agent_stream
 
     step_num = step.get("step_number", 0)
@@ -1010,6 +1044,8 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     question: dict[str, Any] | None = None
     may_wait = False
     error: str | None = None
+    thread_id = ""
+    files: list[dict[str, Any]] = []
 
     step_span_ctx = (
         run.tracer.start_as_current_span(
@@ -1046,7 +1082,9 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
             )) as events:
                 async for event in events:
                     event_type = event.get("type", "")
-                    if event_type == "chunk":
+                    if event_type == "thread_id":
+                        thread_id = event["thread_id"]
+                    elif event_type == "chunk":
                         step_text_parts.append(event.get("content", ""))
                     elif event_type == "thinking":
                         thinking_parts.append(event.get("content", ""))
@@ -1062,6 +1100,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                     elif event_type == "done":
                         done_response, unfinished = event.get("response", ""), event.get("unfinished")
                         run.acted = event.get("acted") or []  # without those that were refused
+                        files = event.get("attachments") or []
                     elif event_type == "interrupt":
                         question = event
                     elif event_type == "error":
@@ -1083,41 +1122,31 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
         run.went.failed = await waiting_steps.begin_waiting(waits_for, question)
         run.went.waiting = not run.went.failed
         return
-    if error:
-        yield {"type": "step_error", "step": step_num, "content": error}
-    if may_wait:
-        run.went.failed = waiting_steps.NOT_KNOWN
-        return
-    if went_idle or error:
+    if thread_id and (error or went_idle):  # no event has them then, but its chat, which is new for each step
+        files = await agent_history.files_of_turn(thread_id, agent_id)
+    if (error or went_idle) and not may_wait:
         # The plan goes on. The agent may have asked all the same, just before it was cut off.
         await waiting_steps.close_questions(run.run_id, "plan_went_on", waiting_steps.WENT_ON)
 
     said = "".join(step_text_parts) or "\n\n".join(finished_parts) or "".join(thinking_parts)
     if error:
-        run.went = _Went(said, error=error)
-        return
-
-    if went_idle:
-        if len(said) > _PARTIAL_OUTPUT_THRESHOLD:
-            note = f"(Step stopped: no progress for {idle:g}s — partial output shown)\n\n{said}"
-            run.went = _Went(said, note)
-            yield {
-                "type": "step_done",
-                "step": step_num,
-                "result": note,
-                "raw_output": said,
-                "went_idle": True,
-            }
-            return
-
+        run.went = _Went(said, error=error, failed=waiting_steps.NOT_KNOWN if may_wait else None)
+        event = {"type": "step_error", "step": step_num, "content": error}
+    elif went_idle and len(said) > _PARTIAL_OUTPUT_THRESHOLD:
+        note = f"(Step stopped: no progress for {idle:g}s — partial output shown)\n\n{said}"
+        run.went = _Went(said, note)
+        event = {"type": "step_done", "step": step_num, "result": note, "raw_output": said, "went_idle": True}
+    elif went_idle:
         run.went = _Went(
             said, error=f"Step stopped: no progress for {idle:g}s.", partial=f" Partial output: {said}" if said else "",
         )
-        yield {"type": "step_error", "step": step_num, "content": run.went.told}
-        return
-
-    raw_result = "".join(step_text_parts) or ("" if is_no_answer(done_response) else done_response) or "".join(thinking_parts)
-    yield await _report_step(run, step, raw_result, tools_were_called, unfinished)
+        event = {"type": "step_error", "step": step_num, "content": run.went.told}
+    else:
+        raw_result = (
+            "".join(step_text_parts) or ("" if is_no_answer(done_response) else done_response) or "".join(thinking_parts)
+        )
+        event = await _report_step(run, step, raw_result, tools_were_called, unfinished)
+    yield await _bring(run, step_num, event, files)
 
 
 async def _report_step(
@@ -1324,6 +1353,15 @@ async def _publish_all(run_id: str, events: AsyncGenerator[dict[str, Any], None]
             return
 
 
+async def _files_after_the_answer(run_id: str) -> list[dict[str, Any]]:
+    """The files of the step that a reviewer has let finish. Its chat has them, and the last event of the run names it."""
+    from app.features.workflow import agent_history
+    from app.features.workflow.run_event_stream import get_run_status
+
+    waits = (((await get_run_status(run_id)) or {}).get("last_event") or {}).get("waits_for_reviewer")
+    return await agent_history.files_of_turn(waits["thread_id"], waits["agent_id"]) if waits else []
+
+
 async def _run_step_to_stream(run: _Execution, step: dict[str, Any]) -> None:
     """``_run_step`` on the Redis Stream of the run.
 
@@ -1341,7 +1379,9 @@ async def _run_step_to_stream(run: _Execution, step: dict[str, Any]) -> None:
         raise RunStoppedError()
     step_num = step.get("step_number", 0)
     if run.step_response is not None and step_num == run.start_from_step:
-        await publish_event(run.run_id, await _report_step(run, step, run.step_response, True, run.step_error))
+        files = await _files_after_the_answer(run.run_id)
+        event = await _report_step(run, step, run.step_response, True, run.step_error)
+        await publish_event(run.run_id, await _bring(run, step_num, event, files))
         return
     await pause_gate.set_open_step(run.run_id, step_num)
     await _publish_all(run.run_id, _run_step(run, step))

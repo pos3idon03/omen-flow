@@ -120,7 +120,9 @@ async def invoke_model(
         return reply
     if isinstance(failures[0], (MalformedFunctionCallError, _NoText)):
         raise failures[0]
-    raise next((failure for failure in reversed(failures) if not isinstance(failure, IndexError)), failures[-1])
+    last = next((failure for failure in reversed(failures) if not isinstance(failure, IndexError)), failures[-1])
+    last.all_failures = failures  # for ``cut_off.may_be_too_long``
+    raise last
 
 
 async def _first_answer(

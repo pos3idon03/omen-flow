@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
@@ -51,6 +52,19 @@ SENDER = "D7:1.1:U9"
 REVIEWER, ASKER = "approvals_page", "chat"
 
 
+def works(files: list[dict], agent: str, says: str) -> list:
+    """The messages of a step whose tools have made links to these files."""
+    if not files:
+        return [AIMessage(content=says)]
+    calls = [{"name": "get_document_download_link", "args": {}, "id": f"{agent}-{n}"} for n, _ in enumerate(files)]
+    answers = [
+        ToolMessage(name=c["name"], tool_call_id=c["id"], content=f"[{f['original_name']}]({f['file_url']})")
+        for c, f in zip(calls, files)
+    ]
+    tag = {"agent": agent}
+    return [AIMessage(content="", tool_calls=calls, additional_kwargs=tag), *answers, AIMessage(content=says, additional_kwargs=tag)]
+
+
 class Steps:
     """A real graph that asks once per entry of ``plan``, each time on that channel, and then writes ``reply``."""
 
@@ -58,13 +72,22 @@ class Steps:
         self.plan: list[str] = [REVIEWER]
         self.kind = "input"  # of every question
         self.reply = "Memo ready"
+        self.ends: list[str] = []  # the "actions" of the step that writes
+        self.says_first = "Draft ready"  # the step before the questions
+        self.writer = ""  # who puts together the answer after the steps, when it is not the last of these
+        self.sums_up = "The report is ready."
         self.fails = self.fails_early = False
         # Awaited as the step that asks begins, once it has its answer, and before the reply is written.
         self.begins = self.acts = self.writes = None
+        # The files that the thread has from the step before the questions, and from the one that writes.
+        self.makes_first, self.makes = None, lambda thread_id: []
         self.answers: list = []
         self.compiled = self._compile()
 
     def _compile(self):
+        async def first(state, config: RunnableConfig):
+            return {"messages": works(self.makes_first(config["configurable"]["thread_id"]), "first", self.says_first)}
+
         async def ask(state):
             if self.begins:
                 await self.begins()
@@ -84,21 +107,28 @@ class Steps:
             self.answers.append(got)
             return {"actions": [str(number)]}
 
-        async def write(state):
+        async def write(state, config: RunnableConfig):
             if self.writes:
                 await self.writes()
-            return {"messages": [AIMessage(content=self.reply)]}
+            made = self.makes(config["configurable"]["thread_id"])
+            return {"messages": works(made, "write", self.reply), "actions": self.ends}
 
         async def judge(state):
-            return {"messages": [AIMessage(content="[Evaluation] Step 1 passed.")]}
+            return {"messages": [AIMessage(content="[Evaluation] Step 1 passed.", additional_kwargs={"agent": "_evaluator"})]}
 
         builder = StateGraph(WorkflowState)
-        for name, step in (("ask", ask), ("write", write), ("_evaluator", judge)):
+        for name, step in (("first", first), ("ask", ask), ("write", write), ("_evaluator", judge)):
             builder.add_node(name, step)
-        builder.add_edge(START, "ask")
+        builder.add_conditional_edges(START, lambda s: "first" if self.makes_first else "ask", ["first", "ask"])
+        builder.add_edge("first", "ask")
         builder.add_conditional_edges("ask", lambda s: "ask" if len(s["actions"]) < len(self.plan) else "write")
+        async def sum_up(state):
+            return {"messages": [AIMessage(content=self.sums_up, additional_kwargs={"agent": self.writer})]}
+
+        builder.add_node("sum_up", sum_up)
         builder.add_edge("write", "_evaluator")
-        builder.add_edge("_evaluator", END)
+        builder.add_conditional_edges("_evaluator", lambda s: "sum_up" if self.writer else END, ["sum_up", END])
+        builder.add_edge("sum_up", END)
         return builder.compile(checkpointer=MemorySaver())
 
 

@@ -179,3 +179,101 @@ async def test_a_picture_that_is_found_after_the_run_belongs_to_the_conversation
     team.says(AIMessage(content="Here it is.", additional_kwargs={"images": [picture]}))
     await go(1)
     assert [path.split("/")[1] for path in stored] == ["deep-agent-exec-conv-1"]
+
+
+# -- the files that a step brings with its result ------------------------------------------------------------------------
+
+def link(call_id: str = "l1") -> AIMessage:
+    return asks(call(LINK, call_id, filename="report.docx"))
+
+
+def paths(files: list[dict]) -> list[str]:
+    return [file["storage_path"] for file in files]
+
+
+def told(fake_redis, kind: str, run: str = "r1") -> list[list[str]]:
+    """The files of each event of this kind."""
+    return [paths(event.get("attachments", [])) for event in fake_redis.events(run) if event["type"] == kind]
+
+
+def rows(fake_db) -> list[tuple[int, list[str]]]:
+    """The step and the files of each message of a step."""
+    kept = [row["metadata"] for row in fake_db.rows("deep_agent_messages") if (row.get("metadata") or {}).get("step")]
+    assert all(meta.get("attachments") != [] for meta in kept), "absent when there are none"
+    return [(meta["step"], paths(meta.get("attachments", []))) for meta in kept]
+
+
+@pytest.mark.parametrize("mode", ["solo", "deep_agent"])
+async def test_a_step_brings_its_files_live_and_in_its_row(go, team, office, stored, fake_db, fake_redis, client, as_role, mode):
+    fake_db.rows("standalone_agents")[0]["config"]["execution_mode"] = mode
+    team.says(make("report"), link(), "Made.", "Nothing to add.")
+    assert (await go(2))["status"] == "completed"
+    [path] = stored
+    assert told(fake_redis, "step_done") == [[path], []] and rows(fake_db) == [(1, [path]), (2, [])]
+    [live] = next(e for e in fake_redis.events("r1") if e["type"] == "step_done")["attachments"]
+    assert live["original_name"] == "report.docx" and live["file_type"] == "document" and f"/{path}?token=" in live["file_url"]
+    for who, status in (("ann", 200), ("ben", 404)):
+        as_role("Builder", who)
+        assert (await client.post("/attachments/refresh-url", json={"storage_path": path})).status_code == status
+
+
+async def test_a_step_that_waited_for_a_reviewer_brings_the_files_from_before_it(
+    go, team, office, answer, stored, fake_db, fake_redis,
+):
+    team.says(make("report"), link(), send(), "Sent.")
+    assert (await go(1))["status"] == "waiting" and rows(fake_db) == []
+    await answer()
+    [job] = [j for j in fake_redis.jobs if j.name == "run_deep_agent_resume"]
+    assert (await worker.run_deep_agent_resume({}, *job.args, **job.kwargs))["status"] == "completed"
+    assert told(fake_redis, "step_done") == [list(stored)] and rows(fake_db) == [(1, list(stored))]
+
+
+async def test_a_question_of_a_step_brings_its_files_and_the_answer_only_new_ones(go, team, office, stored, fake_db, fake_redis):
+    team.says(make("report"), link(), ASKS)
+    assert (await go(1))["status"] == "paused"
+    [first] = stored
+    assert told(fake_redis, "step_clarification") == [[first]] and rows(fake_db) == [(1, [first])]
+    team.says(make(" more", "c2"), link("l2"), "Done.")
+    await deep_agent_orchestrator.resume_execute_to_stream("r2", steps(1), "conv-1", "ann", "Do it all", 1, "to a@example.com")
+    [_, second] = stored
+    assert told(fake_redis, "step_done", "r2") == [[second]] and rows(fake_db) == [(1, [first]), (1, [second])]
+
+
+async def test_a_file_that_a_row_of_the_step_has_is_not_brought_again(go, team, office, stored, fake_db, fake_redis, monkeypatch):
+    team.says(make("report"), link(), ASKS)
+    await go(1)
+    [path] = stored
+    old = fake_db.rows("deep_agent_messages")[-1]["metadata"]["attachments"]
+
+    async def agent(**_):
+        yield {"type": "chunk", "content": "Done."}
+        yield {"type": "done", "response": "Done.", "attachments": old}
+
+    monkeypatch.setattr(agent_tester, "run_standalone_agent_stream", agent)
+    await deep_agent_orchestrator.resume_execute_to_stream("r2", steps(1), "conv-1", "ann", "Do it all", 1, "to a@example.com")
+    assert told(fake_redis, "step_done", "r2") == [[]] and rows(fake_db) == [(1, [path]), (1, [])]
+
+
+@pytest.mark.parametrize("end,kind", [
+    ({"type": "error", "message": "The model did not answer."}, "step_error"),
+    ({"type": "terminated", "reason": "idle", "message": "Stopped"}, "step_error"),
+    ({"type": "done", "response": "Half", "unfinished": "It was cut off."}, "step_error"),
+])
+async def test_a_step_that_fails_brings_what_it_had_made(go, team, office, stored, fake_db, fake_redis, monkeypatch, end, kind):
+    """Its agent works as it does, and then it breaks off."""
+    real = agent_tester.run_standalone_agent_stream
+
+    async def agent(**given):
+        async with aclosing(real(**given)) as events:
+            async for event in events:
+                if event["type"] == "done":  # an answer brings its files itself, any other end leaves them in the chat
+                    files = event["attachments"] if end["type"] == "done" else None
+                    yield {**end, **({"attachments": files} if files else {})}
+                elif event["type"] != "chunk":
+                    yield event
+
+    monkeypatch.setattr(agent_tester, "run_standalone_agent_stream", agent)
+    team.says(make("report"), link(), "Made.")
+    await go(1)
+    [path] = stored
+    assert told(fake_redis, kind) == [[path]] and rows(fake_db) == [(1, [path])]

@@ -24,7 +24,8 @@ from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import may_have_changed, no_such_file, outcome_of
 
-from .attempts import retries_in, second_attempt
+from .attempts import retries_in, second_attempt, tools_called
+from .cut_off import steps_before
 from .modes import AgentWork, Outcome
 from .reviewed_calls import is_rejected
 from .schema_utils import GuardApprovalRequired, link_tool_for
@@ -219,6 +220,7 @@ async def complete_the_answer(
         or work.settings.tools_optional
         or work.settings.is_image_model
         or any(is_rejected(m) for m in said)
+        or steps_before(messages) and not tools_called(said)  # its tools ran in the turn before
     ):
         return said, "success", []
 

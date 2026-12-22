@@ -165,11 +165,14 @@ in the builder. Only shared Slack bots can send approvals.
 **Telegram:** create a bot with [@BotFather](https://t.me/BotFather) and paste its token. Nothing
 else is needed. In a group, only the person who asked can answer the bot's questions, and people
 who write as a channel or as an anonymous admin cannot use it.
+Up to ten files of up to 50 MB each come as files, the others as links.
 
 **Slack:** [create an app](https://api.slack.com/apps) in your workspace.
 
 1. Under **OAuth & Permissions**, add these bot token scopes and install the app:
-   `app_mentions:read`, `chat:write`, `im:history`, `channels:history`, `groups:history`.
+   `app_mentions:read`, `chat:write`, `files:write`, `im:history`, `channels:history`, `groups:history`.
+   Without `files:write` the bot sends a link that works for about an hour in the place of each file. To
+   change that for an existing bot, add the scope and install the app again.
 2. Paste the bot token (`xoxb-...`) and the signing secret (under **Basic Information**) into
    omen-flow. It then shows two URLs.
 3. Paste the first under **Event Subscriptions**, and subscribe to the bot events `app_mention`,

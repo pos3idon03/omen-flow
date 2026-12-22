@@ -457,6 +457,8 @@ async def _agent_events(
         return
 
     authoritative_output = answer_in(node_messages).message if in_parts else last_text_only_output or last_llm_output
+    if not in_parts and authoritative_output and authoritative_output.tool_calls and node_response:
+        authoritative_output = None  # what a model says beside its calls is no answer, and the node has one
     if authoritative_output:
         authoritative_output = await as_run(run_config, extract_and_upload_images(authoritative_output))
     if in_parts and (text := answer_in([*node_messages, authoritative_output]).text):

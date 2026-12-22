@@ -84,6 +84,8 @@ export interface DeepAgentSSEEvent {
   went_idle?: boolean;
   /** Of a `step_clarification`: a reviewer answers the agent of this step, and the same run goes on. */
   waits_for_reviewer?: { agent_id: string; thread_id: string };
+  /** Of the end of a step, or of its question: the files that it has made. Its saved message has them in its metadata. */
+  attachments?: Attachment[];
 }
 
 export interface DeepAgentConversation {

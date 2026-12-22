@@ -56,7 +56,7 @@ async def to_deliver(agent_id: str, thread_id: str, made: list[dict[str, Any]]) 
             if file["storage_path"] in there:
                 continue
             try:
-                name = _guarded(file["original_name"], shown)
+                name = guarded_name(file["original_name"], shown)
             except PIIDetectedError:
                 continue
             files.append({**file, "original_name": name, "file_url": await _own_link(file["storage_path"])})
@@ -66,7 +66,7 @@ async def to_deliver(agent_id: str, thread_id: str, made: list[dict[str, Any]]) 
         return []
 
 
-def _guarded(name: str, shown: Any) -> str:
+def guarded_name(name: str, shown: Any) -> str:
     """The name as the guard lets it out, with its ending when that is no part of what it hides."""
     if not shown:
         return name

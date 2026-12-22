@@ -2,16 +2,19 @@
 
 import re
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.claims.check import CHECKED
 from app.features.claims.corrections import made_whole
-from app.features.workflow.agent_text import failed_text, note, refused_files
+from app.features.workflow.agent_text import failed_text, plain, refused_files
+from app.utils.document_context_pruner import build_scratchpad_nudge, prune_document_page_messages
+from app.utils.errors import PIIDetectedError
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED, extract_and_upload_images
 from app.utils.llm_content import extract_text_content
-from app.utils.llm_compat import FallbackModel, MalformedFunctionCallError, VendorAdapter, invoke_model
+from app.utils.llm_compat import FallbackModel, MalformedFunctionCallError, VendorAdapter, ask_for_text, invoke_model
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -19,6 +22,18 @@ from app.utils.semantic_failure import detect_semantic_failure
 from app.utils.tool_outcome import changes_outside, names_of, no_such_file, unanswered
 
 from .attempts import retries_in, second_attempt
+from .cut_off import (
+    LAST_ANSWER,
+    OFFER,
+    OFFER_IN_THE_FIXED_TEXT,
+    around_steps,
+    fewer,
+    may_be_too_long,
+    open_calls,
+    round_limit_note,
+    steps_before,
+    with_fewer_steps,
+)
 from .manuals import Manuals
 from .schema_utils import GuardApprovalRequired, link_tool_for
 from .tool_execution import execute_tool_calls
@@ -349,6 +364,7 @@ async def run_solo(
     manuals: Manuals | None = None,
     transcript: list[Any] | None = None,
     llm: Any = None,
+    can_go_on: bool = False,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Standard ReAct loop: call LLM, execute tools, repeat.
 
@@ -377,21 +393,69 @@ async def run_solo(
     rounds count, so rejected calls cannot be repeated beyond ``max_tool_rounds``.
 
     ``llm``, the model without tools, sums up a long conversation.
+
+    At ``max_tool_rounds`` the model is asked once more, for an answer from what it has found. With ``can_go_on`` the
+    next message of the user lets the agent go on from its steps (``cut_off``), and the answer says so.
     """
     from app.utils.llm_compat.context_manager import manage_context
-    messages = await manage_context(messages, llm or llm_followup)
+    messages = await around_steps(messages, lambda others: manage_context(others, llm or llm_followup))
+    steps = steps_before(messages)
+    most: int | None = None  # characters of the steps, once they were too much for the model
+
+    async def answered(given: list[Any], reply: Callable[[list[Any]], Awaitable[AIMessage]]) -> AIMessage:
+        """The reply of a model to these messages. When they may be too long for it, it is asked once more with fewer steps,
+        and from then on only with those."""
+        nonlocal most
+        whole = manuals.added_to(given, [*steps, *new_messages], tool_map) if manuals else given
+        asked_again = False
+        while True:
+            try:
+                return await reply(whole if most is None else with_fewer_steps(whole, most))
+            except Exception as exc:
+                if len(steps) < 2 or most == 0 or not may_be_too_long(exc):  # without steps there is only the note
+                    raise
+                most = fewer(steps, none=most is not None)
+                if asked_again:
+                    raise
+                asked_again = True
+                logger.warning("Agent '%s': perhaps too long with the steps before this turn, asked with fewer", node_name)
 
     async def ask(model: Any, given: list[Any], **limits: int) -> AIMessage:
-        if manuals:
-            given = manuals.added_to(given, new_messages, tool_map)
-        return made_whole(await invoke_model(
-            model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=list(tool_map), **limits,
-        ), given)
+        async def reply(given: list[Any]) -> AIMessage:
+            return made_whole(await invoke_model(
+                model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=list(tool_map), **limits,
+            ), given)
+
+        return await answered(given, reply)
+
+    async def last_answer() -> AIMessage:
+        """From what was found until the limit. The model keeps its tools, as some vendors take no calls in the messages
+        without them, but none runs any more."""
+        nudge = HumanMessage(content=LAST_ANSWER + (OFFER if can_go_on else ""))
+        try:
+            answer = await extract_and_upload_images(await answered(
+                [*prune_document_page_messages(messages + new_messages), nudge],
+                lambda given: ask_for_text(
+                    llm_followup, given, adapter, list(tool_map), node_name=node_name, fallbacks=fallbacks,
+                ),
+            ))
+            if plain(answer.content):
+                return answer
+            logger.warning("Agent '%s': the last answer at the limit is empty", node_name)
+        except PIIDetectedError:
+            raise
+        except Exception as exc:
+            logger.warning("Agent '%s': no last answer at the limit: %s", node_name, name_for_logs(exc))
+        return AIMessage(content=(
+            f"I was working on your request but reached the tool execution "
+            f"limit ({max_tool_rounds} rounds). The result may be incomplete."
+            f"{OFFER_IN_THE_FIXED_TEXT if can_go_on else ''}"
+        ))
 
     transcript = transcript or []
     new_messages: list[Any] = list(transcript)
     so_far = messages + transcript
-    first_llm = llm_followup if transcript else llm_with_tools
+    first_llm = llm_followup if transcript or steps else llm_with_tools  # which may have to call a tool
     status = "success"
     pending_guard: list[dict[str, Any]] = []
     rounds = sum(isinstance(m, AIMessage) and _has_tool_calls(m) for m in transcript)
@@ -558,10 +622,6 @@ async def run_solo(
 
             full_history = messages + new_messages
 
-            from app.utils.document_context_pruner import (
-                build_scratchpad_nudge,
-                prune_document_page_messages,
-            )
             full_history = prune_document_page_messages(full_history)
 
             nudge = build_scratchpad_nudge(full_history, tool_map)
@@ -621,13 +681,9 @@ async def run_solo(
                 f"tool round limit reached after {rounds} rounds, "
                 f"{len(tool_names_used)} tools executed so far"
             )
-            new_messages.append(note(f"[NEXT: {hint}]"))
-            new_messages.append(AIMessage(
-                content=(
-                    f"I was working on your request but reached the tool execution "
-                    f"limit ({max_tool_rounds} rounds). The result may be incomplete."
-                ),
-            ))
+            new_messages.extend(open_calls(response))
+            answer = await last_answer()
+            new_messages += [round_limit_note(f"[NEXT: {hint}]"), answer]
 
         _MAX_INTENT_NUDGES = 2
         _intent_nudge_count = 0
@@ -857,6 +913,8 @@ async def run_solo(
                 node_name,
             )
             status = "failure:empty_response"
+            if steps:  # they may be the reason
+                fewer(steps, none=most is not None)
         elif final is not None and getattr(final, "content", None):
             text = extract_text_content(final.content)
             refusal = detect_semantic_failure(text)
