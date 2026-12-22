@@ -11,6 +11,7 @@ approval, the history of a chat) takes it from ``said_by_agent``.
 
 import json
 import re
+from collections.abc import Collection
 from typing import Any, Iterable, NamedTuple
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -46,6 +47,8 @@ NO_ANSWER = "The agent gave no answer. Please check what was done before you sta
 NOT_MADE = "{} was not made, so this is not complete."
 NOT_CHANGED = "The changes to {} were not made, so this is not complete."
 _EXPORT = "sandbox_export_file"  # makes a file of any kind
+LINK_TOOLS = {f"get_{kind}_download_link": kind for kind in ("excel", "powerpoint", "pdf", "document")}
+FILE_TOOLS = frozenset({*LINK_TOOLS, _EXPORT})  # what they answer has the link to a file
 _KINDS = {"docx": "word", "xlsx": "excel", "pptx": "powerpoint", "document": "word"}  # as the names of the tools begin
 _AT_OUTPUT_LIMIT = frozenset({"length", "max_tokens"})  # what the vendors call it
 _LINK = re.compile(r"!?\[[^\[\]]*\]\(https?://\S+|https?://\S+", re.IGNORECASE)
@@ -169,14 +172,19 @@ def is_part(message: AIMessage) -> bool:
     return bool(message.additional_kwargs.get(_PART))
 
 
-def links_left_out(messages: list[Any]) -> str:
-    """The links to files that tools have made in these messages, without those that are in the reply. Of a file the last."""
-    made = {
-        name: url for m in messages if isinstance(m, ToolMessage) and (m.name == _EXPORT or str(m.name).endswith("_download_link"))
-        for name, url in _FILE_LINK.findall(plain(m.content))
-    }
+def links_made(messages: list[Any]) -> list[tuple[str, str, str]]:
+    """The links to files that tools have made in these messages: the tool, the name of the file and the address."""
+    return [
+        (m.name, *found) for m in messages if isinstance(m, ToolMessage) and m.name in FILE_TOOLS
+        for found in _FILE_LINK.findall(plain(m.content))
+    ]
+
+
+def links_left_out(messages: list[Any], delivered: Collection[str] = ()) -> str:
+    """The ``links_made`` without those that are in the reply, or whose address is ``delivered`` beside it. Of a file the last."""
+    made = {name: url for _, name, url in links_made(messages)}
     reply = answer_in(messages).text
-    return "\n".join(f"[{name}]({url})" for name, url in made.items() if url not in reply)
+    return "\n".join(f"[{name}]({url})" for name, url in made.items() if url not in reply and url not in delivered)
 
 
 def doubts_told(node_output: Any) -> list[str]:

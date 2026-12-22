@@ -32,7 +32,7 @@ _QUESTION_KEYS = (
 )
 _TURN_KEYS = (
     "query_attachments", "request_id", "started_at", "agent_id", "workflow_id", "job_position_id", "llm_config_id",
-    "resume_run_id",
+    "resume_run_id", "response_attachments",
 )
 
 
@@ -53,7 +53,7 @@ def row_after(row: dict[str, Any], run_id: str, events: list[dict[str, Any]]) ->
     if kind == "done":
         return _answer(turn, events)
     if kind == "terminated":
-        return {"message_type": "terminated", "response": last.get("message") or STOPPED, "metadata": turn}
+        return {"message_type": "terminated", "response": last.get("message") or STOPPED, "metadata": turn | _files(turn, last)}
     if kind == "route_proposal":
         found = {"matched_workflow": last.get("matched_workflow"), "alternatives": last.get("alternatives") or []}
         return {"message_type": "route_proposal", "response": "", "metadata": turn | found}
@@ -95,7 +95,7 @@ def _answer(turn: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any
         "message_type": last.get("message_type") or "exchange",
         "response": _with_results(events),
         "metadata": {
-            **turn, "response_attachments": last.get("attachments") or [], **({"run_summary": summary} if summary else {}),
+            **turn, "response_attachments": [], **_files(turn, last), **({"run_summary": summary} if summary else {}),
         },
     }
 
@@ -109,7 +109,14 @@ def _failure(row: dict[str, Any], role: str | None, turn: dict[str, Any], last: 
         if role == "resume_run_id":
             return None
         return {"message_type": "withdrawn", "response": "", "metadata": {**turn, "error": said}}
-    return {"message_type": "error", "response": f"Error: {said}", "metadata": {**turn, "error": said}}
+    return {"message_type": "error", "response": f"Error: {said}", "metadata": {**turn, "error": said, **_files(turn, last)}}
+
+
+def _files(turn: dict[str, Any], last: dict[str, Any]) -> dict[str, Any]:
+    """What the run has made, after what the row had: the run can go on after an error."""
+    before = turn.get("response_attachments") or []
+    files = [*before, *(file for file in last.get("attachments") or [] if file not in before)]
+    return {"response_attachments": files} if files else {}
 
 
 def closed(row: dict[str, Any], reason: str) -> dict[str, Any]:

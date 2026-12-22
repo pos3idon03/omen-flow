@@ -473,6 +473,68 @@
       }
     },
     {
+      "name": "an error after a file was made",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "error",
+          "message": "The model did not answer.",
+          "attachments": [
+            {
+              "original_name": "report.docx",
+              "file_url": "https://x/report.docx",
+              "file_type": "document",
+              "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              "storage_path": "agent-outputs/t1/document/a_report.docx"
+            }
+          ]
+        }
+      ],
+      "saved": {
+        "message_type": "error",
+        "response": "Error: The model did not answer.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "error": "The model did not answer.",
+          "response_attachments": [
+            {
+              "original_name": "report.docx",
+              "file_url": "https://x/report.docx",
+              "file_type": "document",
+              "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              "storage_path": "agent-outputs/t1/document/a_report.docx"
+            }
+          ]
+        }
+      }
+    },
+    {
       "name": "stopped",
       "row": {
         "message_type": "pending",
@@ -512,6 +574,67 @@
           "started_at": "2026-01-01T10:00:00+00:00",
           "request_id": "q1",
           "agent_id": "a1"
+        }
+      }
+    },
+    {
+      "name": "stopped after a file was made",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "terminated",
+          "thread_id": "t1",
+          "attachments": [
+            {
+              "original_name": "report.docx",
+              "file_url": "https://x/report.docx",
+              "file_type": "document",
+              "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              "storage_path": "agent-outputs/t1/document/a_report.docx"
+            }
+          ]
+        }
+      ],
+      "saved": {
+        "message_type": "terminated",
+        "response": "This was stopped before it ended. An action that was at work may already be partly done.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "response_attachments": [
+            {
+              "original_name": "report.docx",
+              "file_url": "https://x/report.docx",
+              "file_type": "document",
+              "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              "storage_path": "agent-outputs/t1/document/a_report.docx"
+            }
+          ]
         }
       }
     },

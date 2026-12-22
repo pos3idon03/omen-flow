@@ -319,7 +319,7 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
 
     Either of the first two steps is enough to refuse an answer, and so is the flag, which stays.
     """
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import made_files, workflow_executor
 
     note, agent_id, last = "", None, None
     try:
@@ -352,6 +352,7 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
             await run_origin.tell_stopped(thread_id, note)
 
     for step in (
+        lambda: made_files.keep_those_before_the_question(thread_id),  # first: each end that is told brings them
         close_approvals,
         lambda: _end_questions(thread_id, note),
         tell_the_chat,  # before the end of the run is told, which does not repeat it
@@ -447,9 +448,16 @@ async def end_failed_step(thread_id: str, acted: bool = False) -> tuple[str, boo
 
 async def finish_cut_off(thread_id: str) -> str:
     """``end_cut_off_action`` for a thread that nobody holds. Empty when somebody does: they do it."""
+    from app.features.workflow import made_files
+
+    async def end() -> str:
+        if await pause_gate.cut_off_actions(thread_id):
+            await made_files.keep_those_before_the_question(thread_id)
+        return await end_cut_off_action(thread_id)
+
     try:
         async with thread_lock.hold(thread_id) as held:
-            return await held.finish(lambda: end_cut_off_action(thread_id))
+            return await held.finish(end)
     except (ThreadBusyError, RunLockUnavailableError):
         return ""
 

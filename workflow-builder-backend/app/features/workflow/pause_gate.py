@@ -214,6 +214,37 @@ async def _pauses_of(thread_id: str | None) -> list[WaitingPause] | None:
     return list((await waiting_pauses(checkpointer, thread_id)).values())
 
 
+async def said_by_waiting_step(thread_id: str) -> list[Any]:
+    """The messages of the agent and its tools in the step that waits, oldest first. Some can be there twice.
+
+    The thread has them only when the step ends. Until then they are in the checkpoints of the graphs inside it,
+    also of a deep agent and its subagents.
+    """
+    checkpointer = await get_async_postgres_saver()
+    if checkpointer is None:
+        return []
+    steps = {pause.step for pause in (await waiting_pauses(checkpointer, thread_id)).values()}
+    if not steps:
+        return []
+    inside: list[Any] = []
+    async for saved in checkpointer.alist({"configurable": {"thread_id": thread_id}}):
+        place = saved.config["configurable"].get("checkpoint_ns") or ""
+        if place.partition("|")[0].rpartition(":")[2] in steps:
+            inside.append(saved)
+        elif inside and not place:  # the newest come first, and what is older than the step has nothing of it
+            break
+    # A deep agent stores each message only as a write, and not in the state again.
+    return [
+        message
+        for saved in sorted(inside, key=lambda one: one.checkpoint["ts"])
+        for channel, value in (
+            *saved.checkpoint["channel_values"].items(), *((channel, value) for _, channel, value in saved.pending_writes or []),
+        )
+        if channel in ("transcript", "messages") and isinstance(value, list)
+        for message in value
+    ]
+
+
 async def cut_off_actions(thread_id: str) -> list[WaitingPause]:
     """The pauses of the thread whose approved action may have run, though its step did not finish."""
     return [pause for pause in await _pauses_of(thread_id) or [] if may_have_acted(pause)]
