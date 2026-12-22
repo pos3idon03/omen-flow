@@ -582,6 +582,12 @@ CREATE TABLE IF NOT EXISTS public.logger_activity (
 );
 ALTER TABLE public.logger_activity ADD COLUMN IF NOT EXISTS prompt_tokens_cost NUMERIC(12,6) DEFAULT 0;
 ALTER TABLE public.logger_activity ADD COLUMN IF NOT EXISTS completion_tokens_cost NUMERIC(12,6) DEFAULT 0;
+-- Tokens from the provider's cache: migrations/092_cached_prompt_tokens.sql
+ALTER TABLE public.logger_activity
+    ADD COLUMN IF NOT EXISTS cached_prompt_tokens integer NOT NULL DEFAULT 0
+        CONSTRAINT logger_activity_cached_prompt_tokens_check CHECK (cached_prompt_tokens >= 0);
+COMMENT ON COLUMN public.logger_activity.cached_prompt_tokens IS
+    'Input tokens that came from the provider''s cache. A subset of prompt_tokens: never add the two.';
 
 CREATE INDEX IF NOT EXISTS idx_logger_activity_thread_created   ON public.logger_activity(thread_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_logger_activity_workflow_created  ON public.logger_activity(workflow_id, created_at DESC);
@@ -605,6 +611,13 @@ CREATE TABLE IF NOT EXISTS public.llm_vendors (
     created_at                       TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at                       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Price of tokens from the provider's cache: migrations/092_cached_prompt_tokens.sql
+ALTER TABLE public.llm_vendors
+    ADD COLUMN IF NOT EXISTS cached_input_cost_per_million_tokens numeric(12, 6)
+        CONSTRAINT llm_vendors_cached_input_cost_per_million_tokens_check CHECK (cached_input_cost_per_million_tokens >= 0);
+COMMENT ON COLUMN public.llm_vendors.cached_input_cost_per_million_tokens IS
+    'Price of input tokens from the provider''s cache. NULL: not known, charge input_cost_per_million_tokens. 0: free.';
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_llm_vendors_vendor_model ON public.llm_vendors(vendor_name, model_name);
 CREATE INDEX IF NOT EXISTS idx_llm_vendors_created             ON public.llm_vendors(created_at DESC);

@@ -17,6 +17,7 @@ class LoggerActivityRecord(BaseModel):
     node_type: str = ""
     model_name: str = ""
     prompt_tokens: int = 0
+    cached_prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
     total_cost: float = 0.0

@@ -108,7 +108,7 @@ async def test_a_source_that_agents_do_not_know_is_no_bundled_service(client, ru
     assert (await run(TWICE, "mine"))["success"]
 
 
-@pytest.mark.parametrize("what", ["instructions", "tools", "model", "memories", "activity", "compare"])
+@pytest.mark.parametrize("what", ["instructions", "tools", "model", "memories", "compare"])
 async def test_what_goes_wrong_is_logged_without_what_was_said(fake_db, monkeypatch, caplog, what):
     caplog.set_level(logging.DEBUG)
 
@@ -155,11 +155,6 @@ async def test_what_goes_wrong_is_logged_without_what_was_said(fake_db, monkeypa
     elif what == "memories":
         monkeypatch.setattr("app.features.workflow.memory_extractor.serialize_messages", lambda _: _raise())
         await tool_playground._dispatch_playground_memory_extraction(tool_id=WORD, tool_name="W", thread_id="t", messages=[])
-    elif what == "activity":
-        monkeypatch.setattr(tool_playground.activity_manager, "extract_usage_details", fails)
-        await tool_playground._log_playground_activity(
-            thread_id="t", tool_name="W", llm_row=None, last_llm_response=None, started_at=None,
-        )
     else:
         monkeypatch.setattr(llm_compare_manager.llm_dal, "get_llm_config", fails)
         _ = [e async for e in llm_compare_manager.stream_llm_compare("m", SECRET, user_id="")]

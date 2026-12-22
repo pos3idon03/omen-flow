@@ -50,7 +50,10 @@ def price(client):
     async def ask(vendor: str, model: str) -> tuple:
         r = await client.get("/llm/vendors/price", params={"vendor_name": vendor, "model_name": model})
         assert r.status_code == 200, r.text
-        assert set(r.json()) == {"input_cost_per_million_tokens", "output_cost_per_million_tokens", "suggested_model"}
+        assert set(r.json()) == {
+            "input_cost_per_million_tokens", "output_cost_per_million_tokens", "cached_input_cost_per_million_tokens",
+            "suggested_model",
+        }
         return r.json()["input_cost_per_million_tokens"], r.json()["output_cost_per_million_tokens"]
 
     return ask

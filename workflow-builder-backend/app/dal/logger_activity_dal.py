@@ -1,5 +1,6 @@
 """Data access layer for workflow observability events."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -13,6 +14,12 @@ logger = get_logger(__name__)
 TABLE = "logger_activity"
 
 _DEFAULT_RANGE_DAYS = 7
+# All that is read of a row. The others hold whole texts, or nothing.
+_COLUMNS = (
+    "id,thread_id,workflow_id,workflow_name,source,event_type,actor_name,node_name,node_type,model_name,prompt_tokens,"
+    "cached_prompt_tokens,completion_tokens,total_tokens,prompt_tokens_cost,completion_tokens_cost,total_cost,error_payload,"
+    "started_at,finished_at,created_at"
+)
 
 
 def _default_start_date() -> str:
@@ -56,7 +63,7 @@ def _apply_filters(
 
 def _build_filtered_query(
     *,
-    columns: str = "*",
+    columns: str,
     start_date: str | None = None,
     end_date: str | None = None,
     workflow_id: str | None = None,
@@ -77,8 +84,14 @@ def _build_filtered_query(
 
 
 async def create_activity(data: dict[str, Any]) -> dict[str, Any]:
-    result = db_manager.table(TABLE).insert(data).execute()
-    return result.data[0]
+    """Write a row, not in the event loop. A run that is stopped meanwhile waits for it, so that its end is not on record
+    before what it did."""
+    writing = asyncio.ensure_future(asyncio.to_thread(lambda: db_manager.table(TABLE).insert(data).execute()))
+    try:
+        return (await asyncio.shield(writing)).data[0]
+    except asyncio.CancelledError:
+        await asyncio.wait({writing})
+        raise
 
 
 _LIVE_LOOKBACK_HOURS = 24
@@ -142,8 +155,9 @@ async def list_activities(
             thread_id=thread_id,
             event_types=event_types,
             ascending=ascending,
+            columns=_COLUMNS,
         )
 
     if limit is not None:
         return query().range(offset, offset + limit - 1).execute().data or []
-    return all_pages(query)
+    return await asyncio.to_thread(all_pages, query)

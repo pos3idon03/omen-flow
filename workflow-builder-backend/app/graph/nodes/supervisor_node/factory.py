@@ -25,7 +25,7 @@ from app.graph.state import (
     make_completed_steps,
 )
 from app.models.prompt import prompt_of
-from app.utils.llm_compat import FallbackModel, adapter_for, detect_vendor
+from app.utils.llm_compat import FallbackModel, adapter_for
 from app.utils.llm_compat.transient_errors import is_transient_llm_error
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -98,7 +98,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     input_node_names = set(config.get("input_node_names", []))
     clarifier_names = set(config.get("_clarifier_names", []))
 
-    vendor = detect_vendor(llm_config)
     adapter = adapter_for(llm_config)
 
     pii_guard_config = config.get("pii_guard_config")
@@ -123,18 +122,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     PlanDecision = build_routing_schema(agent_list)
     structured_llm = llm.with_structured_output(PlanDecision, include_raw=True, method="function_calling")
 
-    async def _log_supervisor_event(
-        state: WorkflowState,
-        event_type: str,
-        *,
-        model_name: str = "",
-        prompt_tokens: int = 0,
-        completion_tokens: int = 0,
-        total_tokens: int = 0,
-        prompt_tokens_cost: float = 0.0,
-        completion_tokens_cost: float = 0.0,
-        total_cost: float = 0.0,
-    ) -> None:
+    async def _log_supervisor_event(state: WorkflowState, event_type: str) -> None:
         context = activity_manager.build_state_context(state)
         await activity_manager.log_event(
             workflow_id=context["workflow_id"],
@@ -145,13 +133,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
             actor_name=node_name,
             node_name=node_name,
             node_type="supervisor",
-            model_name=model_name or configured_model_name,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=total_tokens,
-            prompt_tokens_cost=prompt_tokens_cost,
-            completion_tokens_cost=completion_tokens_cost,
-            total_cost=total_cost,
+            model_name=configured_model_name,
         )
 
     def _finish(state: WorkflowState, my_count: int, message: AIMessage, action: str) -> dict[str, Any]:
@@ -314,23 +296,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                             node_name, _transient_failures, name_for_logs(e),
                         )
                         _routing_error = e
-                        usage = await activity_manager.extract_usage_details(
-                            e if hasattr(e, "usage_metadata") or hasattr(e, "response_metadata") else None,
-                            configured_vendor_name,
-                            configured_model_name,
-                            fallback_vendor_name=vendor,
-                        )
-                        await _log_supervisor_event(
-                            state,
-                            "llm_response",
-                            model_name=usage["model_name"],
-                            prompt_tokens=usage["prompt_tokens"],
-                            completion_tokens=usage["completion_tokens"],
-                            total_tokens=usage["total_tokens"],
-                            prompt_tokens_cost=usage["prompt_tokens_cost"],
-                            completion_tokens_cost=usage["completion_tokens_cost"],
-                            total_cost=usage["total_cost"],
-                        )
                         break
                     delay = min(
                         _ROUTING_BASE_DELAY * (2 ** (_transient_failures - 1)),
@@ -380,23 +345,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                     node_name, name_for_logs(e),
                 )
                 _routing_error = e
-                usage = await activity_manager.extract_usage_details(
-                    e if hasattr(e, "usage_metadata") or hasattr(e, "response_metadata") else None,
-                    configured_vendor_name,
-                    configured_model_name,
-                    fallback_vendor_name=vendor,
-                )
-                await _log_supervisor_event(
-                    state,
-                    "llm_response",
-                    model_name=usage["model_name"],
-                    prompt_tokens=usage["prompt_tokens"],
-                    completion_tokens=usage["completion_tokens"],
-                    total_tokens=usage["total_tokens"],
-                    prompt_tokens_cost=usage["prompt_tokens_cost"],
-                    completion_tokens_cost=usage["completion_tokens_cost"],
-                    total_cost=usage["total_cost"],
-                )
                 break
 
         keep_open = keep_open or (_routing_error is not None and _asked_again)
@@ -534,23 +482,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                     "current_turn": my_count + 1,
                 }
 
-        usage = await activity_manager.extract_usage_details(
-            decision_raw_msg,
-            configured_vendor_name,
-            configured_model_name,
-            fallback_vendor_name=vendor,
-        )
-        await _log_supervisor_event(
-            state,
-            "llm_response",
-            model_name=usage["model_name"],
-            prompt_tokens=usage["prompt_tokens"],
-            completion_tokens=usage["completion_tokens"],
-            total_tokens=usage["total_tokens"],
-            prompt_tokens_cost=usage["prompt_tokens_cost"],
-            completion_tokens_cost=usage["completion_tokens_cost"],
-            total_cost=usage["total_cost"],
-        )
         await _log_supervisor_event(state, "supervisor_routed")
 
         return result

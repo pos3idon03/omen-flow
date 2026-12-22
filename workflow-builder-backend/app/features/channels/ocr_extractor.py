@@ -14,6 +14,7 @@ from weakref import WeakKeyDictionary
 from app.features.guardrails.pii_guardrails import holds_back_images
 from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_answer, counted_as
 
 logger = get_logger(__name__)
 
@@ -118,6 +119,7 @@ _LLM_OCR_PROMPT = (
 )
 
 
+@counted_as("document_reading")
 async def extract_text_with_llm_vision(
     file_bytes: bytes,
     filename: str,
@@ -139,7 +141,7 @@ async def extract_text_with_llm_vision(
 
         check_model_address(model, api_base)
         data_uri = _encode_image_data_uri(file_bytes, filename)
-        response = await litellm.acompletion(
+        response = await counted_answer(model, litellm.acompletion(
             model=model,
             api_key=key_for(api_base, api_key),
             api_base=api_base if "://" in api_base else None,  # for Vertex AI it can be a location
@@ -154,7 +156,7 @@ async def extract_text_with_llm_vision(
             ],
             temperature=0.0,
             max_tokens=4096,
-        )
+        ))
 
         text = response.choices[0].message.content or ""
         text = text.strip()

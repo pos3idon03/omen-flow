@@ -20,6 +20,7 @@ from app.dal.neo4j_dal import get_database_name
 from app.features.rag.embedding_manager import resolve_model_connection
 from app.features.rag.model_resolver import resolve_rag_llm_model
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_answer, counted_as
 
 logger = get_logger(__name__)
 
@@ -53,6 +54,7 @@ _VALIDATION_SYSTEM_PROMPT = (
 )
 
 
+@counted_as("knowledge_evaluation")
 async def generate_synthetic_questions(
     store_id: str,
     *,
@@ -234,7 +236,7 @@ async def _generate_one(
         f"Generate one question-answer pair."
     )
     try:
-        response = await acompletion(
+        response = await counted_answer(llm_model, acompletion(
             model=llm_model,
             messages=[
                 {"role": "system", "content": _GENERATION_SYSTEM_PROMPT},
@@ -242,7 +244,7 @@ async def _generate_one(
             ],
             temperature=0.7,
             **(connection_kwargs or {}),
-        )
+        ))
         raw = response.choices[0].message.content.strip()
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0]
@@ -273,7 +275,7 @@ async def _validate_one(
         f"Source chunk:\n{sample['text'][:1500]}"
     )
     try:
-        response = await acompletion(
+        response = await counted_answer(validator_model, acompletion(
             model=validator_model,
             messages=[
                 {"role": "system", "content": _VALIDATION_SYSTEM_PROMPT},
@@ -281,7 +283,7 @@ async def _validate_one(
             ],
             temperature=0.0,
             **(connection_kwargs or {}),
-        )
+        ))
         raw = response.choices[0].message.content.strip()
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0]

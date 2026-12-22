@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from app.features.channels.document_extractor import MAX_PDF_CHARS, extract_pdf_text
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
@@ -79,6 +80,7 @@ async def _get_summary_llm():
     return init_chat_llm_from_db(llm_config)
 
 
+@counted_as("document_summaries")
 async def _summarize_batch(
     batch_text: str,
     start_page: int,

@@ -4,6 +4,7 @@ The settings name the decision models, primary first. A router of type ``decisio
 outgoing steps comes next, and takes its fallback when the answer is not sure enough.
 """
 
+import asyncio
 import json
 import uuid
 
@@ -20,6 +21,7 @@ from app.features.decisions.decision_service import DecisionFailedError, NoDecis
 from app.features.settings import settings_manager
 from app.features.workflow import workflow_compiler
 from app.utils.errors import PIIDetectedError, WorkflowBuilderError, WorkflowCompilationError
+from app.utils.model_calls import finish_lines
 
 ROUTE = {"route": Choice(criteria={"billing": "Money matters", "support": "Anything else"})}
 OPENROUTER = {"vendor_name": "openrouter", "name": "typesafe/jev-1.16"}
@@ -105,6 +107,36 @@ async def test_jev_is_asked_at_typesafe_with_its_key(models, typesafe, fake_db):
     assert request.headers["authorization"] == "Bearer ts-key"
     body = json.loads(request.content)
     assert body["model"] == "jev-latest" and body["state"] == "Refund my last invoice"
+
+
+@pytest.mark.parametrize("model,tokens", [
+    ({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"}, 11),
+    ({"vendor_name": "openai", "name": "gpt-4o", "api_key": "sk-x"}, 0),
+])
+async def test_a_decision_is_counted_once_whoever_answers_it(models, typesafe, chat, fake_db, model, tokens):
+    models(model)
+    await decide("Refund", ROUTE)
+    await finish_lines()
+    [line] = fake_db.rows("logger_activity")
+    assert (line["source"], line["event_type"], line["thread_id"]) == ("decisions", "llm_response", "no_run")
+    assert (line["model_name"], line["total_tokens"]) == (model["name"], tokens) and "Refund" not in repr(line)
+
+
+@pytest.mark.parametrize("model", [
+    {"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"}, {"vendor_name": "openai", "name": "gpt-4o", "api_key": "sk-x"},
+])
+async def test_a_slow_log_does_not_cost_the_decision_its_time(models, typesafe, chat, fake_db, monkeypatch, model):
+    go_on = asyncio.Event()
+
+    async def slow(**_):
+        await go_on.wait()
+
+    monkeypatch.setattr("app.features.observability.activity_manager.log_event", slow)
+    monkeypatch.setattr(decision_service, "TIMEOUT_SECONDS", 0.5)  # less than a call waits for its line
+    models(model)
+    assert (await decide("Refund", ROUTE)).answers["route"]
+    go_on.set()
+    await finish_lines()
 
 
 async def test_jev_can_be_asked_wherever_its_api_is_hosted(models, typesafe, fake_db):

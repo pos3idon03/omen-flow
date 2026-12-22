@@ -40,7 +40,7 @@ from app.graph.state import IN_APP, WorkflowState
 from app.utils.actions_begun import CHECK_FIRST
 from app.utils.config import get_env_bool
 from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
-from app.utils.llm_compat import adapter_for, detect_vendor
+from app.utils.llm_compat import adapter_for
 from app.utils.llm_compat.shared import joined_content
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import missing_notices, with_notices, without_try_again, writes_by_outcome
@@ -73,7 +73,6 @@ from .reporting import (
     no_tools_result,
     reporter_of,
     result_of,
-    usage_of,
 )
 from .reviewed_calls import AgentRun, is_rejected, not_run, once_it_has_acted, run_in_steps
 from .run_input import RunInput, read_input, request_of, with_whole_documents
@@ -100,7 +99,6 @@ class _Agent:
     prompt: str = field(repr=False)
     manuals: Manuals
     rag_runtime: dict[str, Any] | None
-    vendor: str
 
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
@@ -168,7 +166,6 @@ async def _build(config: dict[str, Any]) -> _Agent:
     llm_config = await model_in_use(config.get("llm_config"), may_make_images=True)
     settings = read_settings(config, llm_config)
     rag_runtime = await load_rag_config(config.get("rag_config"))
-    vendor = detect_vendor(llm_config)
     adapter = adapter_for(llm_config)
     tools = await load_agent_tools(settings, user_id="")  # nobody yet: each run equips its own per-user tools
     llm = await build_llm(
@@ -194,7 +191,6 @@ async def _build(config: dict[str, Any]) -> _Agent:
         model=model,
         fallback_rows=fallback_rows or [],
         rag_runtime=rag_runtime,
-        vendor=vendor,
         **_made_of(settings, model, tools),
     )
 
@@ -407,8 +403,6 @@ async def _judge_and_report(
     final_msg = said[-1]
     if isinstance(final_msg, AIMessage):
         final_msg.additional_kwargs["agent"] = settings.node_name
-    usage = await usage_of(final_msg, settings, agent.vendor)
-    await reporter.log(state, "llm_response", **usage)
 
     verdict = Verdict()
     task = instruction or settings.task_description
@@ -454,7 +448,7 @@ async def _judge_and_report(
 
     feedback = await feedback_of(said, status, verdict, sorted(work.tool_map), settings)
     result = result_of(said, status, feedback, count, settings)
-    await log_the_end(reporter, state, usage, started_at)
+    await log_the_end(reporter, state, started_at)
     return {"result": result}
 
 

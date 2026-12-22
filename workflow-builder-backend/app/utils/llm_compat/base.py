@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage
 from langchain_litellm import ChatLiteLLM
 
 from app.utils.llm_compat.image_models import is_images_api_model
+from app.utils.model_calls import CallCounter
 
 # Of one request: of each read while a reply streams, of the whole reply otherwise. An agent's call also has a limit
 # of idle time (``invoke``).
@@ -47,7 +48,7 @@ class VendorAdapter:
         extra = {**(model_kwargs or {}), **({"api_key": api_key} if api_key else {})}
         return ChatLiteLLM(
             model=model, temperature=temperature, max_tokens=max_tokens, request_timeout=TIMEOUT_SECONDS, max_retries=3,
-            model_kwargs=extra, **connection,
+            model_kwargs=extra, callbacks=[CallCounter(model)], **connection,
         )
 
     def bind_tools(self, llm: Any, tools: list[Any], *, must_call: bool = False) -> Any:

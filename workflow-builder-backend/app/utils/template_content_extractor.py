@@ -16,6 +16,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
@@ -96,6 +97,7 @@ def _split_into_sections(markdown_text: str) -> list[dict[str, Any]]:
     return sections
 
 
+@counted_as("document_summaries")
 async def summarize_large_content(
     markdown_text: str,
     template_name: str,

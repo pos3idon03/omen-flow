@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.dal import llm_dal
-from app.utils.llm_compat import detect_vendor
-from app.features.observability import activity_manager
 from app.features.settings import settings_manager
 from app.features.tracing.tracing_projects import get_orchestrator_project_name, project_scope
 from app.features.workflow.llm_provider import init_chat_llm_from_db
@@ -25,6 +22,7 @@ from app.features.workflow.workflows_liaison_internal.types import (
     RoutingContextInput,
 )
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, calls_of
 
 logger = get_logger(__name__)
 
@@ -154,37 +152,11 @@ async def _try_liaison_call(
     tier_label: str = "primary",
 ) -> LiaisonRouteResult | None:
     """Attempt a single liaison LLM call.  Returns ``None`` on failure."""
-    started_at = datetime.now(UTC)
+    caller = Caller(activity_source, activity_actor, "workflows_liaison_internal", "routing", thread_id)
     try:
         llm = init_chat_llm_from_db(llm_row, pii_guard_config=_LIAISON_PII_GUARD)
-        with project_scope(get_orchestrator_project_name()):
+        with project_scope(get_orchestrator_project_name()), calls_of(caller):
             response = await llm.ainvoke(messages)
-
-        vendor_name = str(llm_row.get("vendor_name", ""))
-        model_name = str(llm_row.get("name") or llm_row.get("model_name") or "")
-        usage = await activity_manager.extract_usage_details(
-            response,
-            configured_vendor_name=vendor_name,
-            configured_model_name=model_name,
-            fallback_vendor_name=detect_vendor(llm_row),
-        )
-        await activity_manager.log_event(
-            thread_id=thread_id,
-            source=activity_source,
-            event_type="llm_response",
-            actor_name=activity_actor,
-            node_name="workflows_liaison_internal",
-            node_type="routing",
-            model_name=usage.get("model_name", model_name),
-            prompt_tokens=usage.get("prompt_tokens", 0),
-            completion_tokens=usage.get("completion_tokens", 0),
-            total_tokens=usage.get("total_tokens", 0),
-            prompt_tokens_cost=usage.get("prompt_tokens_cost", 0.0),
-            completion_tokens_cost=usage.get("completion_tokens_cost", 0.0),
-            total_cost=usage.get("total_cost", 0.0),
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
 
         content = getattr(response, "content", "")
         return parse_liaison_response(str(content), valid_ids)

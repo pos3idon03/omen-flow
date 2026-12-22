@@ -172,6 +172,7 @@ class WorkflowState(TypedDict):
     waits_for: NotRequired[dict[str, Any] | None]  # the plan step that this agent runs for, see waiting_steps
     files_of: NotRequired[str]  # the thread whose files this agent works with, when it began as a step of a plan
     workflow_name: NotRequired[str]
+    calls_of: NotRequired[dict[str, str]]  # the names (``source``, ``workflow_name``) that its calls of a model are logged by
     channel_id: NotRequired[str]
     channel_type: NotRequired[str]  # where the run was started: ``IN_APP``, or a channel, or empty when nobody said it
     soul_summary: NotRequired[str]

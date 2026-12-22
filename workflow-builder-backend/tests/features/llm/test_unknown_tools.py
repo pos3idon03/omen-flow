@@ -105,7 +105,7 @@ def play(team, monkeypatch):  # noqa: F811
         for name, value in {
             "_get_tool_config": found, "get_system_llm_config": found, "_load_tool_from_config": loaded,
             "get_fallback_llm_configs": none, "why_not_run": nobody, "_build_playground_llm": lambda *_: model,
-            "_dispatch_playground_memory_extraction": none, "_log_playground_activity": none,
+            "_dispatch_playground_memory_extraction": none,
         }.items():
             monkeypatch.setattr(tool_playground, name, value)
         return await tool_playground.run_playground("t", "go", user_id=""), model.got

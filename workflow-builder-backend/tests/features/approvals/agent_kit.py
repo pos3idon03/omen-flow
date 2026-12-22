@@ -9,6 +9,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 
 from app.features.queue import worker
+from app.utils.model_calls import CallCounter
 
 TOOLS = {"send_mail": "mail", "delete_record": "crm", "searxng_search": "web", "create_note": "notes"}
 SOURCES = {"web": "searxng_search"}  # skill -> its built-in source; the others are custom
@@ -118,7 +119,7 @@ class Team:
     """What the agents of a test may do (``model.script``) and what really ran (``ran``)."""
 
     def __init__(self) -> None:
-        self.model = ScriptedModel(script=[], seen=[])
+        self.model = ScriptedModel(script=[], seen=[], callbacks=[CallCounter("openai/gpt-4o")])
         self.ran: list[tuple[str, dict[str, Any]]] = []
         self.during: dict[str, Any] = {}  # tool name -> coroutine function awaited while the tool works
         self.tools = [self._tool(name) for name in TOOLS]

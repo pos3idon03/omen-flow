@@ -33,6 +33,12 @@ class CreateLLMVendorRequest(BaseModel):
         description="Cost in USD per 1,000,000 output (completion) tokens.",
         examples=[10.00],
     )
+    cached_input_cost_per_million_tokens: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Cost in USD per 1,000,000 input tokens from the cache of the provider. 0 is free, null is not known.",
+        examples=[0.25],
+    )
 
 
 class UpdateLLMVendorRequest(BaseModel):
@@ -62,6 +68,12 @@ class UpdateLLMVendorRequest(BaseModel):
         description="Updated cost in USD per 1,000,000 output tokens.",
         examples=[15.00],
     )
+    cached_input_cost_per_million_tokens: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Updated cost in USD per 1,000,000 cached input tokens. An explicit null clears it.",
+        examples=[0.30],
+    )
 
 
 class LLMVendorPriceResponse(BaseModel):
@@ -74,6 +86,11 @@ class LLMVendorPriceResponse(BaseModel):
     output_cost_per_million_tokens: float | None = Field(
         description="Cost in USD per 1,000,000 output (completion) tokens, or null when it is not known.",
         examples=[10.00],
+    )
+    cached_input_cost_per_million_tokens: float | None = Field(
+        default=None,
+        description="Cost in USD per 1,000,000 cached input tokens, or null when it is not known.",
+        examples=[0.25],
     )
     suggested_model: str | None = Field(
         default=None,
@@ -104,6 +121,11 @@ class LLMVendorResponse(BaseModel):
     output_cost_per_million_tokens: float = Field(
         description="Cost in USD per 1,000,000 output (completion) tokens.",
         examples=[10.00],
+    )
+    cached_input_cost_per_million_tokens: float | None = Field(
+        default=None,
+        description="Cost in USD per 1,000,000 cached input tokens, or null when it is not known.",
+        examples=[0.25],
     )
     created_at: datetime | None = Field(
         default=None,

@@ -14,12 +14,20 @@ function formatCost(n: number): string {
   return '$0.00';
 }
 
+/** Undefined when nothing was read from a cache. Older usage has 0 there, which means that it was not recorded. */
+function cachedShare({ prompt_tokens, cached_prompt_tokens }: UsageSummary): string | undefined {
+  if (!prompt_tokens || !cached_prompt_tokens) return undefined;
+  const percent = Math.round((cached_prompt_tokens / prompt_tokens) * 100);
+  return `${percent || '<1'}% of input cached`;
+}
+
 const cards = [
   {
     key: 'total_tokens' as const,
     label: 'Total Tokens',
     icon: Hash,
     format: (s: UsageSummary) => formatNumber(s.total_tokens),
+    subtitle: cachedShare,
   },
   {
     key: 'total_cost' as const,
@@ -62,7 +70,7 @@ export default function SummaryCards({ summary, loading }: Props) {
       {cards.map((c) => (
         <div
           key={c.key}
-          className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-4 flex flex-col gap-2"
+          className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-4 min-w-0 flex flex-col gap-2"
         >
           <div className="flex items-center gap-2 text-spotify-lightgray text-xs uppercase tracking-wider">
             <c.icon size={14} />
@@ -72,7 +80,7 @@ export default function SummaryCards({ summary, loading }: Props) {
             <span className="text-xl font-bold text-spotify-white/30 animate-pulse">-</span>
           ) : (
             <>
-              <span className="text-xl font-bold text-spotify-white">
+              <span className="text-xl font-bold text-spotify-white break-words">
                 {summary ? c.format(summary) : '-'}
               </span>
               {'subtitle' in c && c.subtitle && summary && c.subtitle(summary) && (

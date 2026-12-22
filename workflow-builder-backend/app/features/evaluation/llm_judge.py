@@ -15,9 +15,10 @@ from typing import Any
 
 import httpx
 
-from app.features.evaluation.judge_model import answer_text, ask_judge, log_judge_usage
+from app.features.evaluation.judge_model import answer_text, ask_judge
 from app.features.guardrails.pii_guardrails import holds_back_images
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, calls_of
 
 logger = get_logger(__name__)
 
@@ -344,17 +345,13 @@ async def evaluate_trace(
     )
 
     try:
-        answer, model = await ask_judge(
-            JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=2048, caller="llm_judge", pii_guard_config=pii_guard_config,
-        )
+        with calls_of(Caller("evaluation", "llm_judge", "llm_judge", "evaluation", thread_id, workflow_id or None, workflow_name)):
+            answer = await ask_judge(
+                JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=2048, caller="llm_judge", pii_guard_config=pii_guard_config,
+            )
     except Exception as exc:
         logger.error("No judge for thread %s (%s); it was not evaluated", thread_id, type(exc).__name__)
         return EvaluationResult(overall_score=None, status="failed")
-
-    await log_judge_usage(
-        answer, model, thread_id=thread_id, workflow_id=workflow_id, workflow_name=workflow_name,
-        actor_name="llm_judge", node_name="llm_judge", node_type="evaluation",
-    )
 
     try:
         result = _parse_judge_json(answer_text(answer))

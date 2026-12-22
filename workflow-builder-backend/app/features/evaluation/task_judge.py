@@ -18,9 +18,10 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.features.evaluation.judge_model import NOT_CHECKED, answer_text, ask_judge, log_judge_usage
+from app.features.evaluation.judge_model import NOT_CHECKED, answer_text, ask_judge
 from app.utils.errors import PIIDetectedError
 from app.utils.logger import get_logger
+from app.utils.model_calls import Caller, calls_of
 
 logger = get_logger(__name__)
 
@@ -205,21 +206,17 @@ async def validate_agent_task(
     )
 
     try:
-        answer, model = await ask_judge(
-            TASK_JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=512, caller=f"task_judge[{node_name}]",
-            pii_guard_config=pii_guard_config,
-        )
+        with calls_of(Caller("evaluation", "task_judge", node_name, "task_validation", thread_id, workflow_id or None, workflow_name)):
+            answer = await ask_judge(
+                TASK_JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=512, caller=f"task_judge[{node_name}]",
+                pii_guard_config=pii_guard_config,
+            )
     except PIIDetectedError:
         logger.warning("The guard for personal data kept the output of agent '%s' from the task judge", node_name)
         return _not_checked("it holds personal data, which the judge may not get.", blocked=True)
     except Exception as exc:
         logger.warning("No task judge for agent '%s' (%s); its output was not checked", node_name, type(exc).__name__)
         return _not_checked("the judge could not be reached.")
-
-    await log_judge_usage(
-        answer, model, thread_id=thread_id, workflow_id=workflow_id, workflow_name=workflow_name,
-        actor_name="task_judge", node_name=node_name, node_type="task_validation",
-    )
 
     try:
         data = _parse_judge_response(answer_text(answer))

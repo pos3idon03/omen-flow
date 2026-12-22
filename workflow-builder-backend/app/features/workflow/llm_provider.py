@@ -23,6 +23,7 @@ from app.utils.llm_compat import FallbackModel, adapter_for, is_image_generation
 from app.utils.llm_compat.base import Fallbacks
 from app.utils.llm_compat.base import LOCATION
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_answer, counted_as
 from app.utils.url_validator import check_service_url
 
 logger = get_logger(__name__)
@@ -369,6 +370,7 @@ def fallback_models(
     return Fallbacks(FallbackModel(row, functools.partial(build, row)) for row in rows)
 
 
+@counted_as("connection_test")
 async def test_connection(config: dict[str, Any]) -> dict[str, Any]:
     """Send a lightweight probe to the LLM to verify the API key works.
 
@@ -399,6 +401,7 @@ async def test_connection(config: dict[str, Any]) -> dict[str, Any]:
         raise LLMConnectionError(str(e))
 
 
+@counted_as("connection_test")
 async def test_image_generation_connection(config: dict[str, Any]) -> dict[str, Any]:
     """Send a lightweight probe to an image-generation model via LiteLLM.
 
@@ -419,7 +422,7 @@ async def test_image_generation_connection(config: dict[str, Any]) -> dict[str, 
             kwargs["api_key"] = config["api_key"]
         start = time.perf_counter()
         with project_scope(get_llm_ping_project_name()):
-            response = await asyncio.wait_for(
+            response = await counted_answer(model, asyncio.wait_for(
                 aimage_generation(
                     model=model,
                     prompt="A single white pixel on a black background",
@@ -429,7 +432,7 @@ async def test_image_generation_connection(config: dict[str, Any]) -> dict[str, 
                     **kwargs,
                 ),
                 timeout=60,
-            )
+            ))
         latency_ms = (time.perf_counter() - start) * 1000
         count = len(response.data) if hasattr(response, "data") else 0
         return {
@@ -512,6 +515,7 @@ async def test_ocr_connection(config: dict[str, Any]) -> dict[str, Any]:
         raise LLMConnectionError(str(e))
 
 
+@counted_as("connection_test")
 async def test_embedding_connection(config: dict[str, Any]) -> dict[str, Any]:
     """Send a lightweight probe to an embedding model via LiteLLM.
 
@@ -528,7 +532,7 @@ async def test_embedding_connection(config: dict[str, Any]) -> dict[str, Any]:
             kwargs["api_key"] = config["api_key"]
         start = time.perf_counter()
         with project_scope(get_llm_ping_project_name()):
-            response = await aembedding(model=model, input=["connection test"], **kwargs)
+            response = await counted_answer(model, aembedding(model=model, input=["connection test"], **kwargs))
         latency_ms = (time.perf_counter() - start) * 1000
         dim = len(response.data[0]["embedding"]) if response.data else 0
         return {

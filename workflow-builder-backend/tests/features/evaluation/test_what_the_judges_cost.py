@@ -144,16 +144,22 @@ async def no_database(**kwargs):
 
 
 @pytest.mark.parametrize("ask", [ask_task_judge, ask_llm_judge])
-@pytest.mark.parametrize("target,name,broken,error", [
-    (ChatGoogleGenerativeAI, "_agenerate", broken_tokens, "ValueError"),
-    (pricing_manager, "calculate_usage_cost", no_database, "RuntimeError"),
-])
 async def test_usage_that_cannot_be_recorded_does_not_change_the_verdict(
-    system_models, fake_db, monkeypatch, caplog, ask, target, name, broken, error,
+    system_models, fake_db, monkeypatch, caplog, ask,
 ):
     system_models(("vertex_ai", "gemini-2.5-flash"))
-    monkeypatch.setattr(target, name, broken)
+    monkeypatch.setattr(ChatGoogleGenerativeAI, "_agenerate", broken_tokens)
     await ask()
     assert fake_db.rows("logger_activity") == []
     [failure] = [r.getMessage() for r in caplog.records if "Failed to log the usage" in r.getMessage()]
-    assert failure.endswith(f"t-1: {error}") and "sk-" not in caplog.text
+    assert failure.endswith("t-1: ValueError") and "sk-" not in caplog.text
+
+
+@pytest.mark.parametrize("ask", [ask_task_judge, ask_llm_judge])
+async def test_the_tokens_count_when_the_price_cannot_be_found_out(system_models, fake_db, monkeypatch, caplog, ask):
+    system_models(("vertex_ai", "gemini-2.5-flash"))
+    monkeypatch.setattr(pricing_manager, "calculate_usage_cost", no_database)
+    await ask()
+    [event] = fake_db.rows("logger_activity")
+    assert ({k: event[k] for k in MILLION}, costs(event)) == (MILLION, (0, 0, 0))
+    assert "RuntimeError" in caplog.text and "sk-" not in caplog.text

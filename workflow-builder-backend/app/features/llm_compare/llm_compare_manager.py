@@ -23,6 +23,7 @@ from app.models.prompt import Prompt
 from app.utils.errors import LLMConfigNotFoundError
 from app.utils.llm_compat import adapter_for, has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
+from app.utils.model_calls import calls_outside_runs, stream_counted_as
 from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
@@ -218,7 +219,7 @@ async def stream_llm_compare(
         messages.append(_build_human_message(message, attachments))
 
         if not tool_map:
-            async for chunk in llm.astream(messages):
+            async for chunk in stream_counted_as("model_comparison", llm.astream(messages)):
                 content = (
                     chunk.content
                     if isinstance(chunk.content, str)
@@ -231,7 +232,8 @@ async def stream_llm_compare(
             thread_id = f"compare-{uuid.uuid4().hex}"
             while rounds < MAX_TOOL_ROUNDS:
                 rounds += 1
-                response: AIMessage = made_whole(await llm.ainvoke(messages), messages)
+                with calls_outside_runs("model_comparison"):
+                    response: AIMessage = made_whole(await llm.ainvoke(messages), messages)
 
                 text = response.content
                 if isinstance(text, str) and text:

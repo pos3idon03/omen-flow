@@ -20,6 +20,11 @@ class TokenUsagePoint(BaseModel):
         description="Total prompt (input) tokens consumed in this period.",
         examples=[12480],
     )
+    cached_prompt_tokens: int = Field(
+        default=0,
+        description="The part of the prompt tokens that came from the cache of the provider.",
+        examples=[9200],
+    )
     completion_tokens: int = Field(
         default=0,
         description="Total completion (output) tokens generated in this period.",
@@ -225,6 +230,16 @@ class UsageSummaryResponse(BaseModel):
         default=0,
         description="Total tokens consumed across all workflows and models.",
         examples=[1250000],
+    )
+    prompt_tokens: int = Field(
+        default=0,
+        description="Total prompt (input) tokens consumed in the period.",
+        examples=[1100000],
+    )
+    cached_prompt_tokens: int = Field(
+        default=0,
+        description="The part of the prompt tokens that came from the cache of the provider.",
+        examples=[800000],
     )
     prompt_tokens_cost: float = Field(
         default=0.0,

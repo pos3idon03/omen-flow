@@ -88,6 +88,7 @@ async def create_vendor(request: CreateLLMVendorRequest) -> LLMVendorResponse:
             "model_name": model_name,
             "input_cost_per_million_tokens": request.input_cost_per_million_tokens,
             "output_cost_per_million_tokens": request.output_cost_per_million_tokens,
+            "cached_input_cost_per_million_tokens": request.cached_input_cost_per_million_tokens,
         }
     )
     return _to_response(row)
@@ -114,6 +115,8 @@ async def update_vendor(
         raise WorkflowBuilderError(f"LLM vendor '{vendor_id}' not found", status_code=404)
 
     updates = request.model_dump(exclude_none=True)
+    if "cached_input_cost_per_million_tokens" in request.model_fields_set:  # null clears it
+        updates["cached_input_cost_per_million_tokens"] = request.cached_input_cost_per_million_tokens
     if "vendor_name" in updates:
         updates["vendor_name"] = _normalize_vendor_name(updates["vendor_name"])
     if "model_name" in updates:
@@ -180,6 +183,7 @@ def _to_response(row: dict) -> LLMVendorResponse:
         model_name=row["model_name"],
         input_cost_per_million_tokens=row["input_cost_per_million_tokens"],
         output_cost_per_million_tokens=row["output_cost_per_million_tokens"],
+        cached_input_cost_per_million_tokens=row.get("cached_input_cost_per_million_tokens"),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
     )

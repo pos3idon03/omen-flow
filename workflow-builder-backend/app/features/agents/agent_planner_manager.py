@@ -29,6 +29,7 @@ from app.features.tracing.tracing_projects import (
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.utils.errors import text_for_people
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
@@ -39,6 +40,7 @@ _TOOL_SELECTION_MESSAGE = (
 )
 
 
+@counted_as("agent_planner")
 async def _invoke_llm(llm: Any, system_prompt: str, user_prompt: str) -> str:
     """Invoke the LLM and return the raw text response."""
     response = await llm.ainvoke(

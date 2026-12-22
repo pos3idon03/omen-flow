@@ -82,10 +82,13 @@ export default function TokenUsageChart({ data, loading }: Props) {
               fontSize: '12px',
             }}
             labelStyle={{ color: '#fff' }}
+            itemStyle={{ color: '#fff' }}
             labelFormatter={(label) => chartDay(String(label))}
-            formatter={(value, name) => {
-              const label = String(name).toLowerCase().includes('prompt') ? 'Prompt' : 'Completion';
-              return [formatTokens(Number(value)), label];
+            formatter={(value, name, item) => {
+              const tokens = formatTokens(Number(value));
+              if (!String(name).toLowerCase().includes('prompt')) return [tokens, 'Completion'];
+              const cached = (item.payload as TokenUsagePoint).cached_prompt_tokens;
+              return [cached ? `${tokens} (${formatTokens(cached)} of these cached)` : tokens, 'Prompt'];
             }}
             itemSorter={() => -1}
           />

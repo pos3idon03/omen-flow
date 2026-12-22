@@ -22,6 +22,7 @@ from app.features.workflow.memory_embedding import memory_embedding_model
 from app.utils.errors import NoEmbeddingModelError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
@@ -227,6 +228,7 @@ async def _consolidate_and_replace(
     return deleted, inserted
 
 
+@counted_as("memory")
 async def _consolidate_group(
     llm: Any,
     memory_type: str,

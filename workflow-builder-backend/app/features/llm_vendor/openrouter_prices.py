@@ -22,9 +22,9 @@ _WAIT_AFTER_FAILURE_SECONDS = 60
 _WARN_AGAIN_SECONDS = 24 * 3600
 _MODEL_ID = re.compile(r"[A-Za-z0-9._:~/-]{1,200}")
 
-# Input and output cost in USD per token, each None when it is not known.
-Costs = tuple[float | None, float | None]
-UNKNOWN: Costs = (None, None)
+# Cost in USD per token of the input, the output, and the input from the cache, each None when it is not known.
+Costs = tuple[float | None, float | None, float | None]
+UNKNOWN: Costs = (None, None, None)
 
 
 class _UnusableListError(ValueError):
@@ -115,8 +115,8 @@ def _costs(model: dict[str, Any]) -> Costs:
     pricing, architecture = model.get("pricing"), model.get("architecture")
     if not isinstance(pricing, dict):
         return UNKNOWN
-    costs = _usd(pricing.get("prompt")), _usd(pricing.get("completion"))
-    if any(costs):
+    costs = _usd(pricing.get("prompt")), _usd(pricing.get("completion")), _usd(pricing.get("input_cache_read"))
+    if any(costs[:2]):
         return costs
     # Without a cost for tokens it is free, unless it is paid in another way. A search is optional.
     # The list does not say what a song costs, so only a model that writes text is taken for free.

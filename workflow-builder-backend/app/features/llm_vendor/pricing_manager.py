@@ -3,11 +3,11 @@
 Uses the ``llm_vendors`` DB table as the primary pricing source and
 falls back to LiteLLM's community-maintained model catalog when no
 DB entry exists. The form, which saves those entries, also reads the list
-of OpenRouter. A run does not: it must not wait for a request, and its cost
-would depend on whether its process happens to have that list.
+of OpenRouter. A run does not need it: OpenRouter says what each call has cost.
 """
 
 import asyncio
+import math
 from functools import lru_cache
 from typing import Any
 
@@ -40,6 +40,31 @@ _OTHER_CATALOG_NAMES: dict[str, tuple[str, ...]] = {
 }
 
 
+# What a vendor has charged for a call in USD, and which part of that, from 0 to 1, was for the input, if it says so.
+Charge = tuple[float, float | None]
+
+
+def charge_of(vendor: str, reply_metadata: dict[str, Any]) -> Charge | None:
+    """What OpenRouter says that it has charged for this reply. No other vendor says it."""
+    if vendor != "openrouter":
+        return None
+    # A streamed reply has no "token_usage". Next to one without a cost, "response_cost" is an estimate of LiteLLM.
+    usage = reply_metadata.get("token_usage")
+    total = _amount(reply_metadata.get("response_cost") if usage is None else usage.get("cost"))
+    if total is None:
+        return None
+    details = (usage or {}).get("cost_details") or {}
+    given = _amount(details.get("upstream_inference_prompt_cost"))
+    output = _amount(details.get("upstream_inference_completions_cost"))
+    if given is None or output is None or not given + output:
+        return total, None
+    return total, given / (given + output)
+
+
+def _amount(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and 0 <= value < math.inf else None
+
+
 async def calculate_usage_cost(
     *,
     vendor_name: str = "",
@@ -47,7 +72,11 @@ async def calculate_usage_cost(
     runtime_model_name: str = "",
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
+    cached_prompt_tokens: int = 0,
+    charge: Charge | None = None,
 ) -> dict[str, float | str]:
+    """What a call has cost in USD: the ``charge``, or else by its price. ``cached_prompt_tokens`` are a part of
+    ``prompt_tokens``."""
     resolved_vendor_name = vendor_name.strip().lower()
     resolved_model_name = model_name.strip().lower()
 
@@ -59,14 +88,39 @@ async def calculate_usage_cost(
     if not resolved_model_name and runtime_model_name and "/" not in runtime_model_name:
         resolved_model_name = runtime_model_name.strip().lower()
 
-    _zero_cost = {
-        "vendor_name": resolved_vendor_name,
+    usage = resolved_vendor_name, resolved_model_name, prompt_tokens, completion_tokens, cached_prompt_tokens
+    if charge:
+        total, share = charge
+        total_cost = round(total, 6)
+        prompt_tokens_cost = round(total * (await _input_share(*usage) if share is None else share), 6)
+        completion_tokens_cost = round(total_cost - prompt_tokens_cost, 6)
+    else:
+        prompt_tokens_cost, completion_tokens_cost = (round(cost, 6) for cost in await _cost_by_price(*usage))
+        total_cost = round(prompt_tokens_cost + completion_tokens_cost, 6)
+    return {
         "model_name": resolved_model_name,
-        "prompt_tokens_cost": 0.0,
-        "completion_tokens_cost": 0.0,
-        "total_cost": 0.0,
+        "prompt_tokens_cost": prompt_tokens_cost,
+        "completion_tokens_cost": completion_tokens_cost,
+        "total_cost": total_cost,
     }
 
+
+async def _input_share(vendor: str, model: str, prompt_tokens: int, completion_tokens: int, cached_prompt_tokens: int) -> float:
+    """Which part of a charge was for the input, from 0 to 1: as its price says, or else by the tokens."""
+    try:
+        given, output = await _cost_by_price(vendor, model, prompt_tokens, completion_tokens, cached_prompt_tokens)
+    except Exception as exc:  # the charge itself is known
+        logger.warning("Price to split a charge not read: %s", type(exc).__name__)
+        given = output = 0.0
+    if not given + output:
+        given, output = prompt_tokens, completion_tokens
+    return given / (given + output) if given + output else 0.0
+
+
+async def _cost_by_price(
+    resolved_vendor_name: str, resolved_model_name: str, prompt_tokens: int, completion_tokens: int, cached_prompt_tokens: int,
+) -> tuple[float, float]:
+    """The cost of the input and of the output in USD, each 0 when no price is known."""
     if (
         not resolved_vendor_name
         or not resolved_model_name
@@ -76,48 +130,55 @@ async def calculate_usage_cost(
             "Pricing short-circuit: vendor=%r, model=%r, prompt_tokens=%d, completion_tokens=%d",
             resolved_vendor_name, resolved_model_name, prompt_tokens, completion_tokens,
         )
-        return _zero_cost
+        return 0.0, 0.0
 
     pricing_row = await llm_vendor_dal.get_llm_vendor_by_name(
         resolved_vendor_name,
         resolved_model_name,
+    ) or await llm_vendor_dal.get_llm_vendor_by_name(  # some are saved as "openai/gpt-4o"
+        resolved_vendor_name,
+        f"{resolved_vendor_name}/{resolved_model_name}",
     )
 
     if pricing_row:
         input_rate = float(pricing_row.get("input_cost_per_million_tokens") or 0.0)
         output_rate = float(pricing_row.get("output_cost_per_million_tokens") or 0.0)
+        cached_rate = pricing_row.get("cached_input_cost_per_million_tokens")  # 0 is free, None is not known
     else:
-        input_rate, output_rate = _litellm_rates(resolved_vendor_name, resolved_model_name)
+        input_rate, output_rate, cached_rate = _litellm_rates(resolved_vendor_name, resolved_model_name)
 
-    if input_rate == 0.0 and output_rate == 0.0:
+    prompt_tokens = max(prompt_tokens, 0)
+    cached_prompt_tokens = min(max(cached_prompt_tokens, 0), prompt_tokens)
+    if cached_prompt_tokens and input_rate and cached_rate is None:
+        listed = _litellm_rates(resolved_vendor_name, resolved_model_name)[2]
+        cached_rate = input_rate if listed is None else min(listed, input_rate)
+    cached_rate = input_rate if cached_rate is None else float(cached_rate)
+
+    if input_rate == 0.0 and output_rate == 0.0 and cached_rate == 0.0:
         logger.debug(
             "Pricing zero rates: vendor=%r, model=%r (DB row found: %s, LiteLLM fallback used: %s)",
             resolved_vendor_name, resolved_model_name, bool(pricing_row), not bool(pricing_row),
         )
-        return _zero_cost
+        return 0.0, 0.0
 
-    prompt_tokens_cost = round((max(prompt_tokens, 0) / 1_000_000) * input_rate, 6)
-    completion_tokens_cost = round((max(completion_tokens, 0) / 1_000_000) * output_rate, 6)
-    return {
-        "vendor_name": resolved_vendor_name,
-        "model_name": resolved_model_name,
-        "prompt_tokens_cost": prompt_tokens_cost,
-        "completion_tokens_cost": completion_tokens_cost,
-        "total_cost": round(prompt_tokens_cost + completion_tokens_cost, 6),
-    }
+    return (
+        ((prompt_tokens - cached_prompt_tokens) * input_rate + cached_prompt_tokens * cached_rate) / 1_000_000,
+        max(completion_tokens, 0) * output_rate / 1_000_000,
+    )
 
 
 @lru_cache(maxsize=256)
-def _litellm_rates(vendor: str, model: str) -> tuple[float, float]:
+def _litellm_rates(vendor: str, model: str) -> tuple[float, float, float | None]:
     """Resolve per-million-token rates from LiteLLM's model catalog.
 
-    Returns ``(input_rate, output_rate)`` in cost-per-million-tokens,
-    or ``(0.0, 0.0)`` if the model is not found.
+    Returns ``(input_rate, output_rate, cached_input_rate)`` in cost-per-million-tokens,
+    or ``(0.0, 0.0, None)`` if the model is not found. The cached one is None when this vendor does not say it.
     """
     import litellm
 
     if costs := _catalog_costs(vendor, model, _catalog()):
-        return tuple((cost or 0.0) * 1_000_000 for cost in costs)
+        given, output, cached = costs
+        return (given or 0.0) * 1_000_000, (output or 0.0) * 1_000_000, None if cached is None else cached * 1_000_000
     # An estimate, also from other vendors: better than a run that seems free. The form saves a price, so it gets none.
     candidates = [
         f"{vendor}/{model}" if vendor else model,
@@ -129,10 +190,10 @@ def _litellm_rates(vendor: str, model: str) -> tuple[float, float]:
             input_cpt = float(info.get("input_cost_per_token") or 0.0)
             output_cpt = float(info.get("output_cost_per_token") or 0.0)
             if input_cpt > 0 or output_cpt > 0:
-                return (input_cpt * 1_000_000, output_cpt * 1_000_000)
+                return (input_cpt * 1_000_000, output_cpt * 1_000_000, None)
         except Exception:
             continue
-    return (0.0, 0.0)
+    return (0.0, 0.0, None)
 
 
 async def get_model_price(vendor_name: str, model_name: str) -> LLMVendorPriceResponse:
@@ -153,9 +214,10 @@ def _find_price(vendor: str, model: str, openrouter: dict[str, Costs]) -> LLMVen
     else:
         costs = _catalog_costs(vendor, model, catalog) or UNKNOWN
     # Rounded to the step of the form, which also removes the noise of floats.
-    input_rate, output_rate = (None if cost is None else round(cost * 1_000_000, 6) for cost in costs)
+    input_rate, output_rate, cached_rate = (None if cost is None else round(cost * 1_000_000, 6) for cost in costs)
     return LLMVendorPriceResponse(
         input_cost_per_million_tokens=input_rate, output_cost_per_million_tokens=output_rate,
+        cached_input_cost_per_million_tokens=cached_rate,
         suggested_model=_suggest(vendor, model, openrouter, catalog) if costs == UNKNOWN else None,
     )
 
@@ -206,7 +268,7 @@ def _catalog_names(vendor: str, catalog: dict[str, dict[str, Any]]) -> dict[str,
 def _catalog_costs(
     vendor: str, model: str, catalog: dict[str, dict[str, Any]],
 ) -> Costs | None:
-    """The input and output cost per token of this model at this vendor, or None when no price is known.
+    """The costs per token of this model at this vendor, or None when no price is known.
 
     Reads the catalog itself: ``litellm.get_model_info`` gives 0 for a price that is missing, and
     asks the server of Ollama.
@@ -216,12 +278,12 @@ def _catalog_costs(
         entry = catalog.get(key, {})
         if not _is_of_vendor(entry, vendor):
             continue
-        costs = entry.get("input_cost_per_token"), entry.get("output_cost_per_token")
+        costs = entry.get("input_cost_per_token"), entry.get("output_cost_per_token"), entry.get("cache_read_input_token_cost")
         # Without a cost for tokens it is free, unless it is paid per image, second, query...
-        paid_otherwise = not any(costs) and any("cost" in name and cost for name, cost in entry.items())
-        if costs == (None, None) or paid_otherwise:
+        paid_otherwise = not any(costs[:2]) and any("cost" in name and cost for name, cost in entry.items())
+        if costs[:2] == (None, None) or paid_otherwise:
             continue
-        if any(costs):
+        if any(costs[:2]):
             return costs
         free = costs  # unless the vendor has it at a price under its other name
     return free

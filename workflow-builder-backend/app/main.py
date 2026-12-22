@@ -21,6 +21,7 @@ from app.routes import register_routers
 from app.routes.refusal import Refusal, database_error_handler, refusal_handler
 from app.utils.config import get_cors_origins
 from app.utils.log_masking import MaskWebhookPathFilter, mask_path
+from app.utils.model_calls import finish_lines
 from app.utils.url_validator import guard_redirects
 
 logger = logging.getLogger(__name__)
@@ -67,6 +68,7 @@ async def lifespan(app: FastAPI):
     from app.features.workflow.checkpoint_pool import close_checkpoint_pool
 
     await close_checkpoint_pool()
+    await finish_lines()
     await db_manager.disconnect()
     logger.info("Database disconnected")
 

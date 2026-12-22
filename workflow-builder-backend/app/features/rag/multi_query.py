@@ -15,6 +15,7 @@ from app.features.rag.embedding_manager import resolve_model_connection
 from app.features.workflow.llm_provider import init_chat_llm
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
@@ -32,6 +33,7 @@ _SYSTEM_PROMPT = (
 )
 
 
+@counted_as("knowledge_search")
 async def generate_query_variations(
     query: str,
     *,

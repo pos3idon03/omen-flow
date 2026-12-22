@@ -29,6 +29,7 @@ from app.features.workflow import workflow_executor
 from app.features.workflow.agent_text import NO_RESPONSE
 from app.features.workflow.human_message import build_human_message
 from app.utils.logger import get_logger
+from app.utils.model_calls import counted_as
 
 logger = get_logger(__name__)
 
@@ -147,7 +148,7 @@ async def _invoke_agent_dry_run(
     except Exception as exc:
         return f"Failed to build agent: {exc}", 0.0, []
 
-    compiled = await _compile_agent_graph(agent_callable)
+    compiled = await _compile_agent_graph(counted_as("simulator")(agent_callable))
     thread_id = f"sim_v2_ag_{uuid.uuid4().hex[:8]}"
     run_config = _build_agent_run_config(thread_id, max_iterations)
 

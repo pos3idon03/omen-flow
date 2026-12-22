@@ -1,4 +1,4 @@
-"""What others see of an agent: its status, its lines in the activity log, what it cost, and its result."""
+"""What others see of an agent: its status, its lines in the activity log, and its result."""
 
 import asyncio
 from dataclasses import dataclass
@@ -22,12 +22,6 @@ from .schema_utils import extract_generated_files
 from .settings import AgentSettings
 
 logger = get_logger(__name__)
-
-_LOGGED_USAGE = (
-    "model_name", "prompt_tokens", "completion_tokens", "total_tokens",
-    "prompt_tokens_cost", "completion_tokens_cost", "total_cost",
-)
-
 
 @dataclass(frozen=True)
 class Reporter:
@@ -81,22 +75,6 @@ def reporter_of(config: dict[str, Any], settings: AgentSettings) -> Reporter:
         department_id=config.get("_department_id", ""),
         bus=config.get("_status_bus"),
     )
-
-
-async def usage_of(message: Any, settings: AgentSettings, vendor: str) -> dict[str, Any]:
-    """The tokens and the costs of this message, as ``Reporter.log`` takes them. All 0 when they cannot be found out:
-    an agent that is done must not fail, and perhaps be run again, for its price."""
-    def details(of: Any) -> Any:
-        return activity_manager.extract_usage_details(
-            of, settings.vendor_name, settings.model_name, fallback_vendor_name=vendor,
-        )
-
-    try:
-        usage = await details(message if isinstance(message, AIMessage) else None)
-    except Exception as exc:
-        logger.warning("Agent '%s': usage not found out: %s", settings.node_name, type(exc).__name__)
-        usage = await details(None)
-    return {name: usage[name] for name in _LOGGED_USAGE}
 
 
 OUTCOME_UNKNOWN = "success:outcome_unknown"  # how an agent ended that may have written something
@@ -231,13 +209,11 @@ def result_of(
     }
 
 
-async def log_the_end(
-    reporter: Reporter, state: WorkflowState, usage: dict[str, Any], started_at: datetime,
-) -> None:
+async def log_the_end(reporter: Reporter, state: WorkflowState, started_at: datetime) -> None:
     finished_at = datetime.now(UTC)
     elapsed = (finished_at - started_at).total_seconds()
     logger.info("Agent '%s' node completed in %.1fs", reporter.node_name, elapsed)
-    await reporter.log(state, "node_completed", **usage, started_at=started_at, finished_at=finished_at)
+    await reporter.log(state, "node_completed", started_at=started_at, finished_at=finished_at)
 
 
 def limit_result(count: int, settings: AgentSettings) -> dict[str, Any]:
