@@ -4,7 +4,7 @@
 -- JSON object encrypted by the backend, '' for none: the database cannot read them.
 --
 -- 'grpc' could be chosen before but always ran as http, so such rows become 'http'.
--- Safe to repeat. deployment/scripts/schema_backend.sql holds the same statements.
+-- Safe to repeat.
 -- Locks tools until it is done; the table has one row per tool, so only for a moment.
 ALTER TABLE public.tools
     ADD COLUMN IF NOT EXISTS command text,

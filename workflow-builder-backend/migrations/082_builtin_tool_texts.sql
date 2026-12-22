@@ -3,8 +3,7 @@
 -- one that exists. The app shows the stored texts, and agents are given the stored
 -- instructions, so without this both would keep the old ones.
 -- One statement, safe to repeat; needs no outer transaction (migrate.sh wraps it in
--- one). The collected schema of deployment/scripts holds no rows, so it has no copy
--- of this: apply this file by hand to a hosted database that has these tools.
+-- one).
 --
 -- People can edit these texts in the app. Description and instructions are replaced
 -- one by one, each only where it is still the text that was shipped before (there

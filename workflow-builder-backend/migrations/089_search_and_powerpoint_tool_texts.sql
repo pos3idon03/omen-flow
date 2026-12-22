@@ -1,8 +1,7 @@
 -- The instructions of the web search, the news search and the PowerPoint tools say what to do when a
 -- search is blocked, and that a refused deck is corrected with a short call, as in their files in
 -- app/features/tools/instructions. 086 says why a migration does this.
--- One statement, safe to repeat; needs no outer transaction (migrate.sh wraps it in one). The
--- collected schema of deployment/scripts holds no rows, so it has no copy of this.
+-- One statement, safe to repeat; needs no outer transaction (migrate.sh wraps it in one).
 --
 -- Only where it is still the text of 082 (searches) or 086 (PowerPoint), known by its md5, so a text
 -- that somebody edited stays. The descriptions did not change.

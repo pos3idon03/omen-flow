@@ -12,7 +12,7 @@
 -- The primary key serves the lookup by tool and person; the index on user_id serves
 -- "my connections" and deleting a person.
 --
--- Safe to repeat. deployment/scripts/schema_backend.sql holds the same statements.
+-- Safe to repeat.
 -- Locks tools until it is done; the table has one row per tool, so only for a moment.
 ALTER TABLE public.tools
     ADD COLUMN IF NOT EXISTS oauth_client_id     text NOT NULL DEFAULT '',

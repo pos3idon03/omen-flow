@@ -11,6 +11,9 @@ COPY app ./app
 COPY seccomp-sandbox.json .
 COPY main.py .
 
+# Kubernetes and OpenShift start it without root, as a user of group 0: let that group write here.
+RUN chgrp -R 0 /app && chmod -R g=u /app
+
 ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8005

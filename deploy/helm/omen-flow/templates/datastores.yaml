@@ -1,0 +1,321 @@
+{{- if .Values.redis.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "redis") | nindent 4 }}
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "redis") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "redis") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 999 "group" 999) | nindent 6 }}
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image }}
+          # appendonly must stay on: plans that wait for an approval depend on it.
+          command: ["sh", "-c", 'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"']
+          env:
+            - name: REDIS_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "REDIS_PASSWORD") | nindent 14 }}
+            # redis-cli reads it, so the probes need no password argument.
+            - name: REDISCLI_AUTH
+              {{- include "omen.secretRef" (dict "root" $ "key" "REDIS_PASSWORD") | nindent 14 }}
+          ports:
+            - name: redis
+              containerPort: 6379
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          # It answers only once it has read its file.
+          startupProbe:
+            exec: {command: ["sh", "-c", "redis-cli ping | grep -q PONG"]}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: ["sh", "-c", "redis-cli ping | grep -q PONG"]}
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+  {{- include "omen.claimTemplate" .Values.redis.persistence | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "redis") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "redis") | nindent 4 }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+{{- end }}
+{{- if .Values.appDb.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: app-db
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "app-db") | nindent 4 }}
+spec:
+  serviceName: app-db
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "app-db") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "app-db") | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 999 "group" 999) | nindent 6 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.appDb.image }}
+          env:
+            - name: POSTGRES_USER
+              value: {{ .Values.appDb.user | quote }}
+            - name: POSTGRES_DB
+              value: {{ .Values.appDb.database | quote }}
+            - name: POSTGRES_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "APP_DB_PASSWORD") | nindent 14 }}
+            # A folder below the mount: a new volume can hold lost+found.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            exec: {command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.appDb.resources | nindent 12 }}
+  {{- include "omen.claimTemplate" .Values.appDb.persistence | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-db
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "app-db") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "app-db") | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+{{- end }}
+{{- if .Values.checkpointDb.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: checkpoint-db
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "checkpoint-db") | nindent 4 }}
+spec:
+  serviceName: checkpoint-db
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "checkpoint-db") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "checkpoint-db") | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 70 "group" 70) | nindent 6 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.checkpointDb.image }}
+          env:
+            - name: POSTGRES_USER
+              value: checkpoint
+            - name: POSTGRES_DB
+              value: checkpoints
+            - name: POSTGRES_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "CHECKPOINT_DB_PASSWORD") | nindent 14 }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            exec: {command: ["sh", "-c", "pg_isready -U checkpoint -d checkpoints"]}
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.checkpointDb.resources | nindent 12 }}
+  {{- include "omen.claimTemplate" .Values.checkpointDb.persistence | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkpoint-db
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "checkpoint-db") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "checkpoint-db") | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgrest
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "postgrest") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "postgrest") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "postgrest") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 1000) | nindent 6 }}
+      initContainers:
+        {{- include "omen.waitForDatabase" (dict "root" $) | nindent 8 }}
+      containers:
+        - name: postgrest
+          image: {{ .Values.postgrest.image }}
+          env:
+            - name: AUTHENTICATOR_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "APP_DB_AUTHENTICATOR_PASSWORD") | nindent 14 }}
+            - name: PGRST_DB_URI
+              value: {{ printf "postgres://authenticator:$(AUTHENTICATOR_PASSWORD)@%s:%v/%s" (include "omen.appDbHost" .) (include "omen.appDbPort" .) .Values.appDb.database | quote }}
+            - name: PGRST_DB_SCHEMAS
+              value: public
+            - name: PGRST_DB_ANON_ROLE
+              value: service_role
+            - name: PGRST_ADMIN_SERVER_PORT
+              value: "3001"
+          ports:
+            - name: http
+              containerPort: 3000
+            - name: admin
+              containerPort: 3001
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            httpGet: {path: /ready, port: admin}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /live, port: admin}
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.postgrest.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgrest
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "postgrest") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "postgrest") | nindent 4 }}
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: supabase-gateway
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "supabase-gateway") | nindent 4 }}
+data:
+  default.conf: |
+    {{- .Files.Get "files/gateway.conf" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supabase-gateway
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "supabase-gateway") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "supabase-gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "supabase-gateway") | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/gateway.conf" | sha256sum | trunc 16 | quote }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 101) | nindent 6 }}
+      containers:
+        - name: nginx
+          image: {{ .Values.supabaseGateway.image }}
+          ports:
+            - name: http
+              containerPort: 8000
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/conf.d
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.supabaseGateway.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: supabase-gateway
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: supabase-gateway
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "supabase-gateway") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "supabase-gateway") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

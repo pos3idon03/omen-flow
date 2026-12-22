@@ -1,7 +1,7 @@
 -- Who started a workflow or agent conversation. Only that person and
 -- administrators may read, continue or stop it; the backend checks this.
 -- Safe to repeat; needs no outer transaction (migrate.sh wraps it in one,
--- run-migrations.sh runs it statement by statement).
+-- plain psql -f runs it statement by statement).
 --
 -- thread_id is the natural key and the primary key: ids are 'thread_<hex>' or
 -- were given by the client, and the backend claims one with

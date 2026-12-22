@@ -1,4 +1,4 @@
--- Assertions after 081, also for a database made from deployment/scripts. Leaves nothing behind.
+-- Assertions after 081. Leaves nothing behind.
 \set ON_ERROR_STOP 1
 BEGIN;
 DO $$

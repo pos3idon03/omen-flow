@@ -4,7 +4,6 @@
 -- has_scripts is kept so that the list of skills needs no files. source says where a skill came from:
 -- 'editor', 'upload' or 'github', and source_url is the GitHub folder of one that was imported.
 -- Safe to repeat; needs no outer transaction (migrate.sh wraps it in one).
--- deployment/scripts/schema_backend.sql holds the same statements.
 CREATE TABLE IF NOT EXISTS public.skills (
     id          uuid PRIMARY KEY,
     name        text NOT NULL CONSTRAINT skills_name_key UNIQUE,

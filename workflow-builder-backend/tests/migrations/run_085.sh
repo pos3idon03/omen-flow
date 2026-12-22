@@ -1,7 +1,7 @@
 #!/bin/sh
 # Applies 001-085 in a throwaway Postgres with rows of 085_fixture.sql: through
-# deploy/db/migrate.sh (outer transaction), as psql -f (no transaction) and with the
-# collected schema of a hosted database. Runs 085_assert.sql after each, then
+# deploy/db/migrate.sh (outer transaction) and as psql -f (no transaction). Runs
+# 085_assert.sql after each, then
 # switches a built-in tool off, applies it again and checks that it stays off.
 # DOCKER selects the engine, e.g. DOCKER="docker --context default".
 set -eu
@@ -46,11 +46,6 @@ migrate() {
 }
 
 N="omen-085-test-$$"
-collected() {
-  for f in schema_auth_gateway.sql schema_backend.sql; do
-    psql_in "$1" -c "SET client_min_messages = warning" -f - <"$REPO/deployment/scripts/$f" >/dev/null
-  done
-}
 switch_off() { psql_in "$1" -c "UPDATE public.tools SET deep_agents = false WHERE name = 'on: switched off later'"; }
 still_off() {
   [ "$(psql_in "$1" -tA -c "SELECT string_agg(name, ',' ORDER BY name) FROM public.tools WHERE deep_agents")" \
@@ -80,15 +75,3 @@ switch_off "$N-b"
 psql_in "$N-b" <"$MIGRATIONS/$TARGET"
 still_off "$N-b"
 echo "pass 2 ok"
-
-echo "== pass 3: the collected schema files on a database of before 085, twice =="
-start "$N-c"
-collected "$N-c"
-psql_in "$N-c" -c "ALTER TABLE public.tools DROP COLUMN deep_agents" # as it was before 085
-psql_in "$N-c" <"$HERE/085_fixture.sql"
-collected "$N-c"
-psql_in "$N-c" <"$HERE/085_assert.sql"
-switch_off "$N-c"
-collected "$N-c"
-still_off "$N-c"
-echo "pass 3 ok"

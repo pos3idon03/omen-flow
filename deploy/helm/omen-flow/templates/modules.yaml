@@ -1,0 +1,518 @@
+{{- /* The profiles crawl, mcp-runner, ocr, graph, ollama and tracing of docker-compose.yml. */ -}}
+{{- if .Values.crawl4ai.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crawl4ai
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "crawl4ai") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "crawl4ai") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "crawl4ai") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      # Its image chooses the user. On OpenShift it may need the nonroot SCC.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: crawl4ai
+          image: {{ .Values.crawl4ai.image }}
+          env:
+            # Without a token it does not listen on the network.
+            - name: CRAWL4AI_API_TOKEN
+              {{- include "omen.secretRef" (dict "root" $ "key" "CRAWL4AI_API_TOKEN") | nindent 14 }}
+          ports:
+            - name: http
+              containerPort: 11235
+          volumeMounts:
+            # The browser needs more shared memory than the 64 MB of a container.
+            - name: shm
+              mountPath: /dev/shm
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.crawl4ai.resources | nindent 12 }}
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: crawl4ai
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "crawl4ai") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "crawl4ai") | nindent 4 }}
+  ports:
+    - name: http
+      port: 11235
+      targetPort: http
+---
+{{- end }}
+{{- if .Values.mcpRunner.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-runner
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "mcp-runner") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "mcp-runner") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "mcp-runner") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.imagePullSecrets" . | nindent 6 }}
+      {{- include "omen.podSecurity" (dict "root" $ "user" 10001) | nindent 6 }}
+      # It runs packages of strangers: no token of the Kubernetes API.
+      automountServiceAccountToken: false
+      containers:
+        - name: mcp-runner
+          image: {{ include "omen.image" (dict "root" $ "name" "mcp-runner") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            # Without a key it does not start.
+            - name: MCP_RUNNER_API_KEY
+              {{- include "omen.secretRef" (dict "root" $ "key" "MCP_RUNNER_API_KEY") | nindent 14 }}
+            # One can need 200 MB. When all places are taken, the server that was idle longest makes room.
+            - name: MCP_RUNNER_MAX_SERVERS
+              value: {{ .Values.mcpRunner.maxServers | quote }}
+          ports:
+            - name: http
+              containerPort: 8028
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.mcpRunner.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-runner
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "mcp-runner") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "mcp-runner") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8028
+      targetPort: http
+---
+{{- end }}
+{{- if .Values.documentsReader.enabled }}
+{{ include "omen.pvc" (dict "root" $ "name" "documents-reader" "component" "documents-reader" "p" .Values.documentsReader.persistence) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: documents-reader
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "documents-reader") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "documents-reader") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "documents-reader") | nindent 8 }}
+    spec:
+      {{- include "omen.imagePullSecrets" . | nindent 6 }}
+      {{- include "omen.podSecurity" (dict "root" $ "user" .Values.appUser) | nindent 6 }}
+      initContainers:
+        {{- include "omen.prepareData" (dict "root" $) | nindent 8 }}
+        - name: prepare-own
+          image: {{ include "omen.image" (dict "root" $ "name" "db-setup") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "mkdir -p /own/documents /own/home"]
+          volumeMounts:
+            - name: own
+              mountPath: /own
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      containers:
+        - name: documents-reader
+          image: {{ include "omen.image" (dict "root" $ "name" "documents-reader") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            # The models of PaddleOCR go to $HOME/.paddlex, on the volume.
+            - name: HOME
+              value: /home/reader
+            - {name: OCR_ENABLED, value: "true"}
+            - {name: OCR_LANG, value: {{ .Values.documentsReader.ocrLang | quote }}}
+            - {name: MAX_OCR_CHARS, value: "50000"}
+            - {name: MAX_PDF_CHARS, value: "100000"}
+            - {name: FLAGS_allocator_strategy, value: naive_best_fit}
+            - {name: FLAGS_eager_delete_tensor_gb, value: "0.0"}
+            - {name: FLAGS_fraction_of_gpu_memory_to_use, value: "0"}
+            - {name: OMP_NUM_THREADS, value: "1"}
+            - {name: MKL_NUM_THREADS, value: "1"}
+            - {name: PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK, value: "True"}
+          ports:
+            - name: http
+              containerPort: 8030
+          volumeMounts:
+            - name: data
+              mountPath: /app/data/shared
+              subPath: shared
+            # The text of files that a run still reads, which may wait days for an approval, and the models.
+            - name: own
+              mountPath: /app/data/documents
+              subPath: documents
+            - name: own
+              mountPath: /home/reader
+              subPath: home
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.documentsReader.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "omen.dataClaim" . }}
+        - name: own
+          persistentVolumeClaim:
+            claimName: documents-reader
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: documents-reader
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "documents-reader") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "documents-reader") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8030
+      targetPort: http
+---
+{{- end }}
+{{- if .Values.neo4j.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: neo4j
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "neo4j") | nindent 4 }}
+spec:
+  serviceName: neo4j
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "neo4j") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "neo4j") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 7474 "group" 7474) | nindent 6 }}
+      containers:
+        - name: neo4j
+          image: {{ .Values.neo4j.image }}
+          env:
+            - name: NEO4J_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "NEO4J_PASSWORD") | nindent 14 }}
+            - name: NEO4J_AUTH
+              value: {{ printf "%s/$(NEO4J_PASSWORD)" .Values.neo4j.user | quote }}
+            - name: NEO4J_PLUGINS
+              value: '["apoc"]'
+          ports:
+            - name: bolt
+              containerPort: 7687
+            - name: http
+              containerPort: 7474
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          startupProbe:
+            tcpSocket: {port: bolt}
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: {port: bolt}
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.neo4j.resources | nindent 12 }}
+  {{- include "omen.claimTemplate" .Values.neo4j.persistence | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: neo4j
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "neo4j") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "neo4j") | nindent 4 }}
+  ports:
+    - name: bolt
+      port: 7687
+      targetPort: bolt
+    - name: http
+      port: 7474
+      targetPort: http
+---
+{{- end }}
+{{- if .Values.ollama.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ollama
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "ollama") | nindent 4 }}
+spec:
+  serviceName: ollama
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "ollama") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "ollama") | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" .Values.appUser) | nindent 6 }}
+      containers:
+        - name: ollama
+          image: {{ .Values.ollama.image }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: OLLAMA_MODELS
+              value: /models
+            # A model stays loaded: the first answer after a pause does not wait for it.
+            - name: OLLAMA_KEEP_ALIVE
+              value: "-1"
+          ports:
+            - name: http
+              containerPort: 11434
+          volumeMounts:
+            - name: data
+              mountPath: /models
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.ollama.resources | nindent 12 }}
+      {{- with .Values.ollama.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ollama.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- include "omen.claimTemplate" .Values.ollama.persistence | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "ollama") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "ollama") | nindent 4 }}
+  ports:
+    - name: http
+      port: 11434
+      targetPort: http
+---
+# Pulls the models, once for each list of them.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "ollama-pull-%s" (join " " .Values.ollama.models | sha256sum | trunc 8) }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "ollama-pull") | nindent 4 }}
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "ollama-pull") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      {{- include "omen.podSecurity" (dict "root" $ "user" .Values.appUser) | nindent 6 }}
+      containers:
+        - name: pull
+          image: {{ .Values.ollama.image }}
+          command: ["sh", "-c", 'for m in $OLLAMA_PULL_MODELS; do ollama pull "$m" || exit 1; done']
+          env:
+            - name: HOME
+              value: /tmp
+            - name: OLLAMA_HOST
+              value: http://ollama:11434
+            - name: OLLAMA_PULL_MODELS
+              value: {{ join " " .Values.ollama.models | quote }}
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+---
+{{- end }}
+{{- if .Values.phoenix.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: phoenix-db
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "phoenix-db") | nindent 4 }}
+spec:
+  serviceName: phoenix-db
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "phoenix-db") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "phoenix-db") | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 70 "group" 70) | nindent 6 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.phoenix.dbImage }}
+          env:
+            - {name: POSTGRES_USER, value: phoenix}
+            - {name: POSTGRES_DB, value: phoenix}
+            - name: POSTGRES_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "PHOENIX_DB_PASSWORD") | nindent 14 }}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            exec: {command: ["sh", "-c", "pg_isready -U phoenix -d phoenix"]}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+  {{- include "omen.claimTemplate" .Values.phoenix.persistence | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix-db
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "phoenix-db") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "phoenix-db") | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phoenix
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "phoenix") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "phoenix") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "phoenix") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 65532) | nindent 6 }}
+      containers:
+        - name: phoenix
+          image: {{ .Values.phoenix.image }}
+          env:
+            - name: PHOENIX_DB_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "PHOENIX_DB_PASSWORD") | nindent 14 }}
+            - name: PHOENIX_SQL_DATABASE_URL
+              value: postgresql://phoenix:$(PHOENIX_DB_PASSWORD)@phoenix-db:5432/phoenix
+            - {name: PHOENIX_GRPC_PORT, value: "4317"}
+            - {name: PHOENIX_PORT, value: "6006"}
+            - {name: PHOENIX_WORKING_DIR, value: /tmp/phoenix}
+          ports:
+            - name: http
+              containerPort: 6006
+            - name: otlp
+              containerPort: 4317
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.phoenix.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "phoenix") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "phoenix") | nindent 4 }}
+  ports:
+    - name: http
+      port: 6006
+      targetPort: http
+    - name: otlp
+      port: 4317
+      targetPort: otlp
+{{- end }}

@@ -1,0 +1,365 @@
+# omen-flow on Kubernetes or OpenShift. deploy/helm/README.md has the steps.
+#
+# One installation per namespace: the services keep the names that they have in
+# docker-compose.yml (redis, app-db, mcp-excel, ...), because the backend finds them by
+# those names and refuses to let a model or an MCP server that somebody enters be one of them.
+
+# --- Images ------------------------------------------------------------------
+
+# The images of this repository: <registry>/omen-flow-<name>:<tag>, as
+# .github/workflows/images.yml pushes them. Third-party images are set per module below.
+image:
+  registry: ghcr.io/pos3idon03
+  # Empty: the appVersion of the chart.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+#  - name: my-registry
+
+# --- Platform ----------------------------------------------------------------
+
+openshift:
+  # Routes instead of an Ingress, and no fixed user ids: the security context
+  # constraints of OpenShift give each pod a user of their own.
+  enabled: false
+
+# The frontends must name the backend and the gateway in full, as nginx does not use
+# the search domains: <service>.<namespace>.svc.<clusterDomain>.
+clusterDomain: cluster.local
+
+# The user that the images of this repository run as, when OpenShift does not choose one.
+# They write only where group 0 may, so any user of group 0 works too.
+appUser: 10001
+
+# --- Addresses ---------------------------------------------------------------
+
+# The public addresses of the two apps, with https. Links in e-mails, OAuth sign-ins of
+# MCP tools and the webhooks of Telegram and Slack (<builder>/api) are built from them.
+urls:
+  builder: https://builder.example.com
+  chat: https://chat.example.com
+
+ingress:
+  enabled: true
+  className: ""
+  # Answers arrive as server-sent events: no buffering, and 5 minutes without data.
+  # These are for ingress-nginx; set the like of them for another controller.
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+  # One Secret with a certificate for both names, or leave it empty and let
+  # cert-manager (an annotation above) or the controller do it.
+  tlsSecretName: ""
+
+# OpenShift only (openshift.enabled). Edge TLS with the certificate of the router.
+route:
+  annotations:
+    haproxy.router.openshift.io/timeout: 300s
+
+# --- Secrets -----------------------------------------------------------------
+
+secrets:
+  # The name of a Secret that you made yourself, with every key of
+  # templates/secret.yaml. Empty: the chart makes one at the first install, with random
+  # values for what you leave out below, and keeps them at every upgrade.
+  existingSecret: ""
+  # Values for the Secret of the chart, by key, for example a TOTP_ENCRYPTION_KEY that
+  # you already use. Do not commit them: pass them with --set or a values file kept apart.
+  values: {}
+
+# --- Accounts (auth-gateway) -------------------------------------------------
+
+auth:
+  # The first administrator, made at the first start. Its password is
+  # SEED_ADMIN_PASSWORD in the Secret (NOTES.txt says how to read it).
+  seedAdminEmail: ""
+  signupEnabled: false
+  # Other websites that may call the gateway and the backend from a browser, separated by commas.
+  corsOrigins: ""
+  jwtExpireDays: 7
+  accessTokenMinutes: 15
+  # The proxies in front of the gateway: the ingress controller and the frontends.
+  # Sign-in limits count per visitor only when these are right. Add the pod network of
+  # your cluster if it is not in a private range (some use 100.64.0.0/10).
+  trustedProxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  # For "Forgot password". SMTP_PASSWORD goes in the Secret.
+  smtp:
+    host: ""
+    port: 587
+    user: ""
+    fromEmail: ""
+    useTls: true
+
+authGateway:
+  replicas: 1
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 256Mi}
+  # Profile pictures. With more than one replica, the claim must be ReadWriteMany.
+  persistence:
+    size: 1Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# --- Backend and worker ------------------------------------------------------
+
+# What the backend and the worker both get.
+app:
+  # Plain settings, for example LLM_MODEL: gemini/gemini-2.5-flash.
+  env: {}
+  # Secrets whose keys become variables, for example one with GEMINI_API_KEY.
+  envFromSecrets: []
+  # Models or MCP servers in your own network: host names, without ports, separated by commas.
+  allowedPrivateHosts: ""
+  # "none" cuts sandbox code off from every network. "bridge" gives it the internet.
+  sandboxNetwork: none
+
+backend:
+  # Scheduled runs are queued once, whatever the number of replicas. Each one seeds the
+  # built-in tools at its start, so start a second one after the first is up.
+  replicas: 1
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+worker:
+  # Always one: at its start it takes over every job that was at work (worker.py).
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 3Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+builderFrontend:
+  replicas: 1
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+chatFrontend:
+  replicas: 1
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+# Files that people upload and that agents make, shared by the backend, the worker and the
+# tool servers. ReadWriteMany (NFS, EFS, Azure Files, CephFS, ...) unless every one of
+# those pods runs on one node.
+persistence:
+  data:
+    size: 20Gi
+    storageClass: ""
+    accessMode: ReadWriteMany
+    existingClaim: ""
+
+# --- Databases and queue -----------------------------------------------------
+
+# The app database: Postgres with pgvector, reached through PostgREST.
+appDb:
+  # false: use your own Postgres 16 with pgvector (external below).
+  enabled: true
+  image: pgvector/pgvector:pg16
+  database: omen
+  user: omen
+  persistence:
+    size: 20Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  # With enabled: false. user must be allowed to create roles and extensions (vector,
+  # pgcrypto, uuid-ossp), as the administrator of a managed database is. Its password is
+  # APP_DB_PASSWORD in the Secret.
+  external:
+    host: ""
+    port: 5432
+
+# Paused runs and approvals (LangGraph checkpoints).
+checkpointDb:
+  enabled: true
+  image: postgres:16-alpine
+  persistence:
+    size: 10Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  # With enabled: false: the full address, such as postgresql://user:pw@host:5432/checkpoints,
+  # as CHECKPOINT_DB_URI in the Secret.
+
+redis:
+  # false: your own Redis. It must keep its data (appendonly yes): plans that wait for an approval need it.
+  enabled: true
+  image: redis:7-alpine
+  persistence:
+    size: 2Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  # With enabled: false. The password is REDIS_PASSWORD in the Secret.
+  external:
+    host: ""
+    port: 6379
+
+postgrest:
+  image: postgrest/postgrest:v12.2.3
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+supabaseGateway:
+  image: nginxinc/nginx-unprivileged:alpine
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+
+dbSetup:
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# --- Optional modules (the profiles of docker-compose.yml) -------------------
+
+# mcp: the Excel, Word, PowerPoint, PDF, MarkItDown and Draw.io tool servers, Gotenberg and SearXNG.
+mcp:
+  enabled: false
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+  gotenberg:
+    image: gotenberg/gotenberg:8
+  searxng:
+    image: searxng/searxng:latest
+
+# crawl: Crawl4AI, which reads whole web pages for agents. It can reach the internet, but
+# not the private ranges of networkPolicy.privateCIDRs.
+crawl4ai:
+  enabled: false
+  image: unclecode/crawl4ai:0.9.5
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 3Gi}
+
+# mcp-runner: runs MCP servers that start with uvx or npx. Kept off the private ranges like Crawl4AI.
+mcpRunner:
+  enabled: false
+  maxServers: 8
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "2", memory: 2Gi}
+
+# ocr: the documents-reader (PaddleOCR).
+documentsReader:
+  enabled: false
+  ocrLang: el
+  persistence:
+    size: 10Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 8Gi}
+
+# graph: Neo4j for graph RAG.
+neo4j:
+  enabled: false
+  image: neo4j:5-community
+  user: neo4j
+  persistence:
+    size: 10Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1536Mi}
+
+# sandbox: runs the code of agents, each conversation in a container of its own. The
+# sandbox-service starts those containers in a Docker daemon of its own pod (docker:dind),
+# which must be privileged: on OpenShift that needs the privileged SCC, and the namespace
+# needs the "privileged" Pod Security level. The daemon pulls <registry>/omen-flow-sandbox-base
+# itself, with imagePullSecret below when the registry is private.
+sandbox:
+  enabled: false
+  dindImage: docker:29-dind
+  # Empty: <registry>/omen-flow-sandbox-base:<tag>.
+  sandboxImage: ""
+  # A kubernetes.io/dockerconfigjson Secret with which the daemon pulls sandboxImage, for a
+  # private registry. Empty: the first of imagePullSecrets, if any.
+  imagePullSecret: ""
+  # The settings of docker-compose.yml.
+  timeout: 30
+  memoryLimit: 256m
+  cpuLimit: "0.5"
+  maxSessions: 10
+  sessionTtlSeconds: 900
+  maxStepSessions: 4
+  stepSessionTtlSeconds: 180
+  pidsLimit: 64
+  # runsc for gVisor, when the daemon has it.
+  runtime: ""
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  dindResources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 4Gi}
+
+# ollama: a local model, so no hosted model is needed. Give it a GPU node with
+# nodeSelector, tolerations and resources (nvidia.com/gpu: 1) when you have one.
+ollama:
+  enabled: false
+  image: ollama/ollama:latest
+  # Pulled by a job after each change. The backend uses LLM_MODEL (default ollama/llama3.2:3b).
+  models: [llama3.2:3b]
+  persistence:
+    size: 30Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: "1", memory: 4Gi}
+    limits: {memory: 8Gi}
+  nodeSelector: {}
+  tolerations: []
+
+# tracing: Phoenix and its Postgres. kubectl port-forward svc/phoenix 6006 opens it.
+phoenix:
+  enabled: false
+  image: arizephoenix/phoenix:latest
+  dbImage: postgres:16-alpine
+  persistence:
+    size: 10Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+# --- Network -----------------------------------------------------------------
+
+networkPolicy:
+  # Who may connect to each service, as the networks of docker-compose.yml say. Needs a
+  # network plugin that enforces NetworkPolicy (Calico, Cilium, OVN-Kubernetes, ...).
+  enabled: true
+  # Crawl4AI, the mcp-runner and the sandbox reach the internet, but none of these.
+  privateCIDRs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+  # Who else may scrape /metrics of the backend and the gateway, for example
+  # - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+  metricsFrom: []
+
+# A ServiceMonitor (Prometheus Operator) for the backend and the gateway.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}

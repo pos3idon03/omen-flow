@@ -192,7 +192,7 @@ services:
       VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
     # On Windows, use http://127.0.0.1:3000 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
-      - "${LISTEN_ADDRESS:-127.0.0.1}:${BUILDER_FRONTEND_PORT:-3000}:80"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${BUILDER_FRONTEND_PORT:-3000}:8080"
     deploy:
       resources:
         limits:
@@ -212,7 +212,7 @@ services:
       VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
     # On Windows, use http://127.0.0.1:3001 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
-      - "${LISTEN_ADDRESS:-127.0.0.1}:${CHAT_FRONTEND_PORT:-3001}:80"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${CHAT_FRONTEND_PORT:-3001}:8080"
     deploy:
       resources:
         limits:

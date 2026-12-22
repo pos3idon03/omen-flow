@@ -1,0 +1,209 @@
+{{- if .Values.mcp.enabled }}
+{{- $servers := list
+  (dict "name" "mcp-drawio" "port" 8018 "files" false)
+  (dict "name" "mcp-excel" "port" 8023 "files" true)
+  (dict "name" "mcp-markitdown" "port" 8024 "files" true)
+  (dict "name" "mcp-word" "port" 8025 "files" true)
+  (dict "name" "mcp-powerpoint" "port" 8026 "files" true)
+  (dict "name" "mcp-pdf" "port" 8027 "files" true) }}
+{{- range $s := $servers }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $s.name }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" $s.name) | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" $s.name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" $s.name) | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" $ | nindent 8 }}
+    spec:
+      {{- include "omen.imagePullSecrets" $ | nindent 6 }}
+      {{- include "omen.podSecurity" (dict "root" $ "user" $.Values.appUser) | nindent 6 }}
+      {{- if $s.files }}
+      initContainers:
+        {{- include "omen.prepareData" (dict "root" $) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          image: {{ include "omen.image" (dict "root" $ "name" $s.name) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $s.port }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: MCP_INTERNAL_API_KEY
+              {{- include "omen.secretRef" (dict "root" $ "key" "MCP_INTERNAL_API_KEY") | nindent 14 }}
+            {{- if eq $s.name "mcp-pdf" }}
+            - name: GOTENBERG_URL
+              value: http://gotenberg:3000
+            {{- end }}
+          {{- if $s.files }}
+          # The files that the backend shares with the tool servers, by name.
+          volumeMounts:
+            - name: data
+              mountPath: /workdir
+              subPath: shared
+          {{- end }}
+          {{- include "omen.containerSecurity" $ | nindent 10 }}
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            {{- toYaml $.Values.mcp.resources | nindent 12 }}
+      {{- if $s.files }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "omen.dataClaim" $ }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $s.name }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" $s.name) | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" $s.name) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $s.port }}
+      targetPort: http
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gotenberg
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "gotenberg") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "gotenberg") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "gotenberg") | nindent 8 }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 1001) | nindent 6 }}
+      containers:
+        - name: gotenberg
+          image: {{ .Values.mcp.gotenberg.image }}
+          env:
+            - name: HOME
+              value: /home/gotenberg
+          ports:
+            - name: http
+              containerPort: 3000
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gotenberg
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "gotenberg") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "gotenberg") | nindent 4 }}
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "searxng") | nindent 4 }}
+data:
+  settings.yml: |
+    {{- .Files.Get "files/searxng-settings.yml" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "searxng") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "searxng") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "searxng") | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/searxng-settings.yml" | sha256sum | trunc 16 | quote }}
+    spec:
+      {{- include "omen.podSecurity" (dict "root" $ "user" 977 "group" 977) | nindent 6 }}
+      containers:
+        - name: searxng
+          image: {{ .Values.mcp.searxng.image }}
+          env:
+            # It listens on "::" by default, which fails in pods without IPv6.
+            - name: GRANIAN_HOST
+              value: 0.0.0.0
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: settings
+              mountPath: /etc/searxng/settings.yml
+              subPath: settings.yml
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+      volumes:
+        - name: settings
+          configMap:
+            name: searxng
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "searxng") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "searxng") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}

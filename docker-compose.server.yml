@@ -75,7 +75,7 @@ services:
       # The same switch as auth-gateway: it hides the sign-up form.
       VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
     ports: !override
-      - "127.0.0.1:${BUILDER_FRONTEND_PORT:-3000}:80"
+      - "127.0.0.1:${BUILDER_FRONTEND_PORT:-3000}:8080"
 
   chat-frontend:
     build:
@@ -85,7 +85,7 @@ services:
     environment:
       VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
     ports: !override
-      - "127.0.0.1:${CHAT_FRONTEND_PORT:-3001}:80"
+      - "127.0.0.1:${CHAT_FRONTEND_PORT:-3001}:8080"
 
   redis:
     environment:

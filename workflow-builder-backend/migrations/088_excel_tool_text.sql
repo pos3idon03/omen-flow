@@ -1,7 +1,6 @@
 -- The instructions of the built-in Excel tools say that a refused workbook is corrected with a short
 -- call, as in app/features/tools/instructions/excel_toolkit.json. 086 says why a migration does this.
--- One statement, safe to repeat; needs no outer transaction (migrate.sh wraps it in one). The
--- collected schema of deployment/scripts holds no rows, so it has no copy of this.
+-- One statement, safe to repeat; needs no outer transaction (migrate.sh wraps it in one).
 --
 -- Only where it is still the text of 086, known by its md5, so a text that somebody edited stays.
 UPDATE public.tools

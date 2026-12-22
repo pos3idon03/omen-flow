@@ -66,6 +66,20 @@ async def test_a_visitor_has_one_limit(start, address, other):
     assert (await login(call, other)).status_code == 401
 
 
+@pytest.mark.parametrize("value,kept", [
+    (None, "memory://"), ("", "memory://"), ("  ", "memory://"),
+    ("redis://:pw@redis:6379/1", "redis://:pw@redis:6379/1"),  # several gateways count together there
+])
+def test_the_counts_are_kept_where_the_setting_says(monkeypatch, value, kept):
+    from app.utils import rate_limit
+
+    if value is None:
+        monkeypatch.delenv("RATE_LIMIT_STORAGE_URL", raising=False)
+    else:
+        monkeypatch.setenv("RATE_LIMIT_STORAGE_URL", value)
+    assert rate_limit.storage() == kept
+
+
 async def test_an_address_that_is_none_still_counts(start):
     call = start()
     assert [(await login(call, "unknown")).status_code for _ in range(11)][-1] == 429

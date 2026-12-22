@@ -34,7 +34,7 @@ def _is_root_liveness_path(path: str) -> bool:
 
 
 def _is_public_path(path: str, method: str) -> bool:
-    # Many platforms (e.g. Koyeb) probe `/` with GET; some use HEAD. Use scope-style
+    # Load balancers and platforms often probe `/` with GET; some use HEAD. Use scope-style
     # path/method (caller) so we match even when URL parsing differs.
     m = (method or "GET").upper()
     if _is_root_liveness_path(path) and m in ("GET", "HEAD"):

@@ -6,8 +6,6 @@
 -- Only rows without an address are built-in. One with an address is a server that
 -- somebody added, also when it names a built-in source_tool, and stays off.
 --
--- deployment/scripts/schema_backend.sql holds the same block: with a plain ADD COLUMN
--- there, a hosted database would get the column without the values.
 -- Locks tools until it is done; the table has one row per tool, so only for a moment.
 DO $$
 BEGIN

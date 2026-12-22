@@ -4,7 +4,7 @@
 -- Set a primary model in Settings, or LLM_MODEL, first: without one, the small local Ollama
 -- model is used.
 -- One statement, so nothing is half done without an outer transaction, and safe to
--- repeat. deployment/scripts holds no rows: apply this file by hand to a hosted database.
+-- repeat.
 --
 -- Cannot be undone from the data: afterwards these rows look like new ones. To be able
 -- to go back, dump nodes and standalone_agents first (it can hold keys):

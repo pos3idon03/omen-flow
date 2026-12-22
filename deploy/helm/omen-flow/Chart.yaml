@@ -1,0 +1,8 @@
+apiVersion: v2
+name: omen-flow
+description: The workflow builder, the chat, their backend and the optional tool servers, on Kubernetes or OpenShift.
+type: application
+# The version of this chart. appVersion is the default tag of the images (image.tag).
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.25.0-0"

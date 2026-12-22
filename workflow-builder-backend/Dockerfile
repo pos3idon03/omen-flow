@@ -17,7 +17,8 @@ COPY app ./app
 COPY main.py .
 COPY governance-policy.yaml .
 
-RUN mkdir -p /app/data
+# Kubernetes and OpenShift start it without root, as a user of group 0: let that group write here.
+RUN mkdir -p /app/data && chgrp -R 0 /app && chmod -R g=u /app
 
 ENV PYTHONUNBUFFERED=1
 

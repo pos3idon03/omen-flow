@@ -54,7 +54,7 @@ def test_sandbox_code_has_no_network_unless_somebody_turns_it_on():
     assert "SANDBOX_NETWORK=${SANDBOX_NETWORK:-none}" in found["sandbox-service"]["environment"]
     for name in ("workflow-builder-backend", "workflow-worker"):  # they tell the agent what its code can reach
         assert found[name]["environment"]["SANDBOX_NETWORK"] == "${SANDBOX_NETWORK:-none}"
-    for example in ("deploy/server.env.example", "deployment/.env.template"):
+    for example in ("deploy/server.env.example",):
         assert re.findall(r"(?m)^SANDBOX_NETWORK=(.*)$", (ROOT / example).read_text()) == ["none"], example
     code = (ROOT / "sandbox-service/app/services/container_manager.py").read_text()
     assert re.findall(r'"SANDBOX_NETWORK", "(\w+)"', code) == ["none"]

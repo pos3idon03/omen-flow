@@ -1,0 +1,143 @@
+{{- /*
+The sandbox-service starts a container for each conversation. On Kubernetes it does so in a Docker
+daemon of its own pod (docker:dind), never with the Docker socket of a node. They meet on a socket
+in a shared folder, so the daemon listens on no network port. The daemon must be privileged.
+*/ -}}
+{{- if .Values.sandbox.enabled }}
+{{- $pullSecret := .Values.sandbox.imagePullSecret | default ((first .Values.imagePullSecrets | default dict).name) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sandbox-service
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "sandbox-service") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "sandbox-service") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "sandbox-service") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.imagePullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox-service
+          image: {{ include "omen.image" (dict "root" $ "name" "sandbox-service") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: DOCKER_HOST
+              value: unix:///var/run/dind/docker.sock
+            {{- if $pullSecret }}
+            # The client sends the credentials of this file when the daemon pulls SANDBOX_IMAGE.
+            - name: DOCKER_CONFIG
+              value: /var/run/registry-auth
+            {{- end }}
+            - name: SANDBOX_IMAGE
+              value: {{ default (include "omen.image" (dict "root" $ "name" "sandbox-base")) .Values.sandbox.sandboxImage | quote }}
+            # Marks its containers, so that at its start it removes only those that it left itself.
+            - name: SANDBOX_INSTALLATION
+              value: {{ .Release.Name | quote }}
+            - {name: SANDBOX_TIMEOUT, value: {{ .Values.sandbox.timeout | quote }}}
+            - {name: SANDBOX_MEMORY_LIMIT, value: {{ .Values.sandbox.memoryLimit | quote }}}
+            - {name: SANDBOX_CPU_LIMIT, value: {{ .Values.sandbox.cpuLimit | quote }}}
+            - {name: SANDBOX_MAX_SESSIONS, value: {{ .Values.sandbox.maxSessions | quote }}}
+            - {name: SESSION_TTL_SECONDS, value: {{ .Values.sandbox.sessionTtlSeconds | quote }}}
+            - {name: SANDBOX_MAX_STEP_SESSIONS, value: {{ .Values.sandbox.maxStepSessions | quote }}}
+            - {name: STEP_SESSION_TTL_SECONDS, value: {{ .Values.sandbox.stepSessionTtlSeconds | quote }}}
+            # "none" cuts sandbox code off from every network. "bridge" gives it the internet.
+            - {name: SANDBOX_NETWORK, value: {{ .Values.app.sandboxNetwork | quote }}}
+            - {name: SANDBOX_PIDS_LIMIT, value: {{ .Values.sandbox.pidsLimit | quote }}}
+            - {name: SECCOMP_PROFILE_PATH, value: /app/seccomp-sandbox.json}
+            - {name: SANDBOX_RUNTIME, value: {{ .Values.sandbox.runtime | quote }}}
+            # Must match the backend's and worker's. Without it every call is refused.
+            - name: SANDBOX_API_KEY
+              {{- include "omen.secretRef" (dict "root" $ "key" "SANDBOX_API_KEY") | nindent 14 }}
+          ports:
+            - name: http
+              containerPort: 8005
+          volumeMounts:
+            - name: dind-socket
+              mountPath: /var/run/dind
+            {{- if $pullSecret }}
+            - name: registry-auth
+              mountPath: /var/run/registry-auth
+              readOnly: true
+            {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            {{- if not .Values.openshift.enabled }}
+            runAsUser: {{ .Values.appUser }}
+            {{- end }}
+            # The socket of the daemon belongs to group 0.
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.sandbox.resources | nindent 12 }}
+        - name: dind
+          image: {{ .Values.sandbox.dindImage }}
+          args:
+            - --host=unix:///var/run/dind/docker.sock
+            - --group=0
+          env:
+            # No TLS: it listens on the socket only.
+            - name: DOCKER_TLS_CERTDIR
+              value: ""
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: dind-socket
+              mountPath: /var/run/dind
+            - name: dind-storage
+              mountPath: /var/lib/docker
+          resources:
+            {{- toYaml .Values.sandbox.dindResources | nindent 12 }}
+      volumes:
+        - name: dind-socket
+          emptyDir: {}
+        # The images and the containers of the conversations, gone with the pod.
+        - name: dind-storage
+          emptyDir: {}
+        {{- if $pullSecret }}
+        - name: registry-auth
+          secret:
+            secretName: {{ $pullSecret }}
+            items:
+              - key: .dockerconfigjson
+                path: config.json
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sandbox-service
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "sandbox-service") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "sandbox-service") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8005
+      targetPort: http
+{{- end }}

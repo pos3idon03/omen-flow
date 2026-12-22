@@ -23,8 +23,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY api_server.py runner.py ./
 
-RUN useradd --create-home --uid 10001 runner
-USER runner
+# OpenShift starts it as a random user of group 0, with this HOME: let that group write there too.
+RUN useradd --create-home --uid 10001 --gid 0 runner && chmod -R g=u /home/runner
+USER 10001
 
 ENV PYTHONUNBUFFERED=1 \
     HOME=/home/runner \

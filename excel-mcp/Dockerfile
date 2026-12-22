@@ -17,7 +17,8 @@ RUN pip install --no-cache-dir . fastapi "uvicorn[standard]"
 COPY mcp_auth_middleware.py .
 COPY api_server.py .
 
-RUN mkdir -p /workdir
+# Kubernetes and OpenShift start it without root, as a user of group 0: let that group write here.
+RUN mkdir -p /workdir && chgrp -R 0 /app /workdir && chmod -R g=u /app /workdir
 
 ENV PYTHONUNBUFFERED=1
 ENV EXCEL_MCP_WORKDIR=/workdir

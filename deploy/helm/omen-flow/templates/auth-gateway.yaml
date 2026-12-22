@@ -1,0 +1,115 @@
+{{ include "omen.pvc" (dict "root" $ "name" "avatars" "component" "auth-gateway" "p" .Values.authGateway.persistence) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-gateway
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "auth-gateway") | nindent 4 }}
+spec:
+  replicas: {{ .Values.authGateway.replicas }}
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "auth-gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "auth-gateway") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.imagePullSecrets" . | nindent 6 }}
+      {{- include "omen.podSecurity" (dict "root" $ "user" .Values.appUser) | nindent 6 }}
+      initContainers:
+        {{- include "omen.waitForDatabase" (dict "root" $) | nindent 8 }}
+      containers:
+        - name: auth-gateway
+          image: {{ include "omen.image" (dict "root" $ "name" "auth-gateway") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8100
+          env:
+            - name: APP_ENV
+              value: production
+            - name: HOME
+              value: /tmp
+            # Real accounts, in the app database. Nobody can sign in with the mock users.
+            - name: AUTH_PROVIDER
+              value: real
+            - name: MOCK_USERS_JSON
+              value: "[]"
+            - name: SEED_ADMIN_EMAIL
+              value: {{ required "auth.seedAdminEmail is required: the e-mail address of the first administrator" .Values.auth.seedAdminEmail | quote }}
+            - name: FRONTEND_URL
+              value: {{ .Values.urls.builder | quote }}
+            - name: CORS_ORIGINS
+              value: {{ .Values.auth.corsOrigins | quote }}
+            - name: SIGNUP_ENABLED
+              value: {{ .Values.auth.signupEnabled | quote }}
+            - name: JWT_EXPIRE_DAYS
+              value: {{ .Values.auth.jwtExpireDays | quote }}
+            - name: ACCESS_TOKEN_MINUTES
+              value: {{ .Values.auth.accessTokenMinutes | quote }}
+            # The ingress controller and the frontends: their X-Forwarded-For names the visitor.
+            - name: FORWARDED_ALLOW_IPS
+              value: {{ .Values.auth.trustedProxies | quote }}
+            - name: SMTP_HOST
+              value: {{ .Values.auth.smtp.host | quote }}
+            - name: SMTP_PORT
+              value: {{ .Values.auth.smtp.port | quote }}
+            - name: SMTP_USER
+              value: {{ .Values.auth.smtp.user | quote }}
+            - name: SMTP_FROM_EMAIL
+              value: {{ .Values.auth.smtp.fromEmail | quote }}
+            - name: SMTP_USE_TLS
+              value: {{ .Values.auth.smtp.useTls | quote }}
+            {{- range $key := list "JWT_SECRET" "AUTH_SERVICE_KEY" "SEED_ADMIN_PASSWORD" "TOTP_ENCRYPTION_KEY" "SMTP_PASSWORD" "AUTH_DB_PASSWORD" "REDIS_PASSWORD" }}
+            - name: {{ $key }}
+              {{- include "omen.secretRef" (dict "root" $ "key" $key) | nindent 14 }}
+            {{- end }}
+            - name: AUTH_DB_URL
+              value: {{ printf "postgresql://auth_gateway:$(AUTH_DB_PASSWORD)@%s:%v/%s" (include "omen.appDbHost" .) (include "omen.appDbPort" .) .Values.appDb.database | quote }}
+            # Every replica counts sign-in attempts in Redis, so they share one limit.
+            - name: RATE_LIMIT_STORAGE_URL
+              value: {{ printf "redis://:$(REDIS_PASSWORD)@%s:%v/1" (include "omen.redisHost" .) (include "omen.redisPort" .) | quote }}
+          volumeMounts:
+            - name: avatars
+              mountPath: /data/avatars
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.authGateway.resources | nindent 12 }}
+      volumes:
+        - name: avatars
+          persistentVolumeClaim:
+            claimName: avatars
+      {{- with .Values.authGateway.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.authGateway.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.authGateway.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-gateway
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "auth-gateway") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "auth-gateway") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8100
+      targetPort: http

@@ -1,0 +1,15 @@
+# Every module on: helm template with this file must give valid objects (scripts/check-helm.sh).
+auth:
+  seedAdminEmail: admin@example.com
+mcp: {enabled: true}
+crawl4ai: {enabled: true}
+mcpRunner: {enabled: true}
+documentsReader: {enabled: true}
+neo4j: {enabled: true}
+sandbox: {enabled: true}
+ollama: {enabled: true}
+phoenix: {enabled: true}
+serviceMonitor: {enabled: true}
+networkPolicy:
+  metricsFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}

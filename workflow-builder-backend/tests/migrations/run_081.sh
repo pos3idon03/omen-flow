@@ -1,9 +1,7 @@
 #!/bin/sh
 # Applies 001-081 in a throwaway Postgres: through deploy/db/migrate.sh (outer
-# transaction) and as run-migrations.sh does (psql -f, no transaction), twice,
-# then runs 081_assert.sql. The collected schema files that a hosted database is
-# made from must give the same, so they are applied twice too. DOCKER selects the
-# engine, e.g. DOCKER="docker --context default".
+# transaction) and with plain psql -f (no transaction), twice, then runs
+# 081_assert.sql. DOCKER selects the engine, e.g. DOCKER="docker --context default".
 set -eu
 
 DOCKER="${DOCKER:-docker}"
@@ -63,13 +61,3 @@ psql_in "$N-b" <"$MIGRATIONS/$TARGET" >/dev/null
 psql_in "$N-b" <"$MIGRATIONS/$TARGET" >/dev/null
 psql_in "$N-b" <"$HERE/081_assert.sql"
 echo "pass 2 ok"
-
-echo "== pass 3: the collected schema files, applied twice =="
-start "$N-c"
-for _ in 1 2; do
-  for f in schema_auth_gateway.sql schema_backend.sql; do
-    psql_in "$N-c" -c "SET client_min_messages = warning" -f - <"$REPO/deployment/scripts/$f" >/dev/null
-  done
-done
-psql_in "$N-c" <"$HERE/081_assert.sql"
-echo "pass 3 ok"

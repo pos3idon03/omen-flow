@@ -1,0 +1,147 @@
+{{- if not .Values.persistence.data.existingClaim }}
+{{ include "omen.pvc" (dict "root" $ "name" "data" "component" "data" "p" .Values.persistence.data) }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-builder-backend
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "workflow-builder-backend") | nindent 4 }}
+spec:
+  replicas: {{ .Values.backend.replicas }}
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "workflow-builder-backend") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "workflow-builder-backend") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.imagePullSecrets" . | nindent 6 }}
+      {{- include "omen.podSecurity" (dict "root" $ "user" .Values.appUser) | nindent 6 }}
+      initContainers:
+        {{- include "omen.prepareData" (dict "root" $) | nindent 8 }}
+        {{- include "omen.waitForDatabase" (dict "root" $) | nindent 8 }}
+      containers:
+        - name: backend
+          image: {{ include "omen.image" (dict "root" $ "name" "backend") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            {{- include "omen.appEnv" . | nindent 12 }}
+          {{- include "omen.appEnvFrom" . | nindent 10 }}
+          volumeMounts:
+            - name: data
+              mountPath: /app/data/shared
+              subPath: shared
+            - name: data
+              mountPath: /app/data/files
+              subPath: files
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "omen.dataClaim" . }}
+      {{- with .Values.backend.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: workflow-builder-backend
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "workflow-builder-backend") | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" "workflow-builder-backend") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-worker
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "workflow-worker") | nindent 4 }}
+spec:
+  # Always one, and the old one stops before the new one starts: at its start a worker
+  # takes over every job that was at work, also those of another worker.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" "workflow-worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "workflow-worker") | nindent 8 }}
+      annotations:
+        {{- include "omen.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "omen.imagePullSecrets" . | nindent 6 }}
+      {{- include "omen.podSecurity" (dict "root" $ "user" .Values.appUser) | nindent 6 }}
+      # To store how far its runs were.
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        {{- include "omen.prepareData" (dict "root" $) | nindent 8 }}
+        {{- include "omen.waitForDatabase" (dict "root" $) | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "omen.image" (dict "root" $ "name" "backend") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "arq", "app.features.queue.worker.WorkerSettings"]
+          env:
+            {{- include "omen.appEnv" . | nindent 12 }}
+          {{- include "omen.appEnvFrom" . | nindent 10 }}
+          volumeMounts:
+            - name: data
+              mountPath: /app/data/shared
+              subPath: shared
+            - name: data
+              mountPath: /app/data/files
+              subPath: files
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "omen.dataClaim" . }}
+      {{- with .Values.worker.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

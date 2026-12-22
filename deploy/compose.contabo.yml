@@ -12,7 +12,9 @@
 #
 #   and add `omen-proxy` (external) to the networks of caddy in its own compose
 #   file, so that it is there again after caddy is made anew.
-#   The frontends proxy /api and /auth to the backend and gateway themselves.
+#   Caddy reaches them on port 8080: `reverse_proxy workflow-builder-frontend:8080`
+#   and `reverse_proxy chat-frontend:8080`. They proxy /api and /auth to the backend
+#   and gateway themselves.
 # - Crawl4AI gets 2 GB instead of 3 GB, so the stack leaves room for the other apps.
 # - Traces go to the Phoenix that already runs on the server (container `phoenix`,
 #   behind its own Caddy password), as the project workflows-orchestrator. The

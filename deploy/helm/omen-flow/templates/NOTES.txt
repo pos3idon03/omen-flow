@@ -1,0 +1,23 @@
+omen-flow is starting in the namespace {{ .Release.Namespace }}.
+
+  Builder: {{ .Values.urls.builder }}
+  Chat:    {{ .Values.urls.chat }}
+
+The pods wait until the job db-setup-* has prepared the database. Follow it with:
+
+  kubectl -n {{ .Release.Namespace }} get pods -w
+
+Sign in as {{ .Values.auth.seedAdminEmail }}, then change the password in the app. The first password:
+
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "omen.secretName" . }} -o jsonpath='{.data.SEED_ADMIN_PASSWORD}' | base64 -d; echo
+
+{{- if not .Values.secrets.existingSecret }}
+
+Keep a copy of the Secret {{ include "omen.secretName" . }} with your backups: without ENCRYPTION_KEY
+the stored keys of models and bots cannot be read. helm uninstall leaves it, and the volumes, in place.
+{{- end }}
+{{- if not (or .Values.app.env.LLM_MODEL .Values.ollama.enabled) }}
+
+No model is set yet: add one in Settings, or set app.env.LLM_MODEL and a Secret with its key in
+app.envFromSecrets (deploy/helm/README.md).
+{{- end }}

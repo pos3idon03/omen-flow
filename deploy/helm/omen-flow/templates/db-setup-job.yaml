@@ -1,0 +1,48 @@
+{{- /*
+Prepares the app database and applies the migrations (deploy/db/setup.sh), at every install and
+upgrade. The pods that use the database wait for it (omen.waitForDatabase). A plain Job, not a
+hook, so that `helm install --wait` and Argo CD do not wait for each other. A new name for each
+image and revision: a Job cannot be changed.
+*/ -}}
+{{- $image := include "omen.image" (dict "root" $ "name" "db-setup") }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "db-setup-%s" (printf "%s-%d" $image .Release.Revision | sha256sum | trunc 8) }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" "db-setup") | nindent 4 }}
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" "db-setup") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      {{- include "omen.imagePullSecrets" . | nindent 6 }}
+      {{- include "omen.podSecurity" (dict "root" $ "user" 999) | nindent 6 }}
+      containers:
+        - name: db-setup
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: PGHOST
+              value: {{ include "omen.appDbHost" . | quote }}
+            - name: PGPORT
+              value: {{ include "omen.appDbPort" . | quote }}
+            - name: PGDATABASE
+              value: {{ .Values.appDb.database | quote }}
+            - name: PGUSER
+              value: {{ .Values.appDb.user | quote }}
+            - name: PGPASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "APP_DB_PASSWORD") | nindent 14 }}
+            - name: AUTHENTICATOR_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "APP_DB_AUTHENTICATOR_PASSWORD") | nindent 14 }}
+            - name: AUTH_DB_PASSWORD
+              {{- include "omen.secretRef" (dict "root" $ "key" "AUTH_DB_PASSWORD") | nindent 14 }}
+            - name: PGOPTIONS
+              value: "-c client_min_messages=warning"
+          {{- include "omen.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.dbSetup.resources | nindent 12 }}

@@ -1,5 +1,6 @@
 """Rate limiting via slowapi."""
 
+import os
 from ipaddress import IPv6Address, IPv6Network, ip_address
 
 from slowapi import Limiter
@@ -24,4 +25,11 @@ def visitor(request: Request) -> str:
     return str(IPv6Network((int(ip), 64), strict=False))
 
 
-limiter = Limiter(key_func=visitor)
+def storage() -> str:
+    """Where the counts are kept. Several gateways share one limit only in Redis (``RATE_LIMIT_STORAGE_URL``,
+    such as ``redis://:password@redis:6379/1``). In memory each process counts for itself."""
+    return os.environ.get("RATE_LIMIT_STORAGE_URL", "").strip() or "memory://"
+
+
+# When Redis does not answer, each process counts in memory until it does again: sign-in is not refused.
+limiter = Limiter(key_func=visitor, storage_uri=storage(), in_memory_fallback_enabled=True)

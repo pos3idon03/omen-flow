@@ -1,0 +1,107 @@
+{{- /*
+Who may connect to each service: the networks of docker-compose.yml. A service that is not here
+takes connections from no pod of this namespace but those listed, and the apps from anywhere.
+*/ -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $app := list "workflow-builder-backend" "workflow-worker" }}
+{{- $usesDb := list "workflow-builder-backend" "workflow-worker" "auth-gateway" "postgrest" "db-setup" }}
+{{- $from := dict
+  "workflow-builder-backend" (list "workflow-builder-frontend" "chat-frontend")
+  "auth-gateway" (concat (list "workflow-builder-frontend" "chat-frontend") $app)
+  "redis" (concat $app (list "auth-gateway"))
+  "app-db" $usesDb
+  "checkpoint-db" $app
+  "postgrest" (list "supabase-gateway")
+  "supabase-gateway" $app
+  "mcp-drawio" $app "mcp-excel" $app "mcp-markitdown" $app "mcp-word" $app "mcp-powerpoint" $app "mcp-pdf" $app
+  "gotenberg" (list "mcp-pdf")
+  "searxng" $app
+  "crawl4ai" $app
+  "mcp-runner" $app
+  "documents-reader" $app
+  "neo4j" $app
+  "sandbox-service" $app
+  "ollama" (concat $app (list "ollama-pull"))
+  "phoenix" $app
+  "phoenix-db" (list "phoenix")
+}}
+{{- $metrics := list "workflow-builder-backend" "auth-gateway" }}
+{{- $v := .Values }}
+{{- $mcp := $v.mcp.enabled }}
+{{- $on := dict
+  "redis" $v.redis.enabled "app-db" $v.appDb.enabled "checkpoint-db" $v.checkpointDb.enabled
+  "mcp-drawio" $mcp "mcp-excel" $mcp "mcp-markitdown" $mcp "mcp-word" $mcp "mcp-powerpoint" $mcp "mcp-pdf" $mcp
+  "gotenberg" $mcp "searxng" $mcp "crawl4ai" $v.crawl4ai.enabled "mcp-runner" $v.mcpRunner.enabled
+  "documents-reader" $v.documentsReader.enabled "neo4j" $v.neo4j.enabled "sandbox-service" $v.sandbox.enabled
+  "ollama" $v.ollama.enabled "phoenix" $v.phoenix.enabled "phoenix-db" $v.phoenix.enabled
+}}
+{{- range $target, $sources := $from }}
+{{- if (not (hasKey $on $target)) | or (index $on $target) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "to-%s" $target }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" $target) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" $target) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $sources }}
+        - podSelector:
+            matchLabels:
+              {{- include "omen.selector" (dict "root" $ "component" .) | nindent 14 }}
+        {{- end }}
+    {{- if and (has $target $metrics) $.Values.networkPolicy.metricsFrom }}
+    - from:
+        {{- toYaml $.Values.networkPolicy.metricsFrom | nindent 8 }}
+    {{- end }}
+---
+{{- end }}
+{{- end }}
+{{- /*
+They open pages and run packages of strangers, or their code: the internet, but no address of
+the cluster or of your own network.
+*/}}
+{{- range $target := list "crawl4ai" "mcp-runner" "sandbox-service" }}
+{{- if index $on $target }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "from-%s" $target }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" $target) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" $target) | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    # Names, from the DNS of the cluster.
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        {{- if $.Values.openshift.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+        {{- end }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+        - {protocol: UDP, port: 5353}
+        - {protocol: TCP, port: 5353}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $.Values.networkPolicy.privateCIDRs | nindent 14 }}
+---
+{{- end }}
+{{- end }}
+{{- end }}

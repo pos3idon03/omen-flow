@@ -60,6 +60,15 @@ BEGIN
   END LOOP;
 END
 $$;
+-- The pods of the app wait for the migrations as this login (deploy/db/wait.sh, Kubernetes).
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticator') THEN
+    GRANT USAGE ON SCHEMA omen_meta TO authenticator;
+    GRANT SELECT ON omen_meta.schema_migrations TO authenticator;
+  END IF;
+END
+$$;
 NOTIFY pgrst, 'reload schema';
 SQL
 

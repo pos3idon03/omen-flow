@@ -1,7 +1,8 @@
 # Deployment
 
 This page covers your own computer first, then
-[one Linux server](#running-on-a-server).
+[one Linux server](#running-on-a-server). For Kubernetes and OpenShift, see
+[`helm/README.md`](helm/README.md).
 
 The stack runs with **no `.env` files and no API keys**:
 
@@ -333,7 +334,9 @@ Docker Engine 28 or newer and Docker Compose 2.24.4 or newer (`docker version`,
 could reach ports that Docker publishes on `127.0.0.1`.
 
 Use a virtual machine, not a managed container service (Azure Container Apps,
-AWS Fargate): the sandbox starts containers itself and needs the Docker socket.
+AWS Fargate): the sandbox starts containers itself and needs the Docker socket. On a
+Kubernetes cluster (AKS, EKS, GKE, OpenShift, ...) use the [Helm chart](helm/README.md)
+instead.
 
 `docker-compose.server.yml` adds to the local setup: every password and key is
 required, real accounts replace the mock users, and only the gateway, backend and
@@ -456,7 +459,7 @@ them on a private network. On a server where Caddy runs in Docker and serves oth
 apps too, give it a network of its own with the frontends, as
 [`deploy/compose.contabo.yml`](compose.contabo.yml) does, never one that all apps
 share. Its site blocks then name the containers
-(`reverse_proxy workflow-builder-frontend:80`, `reverse_proxy chat-frontend:80`) and
+(`reverse_proxy workflow-builder-frontend:8080`, `reverse_proxy chat-frontend:8080`) and
 keep `import omen`.
 
 ### 5. Firewall
@@ -526,6 +529,11 @@ If `.env` misses another value that the new version needs, the start stops and n
 Update the backend, the worker and both frontends together, as this command does:
 an older page cannot answer the approvals of a newer backend. People who have the
 builder or the chat open must reload the page.
+
+From a version whose frontends listened on port 80: they run without root now, on port
+8080. The published ports (3000 and 3001) stay. Only a proxy that reaches the containers by
+name, like the Caddy of [`compose.contabo.yml`](compose.contabo.yml), needs the new port:
+`reverse_proxy workflow-builder-frontend:8080` and `reverse_proxy chat-frontend:8080`.
 
 Choose an embedding model in Settings: `MEMORY_EMBEDDING_MODEL` and the old default are gone, and without one no new memories are made and only pinned ones are found.
 

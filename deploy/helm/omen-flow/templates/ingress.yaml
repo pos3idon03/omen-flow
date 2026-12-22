@@ -1,0 +1,64 @@
+{{- /* The two apps, each on its own name. They pass /api to the backend and /auth to the gateway themselves. */ -}}
+{{- $hosts := dict "workflow-builder-frontend" (urlParse .Values.urls.builder).host "chat-frontend" (urlParse .Values.urls.chat).host }}
+{{- if and .Values.ingress.enabled (not .Values.openshift.enabled) }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: omen-flow
+  labels:
+    {{- include "omen.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecretName }}
+  tls:
+    - secretName: {{ . }}
+      hosts:
+        {{- range $hosts }}
+        - {{ . }}
+        {{- end }}
+  {{- end }}
+  rules:
+    {{- range $service, $host := $hosts }}
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $service }}
+                port:
+                  name: http
+    {{- end }}
+{{- end }}
+{{- if .Values.openshift.enabled }}
+{{- range $service, $host := $hosts }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $service }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" $service) | nindent 4 }}
+  {{- with $.Values.route.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  host: {{ $host }}
+  to:
+    kind: Service
+    name: {{ $service }}
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+{{- end }}
+{{- end }}

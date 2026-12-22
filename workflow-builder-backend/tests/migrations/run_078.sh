@@ -75,12 +75,12 @@ migrate "$N-b" /mig >/dev/null
 psql_in "$N-b" -v with_fixture=0 <"$HERE/078_assert.sql"
 echo "pass 2 ok"
 
-echo "== pass 3: deployment/scripts/run-migrations.sh style (no transaction), applied twice =="
+echo "== pass 3: plain psql -f (no transaction), applied twice =="
 start "$N-c"
 stage "$N-c" /mig before
 migrate "$N-c" /mig >/dev/null
 psql_in "$N-c" <"$HERE/078_fixture.sql"
-# run-migrations.sh: psql --set ON_ERROR_STOP=1 -q -f file, no --single-transaction.
+# psql --set ON_ERROR_STOP=1 -q -f file, no --single-transaction.
 psql_in "$N-c" <"$MIGRATIONS/$TARGET" >/dev/null
 psql_in "$N-c" <"$MIGRATIONS/$TARGET" >/dev/null
 psql_in "$N-c" -v with_fixture=1 <"$HERE/078_assert.sql"

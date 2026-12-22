@@ -1,0 +1,68 @@
+# Google, Google News, Google Scholar, Startpage, DuckDuckGo News and Reddit refuse a server that asks
+# for them, so they are not here: each only adds waiting. Wikipedia only loads with a
+# contact address in general.contact_url. Tested in December 2026.
+use_default_settings:
+  engines:
+    keep_only:
+      - brave
+      - duckduckgo
+      - mojeek
+      - qwant  # stays off, but the two below use its connection
+      - bing news
+      - brave.news
+      - qwant news
+      - yahoo news
+      - brave.images
+      - bing images
+      - qwant images
+      - arxiv
+      - pubmed
+      - semantic scholar
+      - crossref
+      - stackoverflow
+
+search:
+  formats:
+    - html
+    - json
+
+server:
+  secret_key: "searxng-secret-change-in-prod"
+  limiter: false
+
+# Only what differs from the defaults: several engines are off there.
+engines:
+  - name: brave
+    disabled: false
+    inactive: false
+  - name: mojeek
+    disabled: false
+    inactive: false
+  - name: brave.news
+    disabled: false
+    inactive: false
+  - name: qwant news
+    disabled: false
+    inactive: false
+  - name: yahoo news
+    disabled: false
+    inactive: false
+  - name: brave.images
+    disabled: false
+    inactive: false
+  - name: qwant images
+    disabled: false
+    inactive: false
+  - name: arxiv
+    disabled: false
+    inactive: false
+    timeout: 15.0
+  - name: pubmed
+    disabled: false
+    inactive: false
+  - name: semantic scholar
+    disabled: false
+    inactive: false
+  - name: crossref
+    disabled: false
+    inactive: false

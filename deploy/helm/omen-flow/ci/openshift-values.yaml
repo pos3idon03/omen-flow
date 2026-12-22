@@ -1,0 +1,14 @@
+# OpenShift, with external databases and a Secret of its own.
+openshift: {enabled: true}
+auth:
+  seedAdminEmail: admin@example.com
+secrets:
+  existingSecret: omen-flow-secrets
+appDb:
+  enabled: false
+  external: {host: postgres.example.internal}
+checkpointDb: {enabled: false}
+redis:
+  enabled: false
+  external: {host: redis.example.internal}
+mcp: {enabled: true}

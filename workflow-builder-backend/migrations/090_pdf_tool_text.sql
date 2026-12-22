@@ -1,7 +1,6 @@
 -- The instructions of the built-in PDF tools no longer name convert_url_to_pdf, which is gone as it
 -- fetched any address, as in app/features/tools/instructions/pdf_toolkit.json. 086 says why a migration
 -- does this. One statement, safe to repeat; needs no outer transaction (migrate.sh wraps it in one).
--- The collected schema of deployment/scripts holds no rows, so it has no copy of this.
 --
 -- Only where it is still the text of 086, known by its md5, so a text that somebody edited stays.
 UPDATE public.tools

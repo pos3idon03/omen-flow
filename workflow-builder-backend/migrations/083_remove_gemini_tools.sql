@@ -3,7 +3,7 @@
 -- app/features/tools/instructions are gone too, so the seeder does not add them again.
 -- (A backend of an older version still has the files and would: update it first.)
 -- One statement, so nothing is half done without an outer transaction, and safe to
--- repeat. deployment/scripts holds no rows: apply this file by hand to a hosted database.
+-- repeat.
 --
 -- Only rows without an address are built-in. One with an address is a server that
 -- somebody added, also when it names the same source_tool, and stays. tool_type is not

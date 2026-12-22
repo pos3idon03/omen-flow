@@ -1,7 +1,7 @@
 -- Indexes for the searches of approvals that read the whole table until now.
 -- The names of the functions are those of app/dal/approval_dal.py.
 -- Safe to repeat; needs no outer transaction (migrate.sh wraps it in one,
--- run-migrations.sh runs the collected schema statement by statement).
+-- plain psql -f runs it statement by statement).
 --
 -- Nothing can be written to approvals while these are built: well under a
 -- second for 10,000 rows. CONCURRENTLY would avoid that, but cannot run in the

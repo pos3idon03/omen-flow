@@ -1,0 +1,64 @@
+{{- $ns := .Release.Namespace }}
+{{- $domain := .Values.clusterDomain }}
+{{- range $component, $f := dict
+  "workflow-builder-frontend" (dict "image" "builder-frontend" "values" $.Values.builderFrontend)
+  "chat-frontend" (dict "image" "chat-frontend" "values" $.Values.chatFrontend) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $component }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" $component) | nindent 4 }}
+spec:
+  replicas: {{ $f.values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "omen.selector" (dict "root" $ "component" $component) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omen.selector" (dict "root" $ "component" $component) | nindent 8 }}
+    spec:
+      {{- include "omen.imagePullSecrets" $ | nindent 6 }}
+      {{- include "omen.podSecurity" (dict "root" $ "user" 101) | nindent 6 }}
+      containers:
+        - name: nginx
+          image: {{ include "omen.image" (dict "root" $ "name" $f.image) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # Full names: nginx looks them up without the search domains of the pod.
+            - name: BACKEND_UPSTREAM
+              value: {{ printf "workflow-builder-backend.%s.svc.%s:8000" $ns $domain | quote }}
+            - name: AUTH_UPSTREAM
+              value: {{ printf "auth-gateway.%s.svc.%s:8100" $ns $domain | quote }}
+            # Hides the sign-up form, as the gateway refuses sign-ups.
+            - name: VITE_SIGNUP_ENABLED
+              value: {{ $.Values.auth.signupEnabled | quote }}
+          {{- include "omen.containerSecurity" $ | nindent 10 }}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 20
+          resources:
+            {{- toYaml $f.values.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $component }}
+  labels:
+    {{- include "omen.componentLabels" (dict "root" $ "component" $component) | nindent 4 }}
+spec:
+  selector:
+    {{- include "omen.selector" (dict "root" $ "component" $component) | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+{{- end }}

@@ -1,6 +1,6 @@
 -- Remove Nango, per-user OAuth and the unused integrations; add run_origins.
 -- Every statement is safe to repeat and the file needs no outer transaction:
--- migrate.sh wraps it in one, run-migrations.sh runs it statement by statement.
+-- migrate.sh wraps it in one, plain psql -f runs it statement by statement.
 --
 -- Foreign keys that point at the rows deleted below:
 --   triggers.tool_id            -> tools(id), NO ACTION: table is dropped first
@@ -21,7 +21,7 @@ DROP TABLE IF EXISTS public.user_oauth_tokens;
 
 -- 2. Tools of removed sources. NULL source_tool (and so custom MCP) never matches.
 -- No temp table: this file must also work without an outer transaction
--- (deployment/scripts/run-migrations.sh), where it would vanish between
+-- (plain psql -f), where it would vanish between
 -- statements. Memories go first: once the tools are gone they cannot be found.
 DELETE FROM public.workflow_memories
 WHERE scope = 'tool'
