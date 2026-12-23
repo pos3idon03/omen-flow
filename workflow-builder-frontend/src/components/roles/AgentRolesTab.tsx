@@ -107,25 +107,25 @@ export default function AgentRolesTab() {
   return (
     <>
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-sm font-semibold text-spotify-white">Agent Access</h3>
+        <h3 className="text-sm font-semibold text-ink">Agent Access</h3>
         <Button size="sm" variant="ghost" onClick={() => void load()} title="Refresh">
           <RefreshCw size={14} />
         </Button>
       </div>
 
       {error && (
-        <p className="text-sm text-spotify-red mb-3" role="alert">
+        <p className="text-sm text-danger mb-3" role="alert">
           {error}
         </p>
       )}
 
       {loading ? (
-        <p className="text-spotify-silver text-sm">Loading…</p>
+        <p className="text-ink-muted text-sm">Loading…</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="table-cards w-full text-sm text-left">
             <thead>
-              <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+              <tr className="border-b border-line text-ink-subtle text-xs">
                 <th className="py-3 px-4">Username</th>
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Agents</th>
@@ -135,7 +135,7 @@ export default function AgentRolesTab() {
             <tbody>
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="py-8 text-center text-spotify-silver text-sm">
+                  <td colSpan={4} className="py-8 text-center text-ink-muted text-sm">
                     No users found.
                   </td>
                 </tr>
@@ -146,17 +146,17 @@ export default function AgentRolesTab() {
                 return (
                   <tr
                     key={u.id}
-                    className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
+                    className="border-b border-line hover:bg-surface-sunken/60 transition-colors"
                   >
-                    <td className="py-3 px-4 text-spotify-white">{u.username}</td>
-                    <td className="py-3 px-4 text-spotify-silver">{u.email}</td>
+                    <td className="py-3 px-4 text-ink">{u.username}</td>
+                    <td className="py-3 px-4 text-ink-muted">{u.email}</td>
                     <td className="py-3 px-4">
                       {full ? (
-                        <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-spotify-green/20 text-spotify-green">
+                        <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-accent-soft text-accent-ink">
                           All
                         </span>
                       ) : (
-                        <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-spotify-silver/20 text-spotify-silver">
+                        <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-surface-sunken text-ink-muted">
                           {count}
                         </span>
                       )}
@@ -164,7 +164,7 @@ export default function AgentRolesTab() {
                     <td className="py-3 px-4 text-right">
                       {full || !canBuild ? (
                         <span
-                          className="text-xs text-spotify-silver"
+                          className="text-xs text-ink-muted"
                           title={full ? 'Privileged roles have access to all agents' : 'Needs the Builder role'}
                         >
                           —
@@ -173,7 +173,7 @@ export default function AgentRolesTab() {
                         <button
                           type="button"
                           onClick={() => openEdit(u)}
-                          className="text-spotify-silver hover:text-spotify-white transition-colors"
+                          className="text-ink-muted hover:text-ink transition-colors"
                           title="Edit agent access"
                         >
                           <Edit2 size={15} />
@@ -188,11 +188,11 @@ export default function AgentRolesTab() {
         </div>
       )}
 
-      <div className="mt-6 p-4 rounded-lg bg-spotify-black/40 border border-spotify-gray/50">
-        <h4 className="text-xs font-semibold text-spotify-silver uppercase tracking-wider mb-2">
+      <div className="mt-6 p-4 rounded-lg bg-canvas border border-line">
+        <h4 className="text-xs font-semibold text-ink-muted mb-2">
           About Agent Access
         </h4>
-        <p className="text-sm text-spotify-silver leading-relaxed">
+        <p className="text-sm text-ink-muted leading-relaxed">
           SuperAdmin, Admin, and Builder roles have access to all agents by default.
           Viewers and users without a platform role must be granted access individually.
           Use the edit button to manage per-user agent access. This also controls which
@@ -206,31 +206,31 @@ export default function AgentRolesTab() {
         title={`Agent Access — ${editingUser?.username ?? ''}`}
       >
         <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
-          <p className="text-xs text-spotify-silver">
+          <p className="text-xs text-ink-muted">
             Select the agents this user can access.
           </p>
-          <div className="space-y-2 rounded-lg border border-spotify-gray/50 p-3 max-h-64 overflow-y-auto">
+          <div className="space-y-2 rounded-lg border border-line p-3 max-h-64 overflow-y-auto">
             {agents.map((a) => (
               <label
                 key={a.id}
-                className="flex items-center gap-2 text-sm text-spotify-white cursor-pointer hover:bg-spotify-gray/20 rounded px-2 py-1 transition-colors"
+                className="flex items-center gap-2 text-sm text-ink cursor-pointer hover:bg-surface-sunken/60 rounded px-2 py-1 transition-colors"
               >
                 <input
                   type="checkbox"
                   checked={selectedIds.has(a.id)}
                   onChange={() => toggleAgent(a.id)}
-                  className="rounded border-spotify-gray accent-spotify-green"
+                  className="rounded border-line accent-accent"
                 />
                 <span>{a.name}</span>
                 {a.description && (
-                  <span className="text-xs text-spotify-silver ml-1 truncate">
+                  <span className="text-xs text-ink-muted ml-1 truncate">
                     — {a.description}
                   </span>
                 )}
               </label>
             ))}
             {agents.length === 0 && (
-              <p className="text-spotify-silver text-xs">No agents available.</p>
+              <p className="text-ink-muted text-xs">No agents available.</p>
             )}
           </div>
           <div className="flex justify-end gap-3 pt-2">

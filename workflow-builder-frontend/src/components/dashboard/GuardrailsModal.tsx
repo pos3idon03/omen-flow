@@ -103,7 +103,7 @@ export default function GuardrailsModal({
 
         {config.enabled && (
           <>
-            <div className="border-t border-spotify-gray pt-4">
+            <div className="border-t border-line pt-4">
               <Select
                 label="Strategy"
                 options={STRATEGY_OPTIONS}
@@ -114,8 +114,8 @@ export default function GuardrailsModal({
               />
             </div>
 
-            <div className="border-t border-spotify-gray pt-4">
-              <p className="text-sm text-spotify-silver font-medium mb-3">
+            <div className="border-t border-line pt-4">
+              <p className="text-sm text-ink-muted font-medium mb-3">
                 PII types to detect
               </p>
               <div className="grid grid-cols-2 gap-2">
@@ -130,8 +130,8 @@ export default function GuardrailsModal({
               </div>
             </div>
 
-            <div className="border-t border-spotify-gray pt-4 space-y-2">
-              <p className="text-sm text-spotify-silver font-medium mb-3">
+            <div className="border-t border-line pt-4 space-y-2">
+              <p className="text-sm text-ink-muted font-medium mb-3">
                 Scan direction
               </p>
               <Toggle
@@ -155,11 +155,11 @@ export default function GuardrailsModal({
               />
             </div>
 
-            <div className="border-t border-spotify-gray pt-4">
-              <p className="text-sm text-spotify-silver font-medium mb-3">
+            <div className="border-t border-line pt-4">
+              <p className="text-sm text-ink-muted font-medium mb-3">
                 Whitelisted emails
               </p>
-              <p className="text-xs text-spotify-silver mb-2">
+              <p className="text-xs text-ink-muted mb-2">
                 Emails that should not be flagged as PII
               </p>
               <div className="flex gap-2">
@@ -190,12 +190,12 @@ export default function GuardrailsModal({
                     <span
                       key={email}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full
-                        bg-spotify-gray text-spotify-white text-xs"
+                        bg-surface-sunken text-ink text-xs"
                     >
                       {email}
                       <button
                         onClick={() => removeWhitelistedEmail(email)}
-                        className="text-spotify-silver hover:text-spotify-white transition-colors"
+                        className="text-ink-muted hover:text-ink transition-colors"
                       >
                         <X size={12} />
                       </button>
@@ -207,7 +207,7 @@ export default function GuardrailsModal({
           </>
         )}
 
-        <div className="flex justify-end gap-3 pt-2 border-t border-spotify-gray">
+        <div className="flex justify-end gap-3 pt-2 border-t border-line">
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>

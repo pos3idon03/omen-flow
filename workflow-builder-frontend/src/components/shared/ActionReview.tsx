@@ -29,9 +29,9 @@ function AnswerForm({ metadata, onAnswer }: AnswerFormProps) {
 
   return (
     <div className="space-y-3">
-      {refused && <p id={`${id}-refused`} className="text-sm font-medium text-spotify-white">{refused}</p>}
+      {refused && <p id={`${id}-refused`} className="text-sm font-medium text-ink">{refused}</p>}
       {failure && (
-        <div className="space-y-1 text-sm text-spotify-white">
+        <div className="space-y-1 text-sm text-ink">
           <p id={`${id}-again`}>
             <span className="font-semibold">Try again:</span> the agent is told that it may try the tool again. If
             the tool needs approval, a reviewer is asked again.
@@ -51,7 +51,7 @@ function AnswerForm({ metadata, onAnswer }: AnswerFormProps) {
           aria-describedby={failure ? `${id}-hint` : undefined}
         />
         {failure && (
-          <p id={`${id}-hint`} className="text-xs text-spotify-silver">
+          <p id={`${id}-hint`} className="text-xs text-ink-muted">
             Used only with "Go on without it". The agent then gets only your comment, and is not told to find another
             way.
           </p>
@@ -112,11 +112,11 @@ export default function ActionReview({ metadata, fallback, onAnswer }: ActionRev
   if (isToolFailure(metadata)) {
     request = (
       <>
-        <p className="text-sm text-spotify-white">
+        <p className="text-sm text-ink">
           The tool {tool} keeps failing. Should the agent try it again, or go on without it?
         </p>
         {metadata?.failure && (
-          <p className="whitespace-pre-wrap break-words rounded-lg border border-spotify-gray bg-spotify-black p-3 font-mono text-xs text-spotify-white">
+          <p className="whitespace-pre-wrap break-words rounded-lg border border-line bg-canvas p-3 font-mono text-xs text-ink">
             <VisibleText text={metadata.failure} />
           </p>
         )}
@@ -125,7 +125,7 @@ export default function ActionReview({ metadata, fallback, onAnswer }: ActionRev
   } else if (metadata?.action_type === 'guard') {
     request = (
       <>
-        <p className="text-sm text-spotify-white break-words">
+        <p className="text-sm text-ink break-words">
           <VisibleText text={metadata.agent_name || 'The agent'} /> wants to use {tool}
           {name && name !== shownName && <> (<code className="font-mono text-xs"><VisibleText text={name} /></code>)</>}
         </p>
@@ -140,9 +140,9 @@ export default function ActionReview({ metadata, fallback, onAnswer }: ActionRev
         <div
           role="note"
           aria-label="Warning"
-          className="flex items-start gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-spotify-white"
+          className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft p-3 text-sm text-ink"
         >
-          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden />
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden />
           <p className="min-w-0 whitespace-pre-wrap break-words">
             <span className="font-semibold">Warning: </span>
             <span><VisibleText text={metadata.note} /></span>
@@ -171,10 +171,10 @@ export function ActionReviewCard(props: ActionReviewProps) {
       role="group"
       aria-labelledby={titleId}
       tabIndex={-1}
-      className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+      className="rounded-lg border border-warning/40 bg-warning-soft p-3 space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
     >
-      <p className="flex items-center gap-2 text-sm font-medium text-spotify-white">
-        <ShieldAlert size={14} className="shrink-0 text-amber-600" aria-hidden />
+      <p className="flex items-center gap-2 text-sm font-medium text-ink">
+        <ShieldAlert size={14} className="shrink-0 text-warning" aria-hidden />
         <span id={titleId}>{isToolFailure(props.metadata) ? 'A Tool Keeps Failing' : 'Tool Approval Required'}</span>
       </p>
       <ActionReview {...props} />

@@ -9,6 +9,9 @@ import { useAgentStore } from '../stores/agentStore';
 import { useRAGStore } from '../stores/ragStore';
 import { usePromptStore } from '../stores/promptStore';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 vi.mock('../api/agents');
 vi.mock('../api/prompts');
@@ -32,7 +35,7 @@ describe('a form with something typed is not thrown away by Escape or a click ou
   afterEach(() => vi.restoreAllMocks());
 
   it.each(forms)('%s', async (_name, page, opener, field, cancel) => {
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const ask = vi.mocked(askFirst).mockReset().mockResolvedValue(false);
     const user = userEvent.setup();
     render(<MemoryRouter>{page()}</MemoryRouter>);
     await user.click((await screen.findAllByRole('button', { name: opener }))[0]);

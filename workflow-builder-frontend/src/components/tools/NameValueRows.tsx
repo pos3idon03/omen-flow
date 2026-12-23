@@ -36,7 +36,7 @@ export default function NameValueRows({
 
   return (
     <fieldset className="shrink-0 min-w-0">
-      <legend className="text-sm text-spotify-silver font-medium">{legend}</legend>
+      <legend className="text-sm text-ink-muted font-medium">{legend}</legend>
       {rows.map((row, i) => {
         const label = row.name.trim() || `${noun} ${i + 1}`;
         const isInvalid = invalid?.at === row.id;
@@ -51,7 +51,7 @@ export default function NameValueRows({
               // A saved value is kept by its name. For another name, add a row.
               readOnly={row.saved}
               title={row.saved ? 'A saved name cannot be changed. Remove the row and add a new one.' : undefined}
-              className={`font-mono text-sm ${row.saved ? 'bg-spotify-darkgray' : ''} ${isInvalid ? 'border-spotify-red' : ''}`}
+              className={`font-mono text-sm ${row.saved ? 'bg-surface' : ''} ${isInvalid ? 'border-danger' : ''}`}
               aria-invalid={isInvalid || undefined}
               autoFocus={row.id === addedId}
               autoComplete="off"
@@ -63,7 +63,7 @@ export default function NameValueRows({
               placeholder={needsValue ? 'Enter the value again' : row.saved ? '********' : 'Value'}
               value={row.value}
               onChange={(e) => change(row, { value: e.target.value })}
-              className={`text-sm ${isInvalid || needsValue ? 'border-spotify-red' : ''}`}
+              className={`text-sm ${isInvalid || needsValue ? 'border-danger' : ''}`}
               aria-invalid={isInvalid || needsValue || undefined}
               aria-describedby={needsValue ? `${id}-again` : undefined}
               autoComplete="new-password"
@@ -74,7 +74,7 @@ export default function NameValueRows({
           </div>
         );
       })}
-      {enterAgain && <p id={`${id}-again`} className="mt-2 text-sm text-spotify-silver break-words">{enterAgain}</p>}
+      {enterAgain && <p id={`${id}-again`} className="mt-2 text-sm text-ink-muted break-words">{enterAgain}</p>}
       <div ref={addRef} className="mt-2">
         <Button type="button" size="sm" variant="secondary" onClick={add}><Plus size={12} /> Add {noun}</Button>
       </div>

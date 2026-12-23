@@ -10,7 +10,7 @@ import Input from '../shared/Input';
 import Select from '../shared/Select';
 
 function Failure({ text }: { text: string }) {
-  return text ? <p role="alert" className="text-sm text-spotify-red break-words">{text}</p> : null;
+  return text ? <p role="alert" className="text-sm text-danger break-words">{text}</p> : null;
 }
 
 export default function OperationalRolesTab() {
@@ -116,7 +116,7 @@ export default function OperationalRolesTab() {
   return (
     <>
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-sm font-semibold text-spotify-white">
+        <h3 className="text-sm font-semibold text-ink">
           Operational Roles
         </h3>
         {isAdmin && (
@@ -137,11 +137,11 @@ export default function OperationalRolesTab() {
       )}
 
       {loading && roles.length === 0 && (
-        <p className="text-sm text-spotify-silver py-8 text-center">Loading...</p>
+        <p className="text-sm text-ink-muted py-8 text-center">Loading...</p>
       )}
 
       {!loading && !loadError && roles.length === 0 && (
-        <p className="text-sm text-spotify-silver py-8 text-center">
+        <p className="text-sm text-ink-muted py-8 text-center">
           No operational roles defined yet.
           {isAdmin ? ' Click "Create Role" to get started.' : ' An administrator can add them.'}
         </p>
@@ -153,27 +153,27 @@ export default function OperationalRolesTab() {
           return (
             <div
               key={role.id}
-              className="bg-spotify-darkgray rounded-lg border border-spotify-gray/50 overflow-hidden"
+              className="bg-surface rounded-lg border border-line overflow-hidden"
             >
-              <div className="flex items-center pr-4 hover:bg-spotify-gray/30 transition-colors">
+              <div className="flex items-center pr-4 hover:bg-surface-sunken/60 transition-colors">
                 <button
                   type="button"
                   aria-expanded={isExpanded}
                   onClick={() => toggleExpand(role.id)}
-                  className="flex flex-1 min-w-0 items-center gap-2 px-4 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-spotify-green"
+                  className="flex flex-1 min-w-0 items-center gap-2 px-4 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                 >
                   {isExpanded ? (
-                    <ChevronDown size={16} className="shrink-0 text-spotify-lightgray" />
+                    <ChevronDown size={16} className="shrink-0 text-ink-subtle" />
                   ) : (
-                    <ChevronRight size={16} className="shrink-0 text-spotify-lightgray" />
+                    <ChevronRight size={16} className="shrink-0 text-ink-subtle" />
                   )}
                   <span className="flex-1 min-w-0">
-                    <span className="block text-sm font-medium text-spotify-white">{role.name}</span>
+                    <span className="block text-sm font-medium text-ink">{role.name}</span>
                     {role.description && (
-                      <span className="block text-xs text-spotify-silver mt-0.5">{role.description}</span>
+                      <span className="block text-xs text-ink-muted mt-0.5">{role.description}</span>
                     )}
                   </span>
-                  <span className="shrink-0 text-xs text-spotify-lightgray">
+                  <span className="shrink-0 text-xs text-ink-subtle">
                     {role.members.length} member{role.members.length !== 1 ? 's' : ''}
                   </span>
                 </button>
@@ -182,7 +182,7 @@ export default function OperationalRolesTab() {
                     type="button"
                     onClick={() => void change(() => deleteRole(role.id))}
                     disabled={saving}
-                    className="text-spotify-silver hover:text-spotify-red transition-colors p-1 disabled:opacity-50"
+                    className="text-ink-muted hover:text-danger transition-colors p-1 disabled:opacity-50"
                     title="Delete role"
                   >
                     <Trash2 size={14} />
@@ -191,16 +191,16 @@ export default function OperationalRolesTab() {
               </div>
 
               {isExpanded && (
-                <div className="px-4 pb-3 border-t border-spotify-gray/40">
+                <div className="px-4 pb-3 border-t border-line">
                   <div className="flex items-center justify-between mt-3 mb-2">
-                    <span className="text-xs text-spotify-silver uppercase tracking-wider">
+                    <span className="text-xs text-ink-muted">
                       Members
                     </span>
                     {isAdmin && (
                       <button
                         onClick={() => openMemberModal(role.id)}
                         disabled={saving}
-                        className="flex items-center gap-1 text-xs text-spotify-green hover:text-spotify-green/80 transition-colors disabled:opacity-50"
+                        className="flex items-center gap-1 text-xs text-accent-ink hover:text-accent-ink transition-colors disabled:opacity-50"
                       >
                         <UserPlus size={12} />
                         Add Member
@@ -208,23 +208,23 @@ export default function OperationalRolesTab() {
                     )}
                   </div>
                   {role.members.length === 0 ? (
-                    <p className="text-xs text-spotify-lightgray py-2">No members assigned.</p>
+                    <p className="text-xs text-ink-subtle py-2">No members assigned.</p>
                   ) : (
                     <div className="space-y-1">
                       {role.members.map((m) => (
                         <div
                           key={m.id}
-                          className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-spotify-gray/20"
+                          className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-surface-sunken/60"
                         >
                           <div>
-                            <span className="text-sm text-spotify-white">{m.username}</span>
-                            <span className="text-xs text-spotify-silver ml-2">{m.email}</span>
+                            <span className="text-sm text-ink">{m.username}</span>
+                            <span className="text-xs text-ink-muted ml-2">{m.email}</span>
                           </div>
                           {isAdmin && (
                             <button
                               onClick={() => void change(() => removeMember(role.id, m.id))}
                               disabled={saving}
-                              className="text-spotify-silver hover:text-spotify-red transition-colors disabled:opacity-50"
+                              className="text-ink-muted hover:text-danger transition-colors disabled:opacity-50"
                               title={`Remove ${m.username}`}
                             >
                               <Trash2 size={13} />
@@ -241,11 +241,11 @@ export default function OperationalRolesTab() {
         })}
       </div>
 
-      <div className="mt-6 p-4 rounded-lg bg-spotify-black/40 border border-spotify-gray/50">
-        <h4 className="text-xs font-semibold text-spotify-silver uppercase tracking-wider mb-2">
+      <div className="mt-6 p-4 rounded-lg bg-canvas border border-line">
+        <h4 className="text-xs font-semibold text-ink-muted mb-2">
           About Operational Roles
         </h4>
-        <p className="text-sm text-spotify-silver leading-relaxed">
+        <p className="text-sm text-ink-muted leading-relaxed">
           Operational Roles define reusable groups of approvers. When a workflow
           reaches an approval step, only members assigned to the configured
           operational role can review and approve or reject the pending action.

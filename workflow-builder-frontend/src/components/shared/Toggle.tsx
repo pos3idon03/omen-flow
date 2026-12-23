@@ -17,9 +17,9 @@ export default function Toggle({
   return (
     <label className={`flex items-center justify-between gap-3 group ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
       <div className="flex-1 min-w-0">
-        <span id={`${id}-label`} className="text-sm text-spotify-white font-medium">{label}</span>
+        <span id={`${id}-label`} className="text-sm text-ink font-medium">{label}</span>
         {description && (
-          <p id={`${id}-help`} className="text-xs text-spotify-silver mt-0.5">{description}</p>
+          <p id={`${id}-help`} className="text-xs text-ink-muted mt-0.5">{description}</p>
         )}
       </div>
       <button
@@ -32,10 +32,10 @@ export default function Toggle({
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200
           disabled:opacity-50 disabled:cursor-not-allowed
-          ${checked ? 'bg-spotify-green' : 'bg-spotify-gray'}`}
+          ${checked ? 'bg-accent' : 'bg-line-strong'}`}
       >
         <span
-          className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow
+          className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-surface shadow
             transform transition-transform duration-200 mt-0.5
             ${checked ? 'translate-x-4 ml-0.5' : 'translate-x-0.5'}`}
         />

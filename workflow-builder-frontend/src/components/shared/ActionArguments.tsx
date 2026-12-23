@@ -27,12 +27,12 @@ export function VisibleText({ text }: { text: string }) {
 function LongValue({ name, value, count }: { name: string; value: string; count: number }) {
   return (
     <>
-      <p className="font-sans text-xs text-spotify-silver">{count} characters. Scroll to read all of it.</p>
+      <p className="font-sans text-xs text-ink-muted">{count} characters. Scroll to read all of it.</p>
       <div
         role="region"
         aria-label={`${name}, ${count} characters`}
         tabIndex={0}
-        className="mt-1 max-h-96 overflow-y-auto rounded border border-spotify-gray p-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+        className="mt-1 max-h-96 overflow-y-auto rounded border border-line p-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <VisibleText text={value} />
       </div>
@@ -55,31 +55,31 @@ const Argument = memo(function Argument({ name, value, preview }: ArgumentProps)
   const long = shown.length > LONG_LENGTH || shown.split('\n').length > LONG_LINES;
 
   let content = <VisibleText text={shown} />;
-  if (!value) content = <span className="italic text-spotify-silver">empty</span>;
+  if (!value) content = <span className="italic text-ink-muted">empty</span>;
   else if (long) content = <LongValue name={name} value={shown} count={letters.length} />;
 
   return (
     <div>
-      <dt className="text-xs font-medium text-spotify-silver break-words"><VisibleText text={name} />:</dt>
-      <dd className="whitespace-pre-wrap break-words font-mono text-xs text-spotify-white">
+      <dt className="text-xs font-medium text-ink-muted break-words"><VisibleText text={name} />:</dt>
+      <dd className="whitespace-pre-wrap break-words font-mono text-xs text-ink">
         {content}
       </dd>
       {cut && (
-        <dd className="mt-1 text-xs text-spotify-silver">
+        <dd className="mt-1 text-xs text-ink-muted">
           {!open && `Shortened: ${PREVIEW_LENGTH} of ${letters.length} characters. `}
           <button
             type="button"
             aria-expanded={open}
             aria-label={open ? `Show less of ${name}` : `Show all of ${name}`}
             onClick={() => setOpen((v) => !v)}
-            className="font-medium text-spotify-green hover:underline"
+            className="font-medium text-accent-ink hover:underline"
           >
             {open ? 'Show less' : 'Show all'}
           </button>
         </dd>
       )}
       {isCut(value) && (!cut || open) && (
-        <dd className="mt-1 text-xs text-spotify-red">This value is longer. The rest cannot be shown here.</dd>
+        <dd className="mt-1 text-xs text-danger">This value is longer. The rest cannot be shown here.</dd>
       )}
     </div>
   );
@@ -94,9 +94,9 @@ interface ActionArgumentsProps {
 /** The arguments of an action that waits for an answer, exactly as they will be used. */
 export default function ActionArguments({ args, preview = false }: ActionArgumentsProps) {
   const entries = Object.entries(args);
-  if (entries.length === 0) return <p className="text-xs text-spotify-silver">No arguments.</p>;
+  if (entries.length === 0) return <p className="text-xs text-ink-muted">No arguments.</p>;
   return (
-    <dl className="space-y-2 rounded-lg border border-spotify-gray bg-spotify-black p-3">
+    <dl className="space-y-2 rounded-lg border border-line bg-canvas p-3">
       {entries.map(([name, value]) => (
         <Argument key={name} name={name} value={String(value)} preview={preview} />
       ))}

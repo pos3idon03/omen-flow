@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, Settings, LogOut } from 'lucide-react';
 import { useUIStore } from '../../stores/uiStore';
+import Pop from '../shared/Pop';
 import { useAuthStore } from '../../stores/authStore';
 
 export default function UserMenu() {
@@ -38,41 +39,35 @@ export default function UserMenu() {
     <div ref={menuRef} className="relative">
       <button
         onClick={() => setOpen((prev) => !prev)}
-        className="flex items-center gap-2 px-3 h-9 rounded-full
-          bg-spotify-gray hover:bg-spotify-line transition-colors"
+        className="flex items-center gap-2 px-3 h-9 rounded-md hover:bg-surface-sunken transition-colors"
         aria-label="User menu"
       >
-        <User size={18} className="text-spotify-white" />
+        <User size={18} className="text-ink" />
         {user?.username && (
-          <span className="text-sm font-medium text-spotify-white max-w-[120px] truncate">
+          <span className="text-sm font-medium text-ink max-w-[120px] truncate">
             {user.username}
           </span>
         )}
       </button>
 
       {open && (
-        <div
-          className="absolute right-0 top-full mt-2 w-48 rounded-lg bg-spotify-darkgray
-            border border-spotify-gray shadow-xl z-50 py-1 animate-in fade-in"
-        >
+        <Pop className="menu absolute right-0 top-full mt-2 w-48 origin-top-right">
           <button
             onClick={handleSettings}
-            className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-spotify-silver
-              hover:text-spotify-white hover:bg-spotify-gray/60 transition-colors"
+            className="menu-item"
           >
             <Settings size={16} />
             Settings
           </button>
-          <div className="mx-3 border-t border-spotify-gray" />
+          <div className="my-1 border-t border-line" />
           <button
             onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-spotify-silver
-              hover:text-spotify-red hover:bg-spotify-gray/60 transition-colors"
+            className="menu-item"
           >
             <LogOut size={16} />
             Logout
           </button>
-        </div>
+        </Pop>
       )}
     </div>
   );

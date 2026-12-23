@@ -18,7 +18,7 @@ export default function LostConnection({ connection, goesOn, isHidden }: LostCon
     // Always there, so that a change in it is read aloud.
     <div role={isHidden ? undefined : 'status'} aria-live={isHidden ? undefined : 'polite'}>
       {connection !== 'open' && (
-        <p className="mt-2 flex items-start gap-1.5 font-sans text-xs text-spotify-silver">
+        <p className="mt-2 flex items-start gap-1.5 font-sans text-xs text-ink-muted">
           <WifiOff size={14} aria-hidden className="mt-px shrink-0" />
           <span className="min-w-0">
             {connection === 'unsent'

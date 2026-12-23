@@ -18,6 +18,9 @@ vi.mock('../api/workflows', () => ({
 import WorkflowMemoriesTab from '../components/observability/WorkflowMemoriesTab';
 import * as workflowsApi from '../api/workflows';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 const mockListMemories = workflowsApi.listWorkflowMemories as ReturnType<typeof vi.fn>;
 const mockDeleteMemory = workflowsApi.deleteWorkflowMemory as ReturnType<typeof vi.fn>;
@@ -103,7 +106,7 @@ describe('WorkflowMemoriesTab', () => {
   it('calls delete API and removes memory from list', async () => {
     mockListMemories.mockResolvedValue([SAMPLE_MEMORIES[0]]);
     mockDeleteMemory.mockResolvedValue(undefined);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(askFirst).mockReset().mockResolvedValue(true);
 
     const user = userEvent.setup();
     render(<WorkflowMemoriesTab workflowId="wf-1" />);
@@ -264,9 +267,9 @@ describe('WorkflowMemoriesTab', () => {
     });
 
     const pinnedRow = screen.getByText('Use retry logic for flaky endpoints.').closest('tr');
-    expect(pinnedRow?.className).toContain('bg-spotify-green/5');
+    expect(pinnedRow?.className).toContain('bg-accent-soft');
 
     const unpinnedRow = screen.getByText('Always validate input before calling the API.').closest('tr');
-    expect(unpinnedRow?.className).not.toContain('bg-spotify-green/5');
+    expect(unpinnedRow?.className).not.toContain('bg-accent-soft');
   });
 });

@@ -219,7 +219,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
 
       {/* Chunking */}
       <section>
-        <h3 className="text-lg font-semibold text-spotify-white mb-4">Chunking Strategy</h3>
+        <h3 className="text-lg font-semibold text-ink mb-4">Chunking Strategy</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Select
             label="Strategy"
@@ -279,19 +279,19 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
 
       {/* Preprocessing */}
       <section>
-        <h3 className="text-lg font-semibold text-spotify-white mb-4">Preprocessing</h3>
+        <h3 className="text-lg font-semibold text-ink mb-4">Preprocessing</h3>
         <div className="flex flex-wrap gap-4">
           {([
             { key: 'clean_whitespace' as const, label: 'Clean Whitespace', tooltip: 'Normalizes excessive whitespace, tabs, and newlines.\nImproves chunking quality by removing formatting artifacts.\nRecommended for most document types.' },
             { key: 'remove_stop_words' as const, label: 'Remove Stop Words', tooltip: 'Strips common words (the, is, at) before indexing.\nCan improve keyword search precision.\nMay reduce readability of extracted text.' },
             { key: 'ocr_images' as const, label: 'OCR Images', tooltip: 'Extracts text from embedded images using OCR.\nUseful for scanned PDFs or image-heavy documents.\nAdds processing time per document.' },
           ]).map(({ key, label, tooltip }) => (
-            <label key={key} className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+            <label key={key} className="flex items-center gap-2 text-sm text-ink-muted cursor-pointer">
               <input
                 type="checkbox"
                 checked={config.preprocessing[key]}
                 onChange={(e) => updatePreprocessing(key, e.target.checked)}
-                className="w-4 h-4 accent-spotify-green"
+                className="w-4 h-4 accent-accent"
               />
               {label}
               <InfoTooltip text={tooltip} />
@@ -302,10 +302,10 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
 
       {/* Ontology -- graph mode only */}
       {isGraph && <section>
-        <h3 className="text-lg font-semibold text-spotify-white mb-4">Entity Extraction Schema</h3>
+        <h3 className="text-lg font-semibold text-ink mb-4">Entity Extraction Schema</h3>
 
         <div className="mb-4">
-          <label className="text-sm text-spotify-silver font-medium mb-2 inline-flex items-center">
+          <label className="text-sm text-ink-muted font-medium mb-2 inline-flex items-center">
             Entity Types
             <InfoTooltip text={"Categories of named entities to extract from documents.\nDefine the types relevant to your domain (e.g. Person, Organization).\nThe extraction model will identify and tag entities matching these types.\nMore specific types yield higher precision; broader types increase recall."} />
           </label>
@@ -313,11 +313,11 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
             {config.ontology.entity_types.map((entity, idx) => (
               <span
                 key={entity}
-                className="flex items-center gap-1 bg-spotify-gray px-3 py-1 rounded-full text-xs text-spotify-white"
+                className="flex items-center gap-1 bg-surface-sunken px-3 py-1 rounded-full text-xs text-ink"
               >
                 {entity}
                 {canBuild && (
-                  <button aria-label={`Remove ${entity}`} onClick={() => removeEntity(idx)} className="text-spotify-lightgray hover:text-spotify-red">
+                  <button aria-label={`Remove ${entity}`} onClick={() => removeEntity(idx)} className="text-ink-subtle hover:text-danger">
                     <X size={12} />
                   </button>
                 )}
@@ -327,7 +327,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
           {canBuild && (
             <div className="flex gap-2">
               <input
-                className="spotify-input flex-1 text-sm"
+                className="field flex-1 text-sm"
                 placeholder="Add entity type (e.g. Protein, Disease)"
                 value={newEntity}
                 onChange={(e) => setNewEntity(e.target.value)}
@@ -341,7 +341,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
         </div>
 
         <div>
-          <label className="text-sm text-spotify-silver font-medium mb-2 inline-flex items-center">
+          <label className="text-sm text-ink-muted font-medium mb-2 inline-flex items-center">
             Relationship Types
             <InfoTooltip text={"Types of connections between entities to extract.\nUse UPPER_SNAKE_CASE naming convention (e.g. WORKS_AT).\nRelationships form edges in the knowledge graph linking entities.\nDefine relationships relevant to your domain for structured querying."} />
           </label>
@@ -349,11 +349,11 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
             {config.ontology.relationship_types.map((rel, idx) => (
               <span
                 key={rel}
-                className="flex items-center gap-1 bg-spotify-gray px-3 py-1 rounded-full text-xs text-spotify-white"
+                className="flex items-center gap-1 bg-surface-sunken px-3 py-1 rounded-full text-xs text-ink"
               >
                 {rel}
                 {canBuild && (
-                  <button aria-label={`Remove ${rel}`} onClick={() => removeRelation(idx)} className="text-spotify-lightgray hover:text-spotify-red">
+                  <button aria-label={`Remove ${rel}`} onClick={() => removeRelation(idx)} className="text-ink-subtle hover:text-danger">
                     <X size={12} />
                   </button>
                 )}
@@ -363,7 +363,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
           {canBuild && (
             <div className="flex gap-2">
               <input
-                className="spotify-input flex-1 text-sm"
+                className="field flex-1 text-sm"
                 placeholder="Add relationship type (e.g. INVESTED_IN, CAUSES)"
                 value={newRelation}
                 onChange={(e) => setNewRelation(e.target.value)}
@@ -379,7 +379,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
 
       {/* LLM */}
       <section>
-        <h3 className="text-lg font-semibold text-spotify-white mb-4">Model Configuration</h3>
+        <h3 className="text-lg font-semibold text-ink mb-4">Model Configuration</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {isGraph && <Select
             label="Extraction Model"
@@ -411,7 +411,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
           />
         </div>
         {llmConfigs.length === 0 && (
-          <p className="text-xs text-spotify-lightgray mt-2">
+          <p className="text-xs text-ink-subtle mt-2">
             No LLM configurations found. Add models in the LLM Configurations page.
           </p>
         )}
@@ -419,8 +419,8 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
 
       {/* Evaluation & Synthetic Generation */}
       <section>
-        <h3 className="text-lg font-semibold text-spotify-white mb-2">Evaluation &amp; Synthetic Generation</h3>
-        <p className="text-xs text-spotify-lightgray mb-4">
+        <h3 className="text-lg font-semibold text-ink mb-2">Evaluation &amp; Synthetic Generation</h3>
+        <p className="text-xs text-ink-subtle mb-4">
           Optional per-stage model overrides. When set to "Use default", the stage
           falls back to the extraction model or the system primary LLM.
         </p>
@@ -466,37 +466,37 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
 
       {/* Retrieval Settings */}
       <section>
-        <h3 className="text-lg font-semibold text-spotify-white mb-2">Retrieval Settings</h3>
-        <p className="text-xs text-spotify-lightgray mb-4">
+        <h3 className="text-lg font-semibold text-ink mb-2">Retrieval Settings</h3>
+        <p className="text-xs text-ink-subtle mb-4">
           Controls how queries are processed during evaluation and graph execution.
         </p>
         <div className="flex flex-wrap gap-6 mb-4">
-          <label className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+          <label className="flex items-center gap-2 text-sm text-ink-muted cursor-pointer">
             <input
               type="checkbox"
               checked={config.retrieval.use_keyword_search}
               onChange={(e) => updateRetrieval('use_keyword_search', e.target.checked)}
-              className="w-4 h-4 accent-spotify-green"
+              className="w-4 h-4 accent-accent"
             />
             Keyword Search
             <InfoTooltip text={"Adds BM25 keyword matching alongside vector search.\nCaptures exact term matches that embeddings may miss.\nResults are fused with vector results using RRF.\nRecommended when queries contain specific names or codes."} />
           </label>
-          <label className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+          <label className="flex items-center gap-2 text-sm text-ink-muted cursor-pointer">
             <input
               type="checkbox"
               checked={config.retrieval.use_multi_query}
               onChange={(e) => updateRetrieval('use_multi_query', e.target.checked)}
-              className="w-4 h-4 accent-spotify-green"
+              className="w-4 h-4 accent-accent"
             />
             Multi-Query Expansion
             <InfoTooltip text={"Generates multiple rephrased versions of the user query.\nEach variant retrieves its own set of results, then all are merged.\nImproves recall by capturing different phrasings of the same intent.\nAdds latency proportional to the number of query variants."} />
           </label>
-          <label className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+          <label className="flex items-center gap-2 text-sm text-ink-muted cursor-pointer">
             <input
               type="checkbox"
               checked={config.retrieval.use_reranking}
               onChange={(e) => updateRetrieval('use_reranking', e.target.checked)}
-              className="w-4 h-4 accent-spotify-green"
+              className="w-4 h-4 accent-accent"
             />
             Reranking
             <InfoTooltip text={"Applies a cross-encoder model to re-score retrieved chunks.\nMore accurate than vector similarity alone but adds latency.\nRe-orders the top results to push the most relevant ones higher.\nBest used when precision at the top of results matters most."} />
@@ -563,7 +563,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
       {/* Actions */}
       <SaveError text={saveError} />
       {canBuild && (
-        <div className="flex gap-3 pt-4 border-t border-spotify-gray">
+        <div className="flex gap-3 pt-4 border-t border-line">
           <Button onClick={handleSave} disabled={saving}>
             <Save size={16} /> {saving ? 'Saving...' : 'Save Configuration'}
           </Button>
@@ -585,7 +585,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
             </Button>
           )}
           {store.documents.length === 0 && store.status !== 'processing' && (
-            <p className="text-xs text-spotify-lightgray self-center">
+            <p className="text-xs text-ink-subtle self-center">
               Upload documents first before running extraction.
             </p>
           )}

@@ -32,26 +32,26 @@ export default function SkillApprovalModal({
   return (
     <Modal open={open} onClose={onClose} title={`Guard Config: ${toolName}`}>
       <div className="space-y-4">
-        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
+        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
           <input
             type="checkbox"
             checked={cfg.enabled}
             onChange={(e) => update({ enabled: e.target.checked })}
-            className="accent-spotify-green"
+            className="accent-accent"
           />
           <div>
-            <span className="text-sm text-spotify-white font-medium">
+            <span className="text-sm text-ink font-medium">
               Require approval
             </span>
-            <p className="text-xs text-spotify-silver mt-0.5">
+            <p className="text-xs text-ink-muted mt-0.5">
               Every use of these tools waits for a reviewer. A few tools of this app that only read, such as web search, run without asking.
             </p>
           </div>
         </label>
 
         {cfg.enabled && (
-          <div className="pt-2 border-t border-spotify-gray/40">
-            <p className="text-xs text-spotify-silver mb-3 uppercase tracking-wider">
+          <div className="pt-2 border-t border-line">
+            <p className="text-xs text-ink-muted mb-3">
               Approval Channel
             </p>
             <ApprovalChannelConfig
@@ -62,7 +62,7 @@ export default function SkillApprovalModal({
         )}
       </div>
 
-      <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4">
+      <div className="flex justify-end gap-3 pt-4 border-t border-line mt-4">
         <Button variant="secondary" onClick={onClose}>Done</Button>
       </div>
     </Modal>

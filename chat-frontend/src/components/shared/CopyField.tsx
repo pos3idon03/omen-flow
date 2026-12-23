@@ -27,7 +27,7 @@ export default function CopyField({ label, value, hint }: CopyFieldProps) {
 
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-sm text-spotify-silver font-medium">{label}</label>
+      <label htmlFor={id} className="text-sm text-ink-muted font-medium">{label}</label>
       <div className="flex items-center gap-2">
         <input
           ref={inputRef}
@@ -35,14 +35,14 @@ export default function CopyField({ label, value, hint }: CopyFieldProps) {
           readOnly
           value={value}
           onFocus={(e) => e.target.select()}
-          className="spotify-input flex-1 min-w-0 font-mono text-xs"
+          className="field flex-1 min-w-0 font-mono text-xs"
         />
         <Button type="button" size="sm" variant="secondary" onClick={copy} aria-label={`Copy ${label}`}>
           {status === 'Copied' ? <Check size={12} /> : <Copy size={12} />} Copy
         </Button>
       </div>
-      <p role="status" className="text-xs text-spotify-silver empty:hidden">{status}</p>
-      {hint && <p className="text-xs text-spotify-silver">{hint}</p>}
+      <p role="status" className="text-xs text-ink-muted empty:hidden">{status}</p>
+      {hint && <p className="text-xs text-ink-muted">{hint}</p>}
     </div>
   );
 }

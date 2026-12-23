@@ -18,15 +18,15 @@ export default function RolesManagement() {
   const [activeTab, setActiveTab] = useState<RoleTab>('platform');
 
   return (
-    <section className="bg-spotify-darkgray rounded-xl border border-spotify-gray p-6">
-      <h2 className="text-lg font-semibold text-spotify-white mb-1">
+    <section className="bg-surface rounded-lg border border-line p-6">
+      <h2 className="text-lg font-semibold text-ink mb-1">
         Roles Management
       </h2>
-      <p className="text-sm text-spotify-silver mb-6">
+      <p className="text-sm text-ink-muted mb-6">
         Who may build, who may use a workflow or an agent, and who reviews what waits for approval.
       </p>
 
-      <div className="flex gap-1 mb-6 border-b border-spotify-gray pb-px">
+      <div className="flex gap-1 mb-6 border-b border-line pb-px">
         {TABS.map((tab) => (
           <button
             key={tab.key}
@@ -34,8 +34,8 @@ export default function RolesManagement() {
             className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-md transition-colors
               ${
                 activeTab === tab.key
-                  ? 'bg-spotify-gray text-spotify-white border-b-2 border-spotify-green'
-                  : 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50'
+                  ? 'bg-surface-sunken text-ink border-b-2 border-accent'
+                  : 'text-ink-muted hover:text-ink hover:bg-surface-sunken'
               }`}
           >
             <tab.icon size={16} />

@@ -132,7 +132,7 @@ describe('AppSidebar', () => {
     );
     const badges = screen.queryAllByText(/^\d+$/);
     const approvalBadge = badges.find((el) =>
-      el.className.includes('bg-spotify-red'),
+      el.className.includes('bg-danger-fill'),
     );
     expect(approvalBadge).toBeUndefined();
   });

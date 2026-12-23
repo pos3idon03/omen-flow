@@ -8,6 +8,9 @@ import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
 import type { ToolResponse } from '../types/tool';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 const tool = (name: string, source_tool: string, has_api_key = false): ToolResponse => ({
   id: source_tool, name, description: '', instructions: '', source_tool, url: '', transport: 'http',
@@ -86,7 +89,7 @@ const REFUSED = 'The url of a built-in tool cannot be changed.';
 describe('a built-in tool at the server', () => {
   let saved: ToolResponse;
   const put = vi.spyOn(apiClient, 'put');
-  const ask = vi.spyOn(window, 'confirm');
+  const ask = vi.mocked(askFirst);
   const open = async (stored: ToolResponse) => {
     saved = stored;
     useToolStore.setState({ ...realStore, tools: [saved] });
@@ -99,7 +102,7 @@ describe('a built-in tool at the server', () => {
     asRole('Builder');
     useUIStore.setState({ toasts: [] });
     vi.spyOn(apiClient, 'get').mockImplementation(() => Promise.resolve({ data: { tools: [saved] } }));
-    ask.mockReset().mockReturnValue(true);
+    ask.mockReset().mockResolvedValue(true);
     put.mockReset().mockImplementation((_url, body) => {
       const { api_key } = body as { api_key?: string };
       if (api_key !== undefined) saved = { ...saved, has_api_key: !!api_key };
@@ -111,7 +114,9 @@ describe('a built-in tool at the server', () => {
     await open(maps(true));
     await userEvent.type(screen.getByLabelText('Description'), 'typed before');
     await remove();
-    expect(ask).toHaveBeenCalledWith(expect.stringMatching(/cannot use Google Maps until.*new key.*valid at Google until/));
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringMatching(/cannot use Google Maps until.*new key.*valid at Google until/),
+    }));
     expect(put.mock.calls).toEqual([['/tools/google_maps_toolkit', { api_key: '' }]]);
     expect(await within(row('Google Maps')).findByText('Needs a key')).toBeInTheDocument();
     // The form stays, with what was typed, ready for a new key.
@@ -122,7 +127,7 @@ describe('a built-in tool at the server', () => {
   });
 
   it('keeps its key when the question is answered with no', async () => {
-    ask.mockReturnValue(false);
+    ask.mockResolvedValue(false);
     await open(maps(true));
     await remove();
     expect(put).not.toHaveBeenCalled();

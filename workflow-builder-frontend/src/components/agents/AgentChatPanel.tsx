@@ -124,17 +124,17 @@ function ThinkingBlock({ entries }: { entries: ThinkingEntry[] }) {
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
-        className="flex items-center gap-1 text-[10px] font-medium text-purple-400 hover:text-purple-300 transition-colors"
+        className="flex items-center gap-1 text-xs font-medium text-accent-ink hover:text-accent-ink transition-colors"
       >
         {expanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
         <Brain size={10} />
         Agent Reasoning
       </button>
       {expanded && (
-        <div className="mt-1 pl-2 border-l-2 border-purple-500/40 space-y-1">
+        <div className="mt-1 pl-2 border-l-2 border-accent/40 space-y-1">
           {entries.map((entry, i) => (
             <div key={i}>
-              <p className="text-[11px] text-purple-300/80 whitespace-pre-wrap">{entry.content}</p>
+              <p className="text-xs text-accent-ink whitespace-pre-wrap">{entry.content}</p>
             </div>
           ))}
         </div>
@@ -745,15 +745,15 @@ export default function AgentChatPanel({
   };
 
   return (
-    <div className="flex flex-col h-full bg-spotify-darkgray rounded-lg border border-spotify-gray">
+    <div className="flex flex-col h-full bg-surface rounded-lg border border-line">
       {active && <KeptText text={message} setText={setMessage} />}
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-spotify-gray shrink-0">
+      <div className="flex items-center justify-between px-4 py-2 border-b border-line shrink-0">
         <div className="flex items-center gap-2">
-          <Bot size={14} className="text-spotify-green" />
-          <span className="text-xs font-medium text-spotify-white">Agent Chat</span>
+          <Bot size={14} className="text-accent-ink" />
+          <span className="text-xs font-medium text-ink">Agent Chat</span>
           {threadId && (
-            <span className="text-[10px] text-spotify-lightgray">
+            <span className="text-xs text-ink-subtle">
               Thread: {threadId.slice(0, 12)}...
             </span>
           )}
@@ -766,7 +766,7 @@ export default function AgentChatPanel({
           )}
           <button
             onClick={handleNewChat}
-            className="flex items-center gap-1 px-2 py-1 text-[11px] rounded text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors"
+            className="flex items-center gap-1 px-2 py-1 text-xs rounded-md text-ink-muted hover:text-ink hover:bg-surface-sunken transition-colors"
             title="Start new chat"
           >
             <MessageSquarePlus size={12} />
@@ -781,15 +781,15 @@ export default function AgentChatPanel({
         className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-[64px]"
       >
         {loadingHistory && (
-          <div role="status" className="flex items-center justify-center gap-2 py-4 text-xs text-spotify-silver">
+          <div role="status" className="flex items-center justify-center gap-2 py-4 text-xs text-ink-muted">
             <Loader2 size={16} className="animate-spin" aria-hidden />
             <span id={loadingId}>Loading the conversation...</span>
           </div>
         )}
         {messages.length === 0 && !running && !error && !loadingHistory && (
           <div className="flex flex-col items-center justify-center h-full text-center py-8">
-            <Bot size={28} className="text-spotify-gray mb-2" />
-            <p className="text-sm text-spotify-lightgray">
+            <Bot size={28} className="text-line-strong mb-2" />
+            <p className="text-sm text-ink-subtle">
               Send a message to start testing this agent.
             </p>
           </div>
@@ -801,15 +801,15 @@ export default function AgentChatPanel({
             className={`flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
           >
             {msg.role === 'assistant' && (
-              <div className="w-6 h-6 rounded-full bg-spotify-green/20 flex items-center justify-center shrink-0 mt-0.5">
-                <Bot size={12} className="text-spotify-green" />
+              <div className="w-6 h-6 rounded-full bg-accent-soft flex items-center justify-center shrink-0 mt-0.5">
+                <Bot size={12} className="text-accent-ink" />
               </div>
             )}
             <div
               className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
                 msg.role === 'user'
-                  ? 'bg-spotify-green/20 text-spotify-white'
-                  : 'bg-spotify-gray/50 text-spotify-white'
+                  ? 'bg-accent-soft text-ink'
+                  : 'bg-surface-sunken text-ink'
               }`}
             >
               {msg.role === 'user' && msg.attachments && msg.attachments.length > 0 && (
@@ -819,7 +819,7 @@ export default function AgentChatPanel({
                 <>
                   <ChatMarkdown content={msg.content} />
                   {!!msg.attachments?.length && <FileDownloads files={msg.attachments} />}
-                  {msg.run_summary && <p className="mt-1.5 text-xs text-spotify-lightgray">{msg.run_summary}</p>}
+                  {msg.run_summary && <p className="mt-1.5 text-xs text-ink-subtle">{msg.run_summary}</p>}
                   {msg.content.trim() && (
                     <div className="mt-1.5">
                       <MessageExportMenu markdown={msg.content} />
@@ -831,8 +831,8 @@ export default function AgentChatPanel({
               )}
             </div>
             {msg.role === 'user' && (
-              <div className="w-6 h-6 rounded-full bg-spotify-gray flex items-center justify-center shrink-0 mt-0.5">
-                <User size={12} className="text-spotify-silver" />
+              <div className="w-6 h-6 rounded-full bg-surface-sunken flex items-center justify-center shrink-0 mt-0.5">
+                <User size={12} className="text-ink-muted" />
               </div>
             )}
           </div>
@@ -841,10 +841,10 @@ export default function AgentChatPanel({
         {/* Streaming response */}
         {(streamingResponse || streamingThinking.length > 0 || running) && (
           <div className="flex gap-2 justify-start">
-            <div className="w-6 h-6 rounded-full bg-spotify-green/20 flex items-center justify-center shrink-0 mt-0.5">
-              <Bot size={12} className="text-spotify-green" />
+            <div className="w-6 h-6 rounded-full bg-accent-soft flex items-center justify-center shrink-0 mt-0.5">
+              <Bot size={12} className="text-accent-ink" />
             </div>
-            <div className="max-w-[85%] rounded-lg px-3 py-2 text-sm bg-spotify-gray text-spotify-white">
+            <div className="max-w-[85%] rounded-lg px-3 py-2 text-sm bg-surface-sunken text-ink">
               {streamingThinking.length > 0 && (
                 <ThinkingBlock entries={streamingThinking} />
               )}
@@ -853,7 +853,7 @@ export default function AgentChatPanel({
                   {progress.tools.map((name, i) => (
                     <span
                       key={`${name}-${i}`}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/15 text-purple-400 border border-purple-500/30"
+                      className="px-1.5 py-0.5 rounded text-xs font-medium bg-accent-soft text-accent-ink border border-accent/40"
                     >
                       {name}
                     </span>
@@ -911,12 +911,12 @@ export default function AgentChatPanel({
           </WaitingForReviewer>
         )}
 
-        {notice && <p role="status" className="text-xs text-spotify-silver">{notice}</p>}
+        {notice && <p role="status" className="text-xs text-ink-muted">{notice}</p>}
 
         {error && (
-          <div role="alert" className="flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/20">
-            <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" />
-            <p className="text-xs text-red-400">{error}</p>
+          <div role="alert" className="flex items-start gap-2 p-2 rounded-lg bg-danger-soft border border-danger/40">
+            <AlertCircle size={14} className="text-danger shrink-0 mt-0.5" />
+            <p className="text-xs text-danger">{error}</p>
           </div>
         )}
         {error && isNotLoaded && (
@@ -930,14 +930,14 @@ export default function AgentChatPanel({
           {attachments.map((att) => (
             <span
               key={att.file_url}
-              className="inline-flex items-center gap-1 pl-2 pr-0.5 py-0.5 rounded-full text-[11px] bg-spotify-gray text-spotify-silver border border-spotify-gray"
+              className="inline-flex items-center gap-1 pl-2 pr-0.5 py-0.5 rounded-full text-xs bg-surface-sunken text-ink-muted border border-line"
             >
               {fileTypeLabel(att)}: {att.original_name}
               <button
                 type="button"
                 aria-label={`Remove ${att.original_name}`}
                 onClick={() => removeAttachment(attachments.indexOf(att))}
-                className={`${ICON_BUTTON} h-6 w-6 rounded-full hover:text-spotify-white`}
+                className={`${ICON_BUTTON} h-6 w-6 rounded-full hover:text-ink`}
               >
                 <X size={12} aria-hidden />
               </button>
@@ -948,7 +948,7 @@ export default function AgentChatPanel({
 
       {/* Input: a reviewer answers, not the person here */}
       {!waiting && (
-        <div ref={boxRef} className="flex items-end gap-2 px-4 py-3 border-t border-spotify-gray shrink-0">
+        <div ref={boxRef} className="flex items-end gap-2 px-4 py-3 border-t border-line shrink-0">
           <div className="relative flex-1">
             <textarea
               value={message}
@@ -957,7 +957,7 @@ export default function AgentChatPanel({
               placeholder="Type a message..."
               aria-label="Message"
               rows={2}
-              className="spotify-input w-full resize-none pr-10 [@media(pointer:coarse)]:pr-12 text-sm"
+              className="field w-full resize-none pr-10 [@media(pointer:coarse)]:pr-12 text-sm"
               disabled={running || deciding || loadingHistory}
               aria-describedby={loadingHistory ? loadingId : undefined}
             />
@@ -973,7 +973,7 @@ export default function AgentChatPanel({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={running || uploading || deciding || loadingHistory}
-              className={`${ICON_BUTTON} absolute right-1 bottom-1 h-8 w-8 rounded text-spotify-lightgray hover:text-spotify-white disabled:opacity-40`}
+              className={`${ICON_BUTTON} absolute right-1 bottom-1 h-8 w-8 rounded-md text-ink-subtle hover:text-ink disabled:opacity-40`}
               aria-label={uploading ? 'Attaching files' : 'Attach files'}
               title="Attach files"
             >

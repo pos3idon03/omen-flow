@@ -16,22 +16,22 @@ export default function TrustPanel({ evaluation }: TrustPanelProps) {
   const isCompleted = evaluation.status === 'completed';
 
   return (
-    <div className="mt-2 rounded-xl border border-spotify-gray bg-spotify-darkgray/50 overflow-hidden">
+    <div className="mt-2 rounded-lg border border-line bg-surface overflow-hidden">
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center justify-between px-3 py-2 hover:bg-spotify-gray/20 transition-colors"
+        className="w-full flex items-center justify-between px-3 py-2 hover:bg-surface-sunken/60 transition-colors"
       >
         <div className="flex items-center gap-2">
           {isPending ? (
-            <Loader2 size={12} className="text-spotify-green animate-spin" />
+            <Loader2 size={12} className="text-accent-ink animate-spin" />
           ) : (
             <ShieldCheck
               size={12}
-              className={isCompleted ? 'text-spotify-green' : 'text-red-400'}
+              className={isCompleted ? 'text-success' : 'text-danger'}
             />
           )}
-          <span className="text-[11px] font-medium text-spotify-silver">
+          <span className="text-xs font-medium text-ink-muted">
             {isPending
               ? 'Auditing in progress...'
               : isFailed
@@ -39,23 +39,23 @@ export default function TrustPanel({ evaluation }: TrustPanelProps) {
                 : 'Trust Report'}
           </span>
           {isCompleted && evaluation.overallScore !== null && (
-            <span className="text-[10px] font-mono text-spotify-lightgray">
+            <span className="text-xs font-mono text-ink-subtle">
               {Math.round(evaluation.overallScore * 100)}%
             </span>
           )}
         </div>
         {expanded ? (
-          <ChevronDown size={12} className="text-spotify-lightgray" />
+          <ChevronDown size={12} className="text-ink-subtle" />
         ) : (
-          <ChevronRight size={12} className="text-spotify-lightgray" />
+          <ChevronRight size={12} className="text-ink-subtle" />
         )}
       </button>
 
       {expanded && (
-        <div className="px-3 pb-3 space-y-3 border-t border-spotify-gray/50">
+        <div className="px-3 pb-3 space-y-3 border-t border-line">
           {evaluation.pathTaken.length > 0 && (
             <div className="pt-2">
-              <p className="text-[9px] font-medium uppercase tracking-wider text-spotify-lightgray mb-1.5">
+              <p className="text-xs font-medium text-ink-subtle mb-1.5">
                 Process Tracker
               </p>
               <ProcessTracker pathTaken={evaluation.pathTaken} />
@@ -64,7 +64,7 @@ export default function TrustPanel({ evaluation }: TrustPanelProps) {
 
           {isCompleted && evaluation.overallScore !== null && (
             <div>
-              <p className="text-[9px] font-medium uppercase tracking-wider text-spotify-lightgray mb-1.5">
+              <p className="text-xs font-medium text-ink-subtle mb-1.5">
                 Confidence
               </p>
               <ConfidenceGauge score={evaluation.overallScore} />
@@ -73,7 +73,7 @@ export default function TrustPanel({ evaluation }: TrustPanelProps) {
 
           {isCompleted && evaluation.dimensions.length > 0 && (
             <div>
-              <p className="text-[9px] font-medium uppercase tracking-wider text-spotify-lightgray mb-1.5">
+              <p className="text-xs font-medium text-ink-subtle mb-1.5">
                 Logic Breakdown
               </p>
               <LogicBreakdown dimensions={evaluation.dimensions} />
@@ -82,15 +82,15 @@ export default function TrustPanel({ evaluation }: TrustPanelProps) {
 
           {isPending && (
             <div className="flex items-center gap-2 pt-2">
-              <Loader2 size={10} className="text-spotify-green animate-spin" />
-              <span className="text-[10px] text-spotify-lightgray">
+              <Loader2 size={10} className="text-accent-ink animate-spin" />
+              <span className="text-xs text-ink-subtle">
                 Running system audits...
               </span>
             </div>
           )}
 
           {isFailed && (
-            <p className="text-[10px] text-red-400 pt-2">
+            <p className="text-xs text-danger pt-2">
               The audit could not be completed. The agent response is still valid.
             </p>
           )}

@@ -8,6 +8,9 @@ import { useLLMStore } from '../stores/llmStore';
 import { useUIStore } from '../stores/uiStore';
 import { traces } from './traces';
 import type { TriggerChannel } from '../types/channel';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 vi.mock('../api/channels');
 
@@ -144,7 +147,7 @@ describe('AddChannelModal', () => {
     ['Cancel', (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Cancel' }))],
     ['Escape', (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
   ])('forgets the secrets on %s', async (_how, leave) => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true); // what was typed is only given up when the person says so
+    vi.mocked(askFirst).mockReset().mockResolvedValue(true); // what was typed is only given up when the person says so
     const user = userEvent.setup();
     const left = traces();
     show();
@@ -157,7 +160,7 @@ describe('AddChannelModal', () => {
   });
 
   it('keeps the typed secrets, and the dialog, when Escape is answered with "no"', async () => {
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const ask = vi.mocked(askFirst).mockReset().mockResolvedValue(false);
     const user = userEvent.setup();
     show();
     await fillSlack(user);

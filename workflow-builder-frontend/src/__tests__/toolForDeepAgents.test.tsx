@@ -7,6 +7,9 @@ import apiClient from '../api/client';
 import { useToolStore } from '../stores/toolStore';
 import type { ToolResponse } from '../types/tool';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 const tool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
   id: 't1', name: 'My Server', description: '', instructions: '', source_tool: '', url: 'https://mcp.example.com/mcp',
@@ -17,7 +20,7 @@ const builtin = { name: 'Web Search', source_tool: 'searxng_search', is_builtin:
 const realStore = useToolStore.getState();
 const put = vi.spyOn(apiClient, 'put');
 const post = vi.spyOn(apiClient, 'post');
-const ask = vi.spyOn(window, 'confirm');
+const ask = vi.mocked(askFirst);
 let saved: ToolResponse;
 
 const theSwitch = () => screen.getByRole('switch', { name: 'Deep agents may use this tool' });
@@ -36,7 +39,7 @@ const open = async (stored: ToolResponse) => {
 describe('whether deep agents may use a tool', () => {
   beforeEach(() => {
     asRole('Builder');
-    ask.mockReset().mockReturnValue(false);
+    ask.mockReset().mockResolvedValue(false);
     vi.spyOn(apiClient, 'get').mockImplementation(() => Promise.resolve({ data: { tools: [saved] } }));
     put.mockReset().mockImplementation((_url, body) => {
       saved = { ...saved, ...(body as Partial<ToolResponse>) };

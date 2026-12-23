@@ -96,16 +96,16 @@ export default function TemplateUploadModal({ open, onClose, onUpload }: Templat
           onChange={(e) => setTags(e.target.value)}
         />
         <div>
-          <label className="block text-xs font-medium text-spotify-silver mb-1">File</label>
+          <label className="block text-xs font-medium text-ink-muted mb-1">File</label>
           <input
             ref={fileInputRef}
             type="file"
             accept=".pptx,.ppt,.pdf,.docx,.doc,.xlsx,.xls,.csv"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
-            className="block w-full text-sm text-spotify-silver file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-spotify-green/15 file:text-spotify-green hover:file:bg-spotify-green/25 file:cursor-pointer"
+            className="block w-full text-sm text-ink-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-accent-soft file:text-accent-ink hover:file:bg-accent-soft file:cursor-pointer"
           />
           {file && (
-            <p className="text-[10px] text-spotify-lightgray mt-1">
+            <p className="text-xs text-ink-subtle mt-1">
               {file.name} ({formatFileSize(file.size)})
             </p>
           )}
@@ -113,7 +113,7 @@ export default function TemplateUploadModal({ open, onClose, onUpload }: Templat
         <SaveError text={saveError} />
       </div>
 
-      <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4">
+      <div className="flex justify-end gap-3 pt-4 border-t border-line mt-4">
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
         <Button
           onClick={handleSubmit}

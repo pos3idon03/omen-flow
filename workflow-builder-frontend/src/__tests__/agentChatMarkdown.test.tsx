@@ -103,10 +103,10 @@ describe('AgentChatPanel markdown rendering', () => {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          h1: ({ children }) => <h1 className="text-xl font-bold mb-3 mt-4 first:mt-0 text-spotify-white">{children}</h1>,
-          h2: ({ children }) => <h2 className="text-lg font-bold mb-2 mt-3 first:mt-0 text-spotify-white">{children}</h2>,
-          h3: ({ children }) => <h3 className="text-base font-semibold mb-2 mt-3 first:mt-0 text-spotify-white">{children}</h3>,
-          h4: ({ children }) => <h4 className="text-sm font-semibold mb-1.5 mt-2 first:mt-0 text-spotify-white">{children}</h4>,
+          h1: ({ children }) => <h1 className="text-xl font-bold mb-3 mt-4 first:mt-0 text-ink">{children}</h1>,
+          h2: ({ children }) => <h2 className="text-lg font-bold mb-2 mt-3 first:mt-0 text-ink">{children}</h2>,
+          h3: ({ children }) => <h3 className="text-base font-semibold mb-2 mt-3 first:mt-0 text-ink">{children}</h3>,
+          h4: ({ children }) => <h4 className="text-sm font-semibold mb-1.5 mt-2 first:mt-0 text-ink">{children}</h4>,
         }}
       >
         {content}

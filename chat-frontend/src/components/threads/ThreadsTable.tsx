@@ -91,17 +91,17 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
   }, [threads, sortField, sortDir]);
 
   const SortIcon = ({ field }: { field: SortField }) => {
-    if (sortField !== field) return <ArrowUpDown size={12} className="text-spotify-lightgray" />;
+    if (sortField !== field) return <ArrowUpDown size={12} className="text-ink-subtle" />;
     return sortDir === 'asc'
-      ? <ArrowUp size={12} className="text-spotify-green" />
-      : <ArrowDown size={12} className="text-spotify-green" />;
+      ? <ArrowUp size={12} className="text-accent-ink" />
+      : <ArrowDown size={12} className="text-accent-ink" />;
   };
 
   if (threads.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center px-4">
-        <p className="text-sm text-spotify-silver">No threads found</p>
-        <p className="text-xs text-spotify-lightgray mt-1">
+        <p className="text-sm text-ink-muted">No threads found</p>
+        <p className="text-xs text-ink-subtle mt-1">
           Start one with "New thread", or select a position from the sidebar.
         </p>
       </div>
@@ -112,19 +112,19 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
     <div className="relative overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead>
-          <tr className="border-b border-spotify-gray bg-spotify-darkgray">
+          <tr className="border-b border-line bg-surface">
             {COLUMNS.map((col) => (
               <th
                 key={col.key}
                 scope="col"
                 aria-sort={sortField !== col.key ? 'none' : sortDir === 'asc' ? 'ascending' : 'descending'}
-                className={`px-2 py-1.5 font-semibold text-spotify-silver ${col.className ?? ''}`}
+                className={`px-2 py-1.5 font-semibold text-ink-muted ${col.className ?? ''}`}
               >
                 <button
                   type="button"
                   onClick={() => handleSort(col.key)}
-                  className="flex items-center gap-1.5 rounded px-2 py-1.5 hover:text-spotify-white transition-colors
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+                  className="flex items-center gap-1.5 rounded-md px-2 py-1.5 hover:text-ink transition-colors
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                   {col.label}
                   <SortIcon field={col.key} />
@@ -139,25 +139,25 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
             <tr
               key={t.id}
               onClick={() => onSelect(t)}
-              className="group border-b border-spotify-gray/50 cursor-pointer hover:bg-spotify-darkgray transition-colors"
+              className="group border-b border-line cursor-pointer hover:bg-surface transition-colors"
             >
-              <td className={`px-4 py-3 text-spotify-white whitespace-nowrap ${WIDE}`}>
+              <td className={`px-4 py-3 text-ink whitespace-nowrap ${WIDE}`}>
                 {t.job_role_name || '—'}
               </td>
               <td className={`px-4 py-3 whitespace-nowrap ${WIDE}`}>
                 <span className={`inline-block text-xs px-2 py-0.5 rounded-full font-medium ${
                   t.conversation_type === 'deep_agent'
-                    ? 'bg-spotify-green/15 text-spotify-green'
+                    ? 'bg-accent-soft text-accent-ink'
                     : t.conversation_type === 'agent'
-                      ? 'bg-blue-100 text-blue-700'
+                      ? 'bg-info-soft text-info'
                       : t.conversation_type === 'free_planning'
-                        ? 'bg-amber-100 text-amber-700'
-                        : 'bg-spotify-gray text-spotify-silver'
+                        ? 'bg-warning-soft text-warning'
+                        : 'bg-surface-sunken text-ink-muted'
                 }`}>
                   {TYPE_LABELS[t.conversation_type] || t.conversation_type}
                 </span>
               </td>
-              <td className="w-full max-w-0 px-4 py-1 text-spotify-white md:w-auto md:max-w-[200px]">
+              <td className="w-full max-w-0 px-4 py-1 text-ink md:w-auto md:max-w-[200px]">
                 {/* For the keyboard. A click anywhere in the row does the same. */}
                 <button
                   type="button"
@@ -165,30 +165,30 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
                     e.stopPropagation();
                     onSelect(t);
                   }}
-                  className="block w-full truncate rounded py-1 text-left
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+                  className="block w-full truncate rounded-md py-1 text-left
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                   {getDisplayTitle(t)}
                   {t.running_run_id && (
-                    <span className="flex items-center gap-1 text-xs text-spotify-green">
+                    <span className="flex items-center gap-1 text-xs text-accent-ink">
                       <Loader2 size={12} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />
                       Running
                     </span>
                   )}
-                  <span className="block truncate text-xs text-spotify-silver md:hidden">{summarizeQuery(t.query)}</span>
-                  <span className="block truncate text-xs text-spotify-silver md:hidden">
+                  <span className="block truncate text-xs text-ink-muted md:hidden">{summarizeQuery(t.query)}</span>
+                  <span className="block truncate text-xs text-ink-muted md:hidden">
                     {[TYPE_LABELS[t.conversation_type] || t.conversation_type, t.job_role_name].filter(Boolean).join(' · ')}
                   </span>
                 </button>
               </td>
-              <td className={`px-4 py-3 text-spotify-silver truncate max-w-[200px] ${WIDE}`}>
+              <td className={`px-4 py-3 text-ink-muted truncate max-w-[200px] ${WIDE}`}>
                 {summarizeQuery(t.query)}
               </td>
-              <td className="px-4 py-3 text-spotify-silver whitespace-nowrap">
+              <td className="px-4 py-3 text-ink-muted whitespace-nowrap">
                 {formatDate(t.created_at)}
                 <span className="block text-xs md:hidden">{formatTime(t.created_at)}</span>
               </td>
-              <td className={`px-4 py-3 text-spotify-silver whitespace-nowrap ${WIDE}`}>
+              <td className={`px-4 py-3 text-ink-muted whitespace-nowrap ${WIDE}`}>
                 {formatTime(t.created_at)}
               </td>
               <td className="px-1 md:px-4 py-1 w-10">
@@ -199,9 +199,9 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
                     e.stopPropagation();
                     onDelete(t);
                   }}
-                  className="flex items-center justify-center p-1 rounded text-spotify-lightgray hover:text-spotify-red transition-all
+                  className="flex items-center justify-center p-1 rounded-md text-ink-subtle hover:text-danger transition-all
                     [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                   <Trash2 size={14} />
                 </button>

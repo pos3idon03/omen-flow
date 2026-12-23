@@ -138,7 +138,7 @@ export default function PositionChatPage() {
   if (user && !user.platform_role) {
     return (
       <div className="flex h-full items-center justify-center p-8">
-        <div className="max-w-md text-center text-spotify-silver text-sm leading-relaxed">
+        <div className="max-w-md text-center text-ink-muted text-sm leading-relaxed">
           Your account does not have a platform role yet. Ask an administrator to assign you in
           Roles Management so you can use chat.
         </div>
@@ -149,7 +149,7 @@ export default function PositionChatPage() {
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 size={28} className="animate-spin text-spotify-green" />
+        <Loader2 size={28} className="animate-spin text-accent-ink" />
       </div>
     );
   }
@@ -157,12 +157,12 @@ export default function PositionChatPage() {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Mode selector bar */}
-      <div className="px-4 py-3 low:py-1 border-b border-spotify-gray bg-white shrink-0">
+      <div className="px-4 py-3 low:py-1 border-b border-line bg-surface shrink-0">
         <div className="flex flex-wrap items-center gap-3">
           {position && (() => {
             const PositionIcon = getJobIcon(position.icon);
             return (
-              <div className="flex w-full md:w-auto low:w-auto min-w-0 items-center gap-3 text-sm text-spotify-white font-semibold">
+              <div className="flex w-full md:w-auto low:w-auto min-w-0 items-center gap-3 text-sm text-ink font-semibold">
                 <div
                   className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center"
                   style={{ backgroundColor: getIconColorHex(position.icon_color) }}
@@ -208,7 +208,7 @@ export default function PositionChatPage() {
             </div>
           )}
           {positionMode === 'free_planning' && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-spotify-black border border-spotify-gray text-sm text-spotify-lightgray">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-canvas border border-line text-sm text-ink-subtle">
               <BrainCircuit size={14} />
               AI orchestrates available agents
             </div>
@@ -220,8 +220,8 @@ export default function PositionChatPage() {
               />
               <button
                 onClick={handleNewChat}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium
-                  text-spotify-green bg-spotify-lavender hover:bg-spotify-green hover:text-white
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium
+                  text-accent-ink bg-accent-soft hover:bg-accent hover:text-on-accent
                   transition-colors shrink-0"
               >
                 <Plus size={16} />

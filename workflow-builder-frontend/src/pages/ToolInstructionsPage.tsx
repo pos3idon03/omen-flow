@@ -207,7 +207,7 @@ export default function ToolInstructionsPage() {
   if (!tool) {
     return (
       <div className="flex items-center justify-center h-full">
-        <Loader2 className="animate-spin text-spotify-green" size={32} />
+        <Loader2 className="animate-spin text-accent-ink" size={32} />
       </div>
     );
   }
@@ -223,7 +223,7 @@ export default function ToolInstructionsPage() {
       <div className="flex-1 overflow-y-auto flex flex-col">
         {/* ── Top 2/3: MCP Explorer ─────────────────────────── */}
         {canBuild && (
-          <section className="flex-[2] min-h-0 flex flex-col border-b border-spotify-gray p-6 gap-4 overflow-hidden">
+          <section className="flex-[2] min-h-0 flex flex-col border-b border-line p-6 gap-4 overflow-hidden">
             <div className="flex items-center gap-3">
               <Button
                 size="sm"
@@ -238,7 +238,7 @@ export default function ToolInstructionsPage() {
                 List Tools
               </Button>
               {mcpTools.length > 0 && (
-                <span className="text-xs text-spotify-silver">
+                <span className="text-xs text-ink-muted">
                   {mcpTools.length} tool(s) discovered
                 </span>
               )}
@@ -247,9 +247,9 @@ export default function ToolInstructionsPage() {
 
             <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-3 gap-4 md:overflow-hidden">
               {/* Left panel: tool list */}
-              <div className="md:col-span-1 max-md:max-h-64 overflow-y-auto rounded-lg border border-spotify-gray bg-spotify-black/40 p-2">
+              <div className="md:col-span-1 max-md:max-h-64 overflow-y-auto rounded-lg border border-line bg-canvas p-2">
                 {mcpTools.length === 0 ? (
-                  <p className="text-xs text-spotify-silver p-3 text-center">
+                  <p className="text-xs text-ink-muted p-3 text-center">
                     Click "List Tools" to discover available MCP tools.
                   </p>
                 ) : (
@@ -258,16 +258,16 @@ export default function ToolInstructionsPage() {
                       <li key={t.name}>
                         <button
                           onClick={() => handleSelectTool(t.name)}
-                          className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors ${
+                          className={`w-full text-left px-3 py-2 rounded-md text-xs transition-colors ${
                             selectedTool === t.name
-                              ? 'bg-spotify-green/20 text-spotify-green'
-                              : 'text-spotify-silver hover:bg-spotify-gray/60 hover:text-spotify-white'
+                              ? 'bg-accent-soft text-accent-ink'
+                              : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
                           }`}
                         >
                           <span className="font-semibold block truncate">
                             {t.name}
                           </span>
-                          <span className="block text-[10px] opacity-70 truncate">
+                          <span className="block text-xs opacity-70 truncate">
                             {t.description}
                           </span>
                         </button>
@@ -281,24 +281,24 @@ export default function ToolInstructionsPage() {
               <div className="md:col-span-2 flex flex-col gap-3 md:overflow-hidden">
                 {/* Schema display */}
                 {schema && selectedTool && (
-                  <div className="rounded-lg border border-spotify-gray bg-spotify-black/40 p-4 overflow-y-auto flex-1 min-h-0">
-                    <h3 className="text-xs font-bold text-spotify-white mb-1 flex items-center gap-1">
+                  <div className="rounded-lg border border-line bg-canvas p-4 overflow-y-auto flex-1 min-h-0">
+                    <h3 className="text-xs font-semibold text-ink mb-1 flex items-center gap-1">
                       <FileJson size={12} /> Input Schema — {schema.tool_name}
                     </h3>
-                    <p className="text-[10px] text-spotify-silver mb-2">
+                    <p className="text-xs text-ink-muted mb-2">
                       {schema.description}
                     </p>
-                    <div className="bg-spotify-black rounded p-3 overflow-auto max-h-48">
+                    <div className="bg-canvas rounded p-3 overflow-auto max-h-48">
                       <CollapsibleJson data={schema.input_schema} defaultExpanded={2} />
                     </div>
 
-                    <h3 className="text-xs font-bold text-spotify-white mt-4 mb-1">
+                    <h3 className="text-xs font-semibold text-ink mt-4 mb-1">
                       Input
                     </h3>
                     <textarea
                       value={invokeInput}
                       onChange={(e) => setInvokeInput(e.target.value)}
-                      className="spotify-input w-full resize-y min-h-[60px] text-xs font-mono"
+                      className="field w-full resize-y min-h-[60px] text-xs font-mono"
                       rows={4}
                     />
                     <div className="mt-2">
@@ -320,13 +320,13 @@ export default function ToolInstructionsPage() {
 
                 {/* Output display */}
                 {output && (
-                  <div className="rounded-lg border border-spotify-gray bg-spotify-black/40 p-4 overflow-y-auto flex-1 min-h-0">
+                  <div className="rounded-lg border border-line bg-canvas p-4 overflow-y-auto flex-1 min-h-0">
                     <div className="flex items-center justify-between mb-2">
-                      <h3 className="text-xs font-bold text-spotify-white">
+                      <h3 className="text-xs font-semibold text-ink">
                         {output.label}
                       </h3>
                     </div>
-                    <div className="bg-spotify-black rounded p-3 overflow-auto max-h-64">
+                    <div className="bg-canvas rounded p-3 overflow-auto max-h-64">
                       <CollapsibleJson data={output.data} defaultExpanded={2} />
                     </div>
                     <div className="flex justify-end mt-2">
@@ -338,7 +338,7 @@ export default function ToolInstructionsPage() {
                 )}
 
                 {!schema && !output && (
-                  <div className="flex items-center justify-center flex-1 text-xs text-spotify-silver">
+                  <div className="flex items-center justify-center flex-1 text-xs text-ink-muted">
                     Select a tool on the left to view its schema and trigger it.
                   </div>
                 )}
@@ -349,14 +349,14 @@ export default function ToolInstructionsPage() {
 
         {/* ── Bottom 1/3: Skill Text Editor ────────────────── */}
         <section className="flex-[1] min-h-0 flex flex-col p-6 gap-3">
-          <h2 className="text-sm font-bold text-spotify-white">Skill Text</h2>
+          <h2 className="text-sm font-semibold text-ink">Skill Text</h2>
           <textarea
             value={skillText}
             onChange={(e) => setSkillText(e.target.value)}
             readOnly={!canBuild}
             aria-label="Skill text"
             placeholder={canBuild ? 'Accumulated skill text will appear here. You can also type or paste directly.' : 'No skill text yet.'}
-            className="spotify-input w-full flex-1 min-h-[100px] resize-y text-xs font-mono"
+            className="field w-full flex-1 min-h-[100px] resize-y text-xs font-mono"
           />
           {canBuild ? (
             <div className="flex items-center justify-between">
@@ -408,7 +408,7 @@ export default function ToolInstructionsPage() {
         <div className="flex flex-col gap-4">
           {!prettifyResult && !prettifying && (
             <div className="flex flex-col items-center gap-3 py-6">
-              <p className="text-sm text-spotify-silver text-center">
+              <p className="text-sm text-ink-muted text-center">
                 The LLM will take your raw skill text and format it into a
                 structured instructions document with capabilities, tool
                 selection guide, best practices, and example sequences.
@@ -421,8 +421,8 @@ export default function ToolInstructionsPage() {
 
           {prettifying && (
             <div className="flex items-center justify-center py-12">
-              <Loader2 className="animate-spin text-spotify-green" size={32} />
-              <span className="ml-3 text-sm text-spotify-silver">
+              <Loader2 className="animate-spin text-accent-ink" size={32} />
+              <span className="ml-3 text-sm text-ink-muted">
                 {drafted ? 'Reading the tools and drafting...' : 'Formatting with LLM...'}
               </span>
             </div>
@@ -433,7 +433,7 @@ export default function ToolInstructionsPage() {
               <textarea
                 value={prettifyResult}
                 onChange={(e) => setPrettifyResult(e.target.value)}
-                className="spotify-input w-full min-h-[300px] resize-y text-xs font-mono"
+                className="field w-full min-h-[300px] resize-y text-xs font-mono"
               />
               <div className="flex justify-end">
                 <Button

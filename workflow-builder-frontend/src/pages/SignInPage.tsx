@@ -67,8 +67,8 @@ export default function SignInPage() {
         title="Two-Factor Authentication"
         subtitle="Enter the code from your authenticator app."
       >
-        <h1 className="text-2xl font-semibold text-spotify-white mb-1">Verify Your Identity</h1>
-        <p className="text-sm text-spotify-silver mb-6">
+        <h1 className="text-2xl font-semibold text-ink mb-1">Verify Your Identity</h1>
+        <p className="text-sm text-ink-muted mb-6">
           Enter the 6-digit code from your authenticator app
         </p>
         <form onSubmit={handleVerify2FA} className="space-y-4">
@@ -83,7 +83,7 @@ export default function SignInPage() {
             placeholder="000000"
             required
           />
-          {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <Button type="submit" className="w-full" disabled={loading || otpCode.length !== 6}>
             {loading ? 'Verifying…' : 'Verify'}
           </Button>
@@ -95,7 +95,7 @@ export default function SignInPage() {
             setOtpCode('');
             setError(null);
           }}
-          className="mt-4 block mx-auto text-sm text-spotify-silver hover:text-spotify-green"
+          className="mt-4 block mx-auto text-sm text-ink-muted hover:text-accent-ink"
         >
           Back to sign in
         </button>
@@ -108,10 +108,10 @@ export default function SignInPage() {
       title="Welcome back!"
       subtitle="Sign in to access your existing account."
     >
-      <h1 className="text-2xl font-semibold text-spotify-white mb-1">Sign In</h1>
-      <p className="text-sm text-spotify-silver mb-6">Enter your credentials to continue</p>
+      <h1 className="text-2xl font-semibold text-ink mb-1">Sign In</h1>
+      <p className="text-sm text-ink-muted mb-6">Enter your credentials to continue</p>
       {wasAt && (
-        <p role="status" className="mb-6 rounded-lg border border-spotify-gray bg-spotify-darkgray p-3 text-sm text-spotify-white">
+        <p role="status" className="mb-6 rounded-lg border border-line bg-surface p-3 text-sm text-ink">
           Your sign-in has ended. Please sign in again to go on where you were.
         </p>
       )}
@@ -132,20 +132,20 @@ export default function SignInPage() {
           autoComplete="current-password"
           required
         />
-        {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>
       <div className="mt-4 text-center">
-        <Link to="/forgot-password" className="text-sm text-spotify-silver hover:text-spotify-green">
+        <Link to="/forgot-password" className="text-sm text-ink-muted hover:text-accent-ink">
           Forgot password?
         </Link>
       </div>
       {isSignupOpen() && (
-        <p className="mt-4 text-center text-sm text-spotify-silver">
+        <p className="mt-4 text-center text-sm text-ink-muted">
           No account?{' '}
-          <Link to="/signup" className="text-spotify-green hover:underline">
+          <Link to="/signup" className="text-accent-ink hover:underline">
             Sign up
           </Link>
         </p>

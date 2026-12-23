@@ -43,21 +43,21 @@ export default function WaitingForReviewer({
       role="group"
       aria-labelledby={titleId}
       tabIndex={-1}
-      className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+      className="rounded-lg border border-warning/40 bg-warning-soft p-3 space-y-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
     >
-      <p role="status" className="flex items-center gap-2 text-sm font-medium text-spotify-white">
-        <Clock size={14} className="shrink-0 text-amber-500" />
+      <p role="status" className="flex items-center gap-2 text-sm font-medium text-ink">
+        <Clock size={14} className="shrink-0 text-warning" />
         <span id={titleId}>{isExpired ? 'A reviewer has answered' : 'Waiting for a reviewer'}</span>
       </p>
       {children}
-      <p role="status" className="text-xs text-spotify-silver">{whatNow(goesOnHere, state)}</p>
+      <p role="status" className="text-xs text-ink-muted">{whatNow(goesOnHere, state)}</p>
       <div className="flex items-center gap-4">
         {/* A new tab: this page could not go back to waiting. */}
         <Link
           to="/approvals"
           target="_blank"
           aria-label="Open approvals (new tab)"
-          className="inline-flex items-center gap-1.5 [@media(pointer:coarse)]:min-h-[44px] text-sm font-medium text-spotify-green hover:underline"
+          className="inline-flex items-center gap-1.5 [@media(pointer:coarse)]:min-h-[44px] text-sm font-medium text-accent-ink hover:underline"
         >
           Open approvals <ExternalLink size={12} aria-hidden />
         </Link>

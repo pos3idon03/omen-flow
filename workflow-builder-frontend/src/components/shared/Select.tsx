@@ -19,14 +19,14 @@ export default function Select({
   return (
     <div className="flex flex-col gap-1.5">
       {label && (
-        <label htmlFor={selectId} className="text-sm text-spotify-silver font-medium inline-flex items-center">
+        <label htmlFor={selectId} className="text-sm text-ink-muted font-medium inline-flex items-center">
           {label}
           {tooltip && <InfoTooltip text={tooltip} />}
         </label>
       )}
       <select
         id={selectId}
-        className={`spotify-input w-full appearance-none ${className}`}
+        className={`field w-full appearance-none ${className}`}
         {...props}
       >
         {options.map((opt) => (

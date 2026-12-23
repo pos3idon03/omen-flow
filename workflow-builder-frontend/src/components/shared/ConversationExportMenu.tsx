@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Download, FileText, Globe, FileType, Presentation, Loader2 } from 'lucide-react';
 import { exportConversation, type ExportFormat } from '../../api/export';
 import { useUIStore } from '../../stores/uiStore';
+import Pop from './Pop';
 
 interface ConversationExportMenuProps {
   messages: { role: string; content: string }[];
@@ -56,7 +57,7 @@ export default function ConversationExportMenu({ messages }: ConversationExportM
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1 px-2 py-1 text-[11px] rounded text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors"
+        className="btn btn-ghost btn-sm"
         title="Export conversation"
       >
         <Download size={12} />
@@ -64,20 +65,20 @@ export default function ConversationExportMenu({ messages }: ConversationExportM
       </button>
 
       {open && (
-        <div className="absolute top-full right-0 mt-1 bg-spotify-darkgray border border-spotify-gray rounded-md shadow-lg z-50 py-1 min-w-[120px]">
+        <Pop className="menu absolute top-full right-0 mt-1 origin-top-right min-w-[160px]">
           {FORMAT_OPTIONS.map(({ format, label, icon: Icon }) => (
             <button
               key={format}
               type="button"
               onClick={() => handleExport(format)}
               disabled={!!loading}
-              className="flex items-center gap-2 w-full px-3 py-1.5 text-[11px] text-spotify-silver hover:bg-spotify-gray/50 hover:text-spotify-white transition-colors disabled:opacity-50"
+              className="menu-item"
             >
-              {loading === format ? <Loader2 size={11} className="animate-spin" /> : <Icon size={11} />}
+              {loading === format ? <Loader2 size={14} className="animate-spin" /> : <Icon size={14} />}
               {label}
             </button>
           ))}
-        </div>
+        </Pop>
       )}
     </div>
   );

@@ -18,6 +18,9 @@ vi.mock('../api/tools', () => ({
 import ToolMemoriesModal from '../components/tools/ToolMemoriesModal';
 import * as toolsApi from '../api/tools';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 const mockListMemories = toolsApi.listToolMemories as ReturnType<typeof vi.fn>;
 const mockDeleteMemory = toolsApi.deleteToolMemory as ReturnType<typeof vi.fn>;
@@ -98,7 +101,7 @@ describe('ToolMemoriesModal', () => {
   it('calls delete API and removes memory from list', async () => {
     mockListMemories.mockResolvedValue([SAMPLE_MEMORIES[0]]);
     mockDeleteMemory.mockResolvedValue(undefined);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(askFirst).mockReset().mockResolvedValue(true);
 
     const user = userEvent.setup();
     render(
@@ -251,10 +254,10 @@ describe('ToolMemoriesModal', () => {
     });
 
     const pinnedRow = screen.getByText('Retry failed requests with exponential backoff.').closest('tr');
-    expect(pinnedRow?.className).toContain('bg-spotify-green/5');
+    expect(pinnedRow?.className).toContain('bg-accent-soft');
 
     const unpinnedRow = screen.getByText('Always pass the API key as a header.').closest('tr');
-    expect(unpinnedRow?.className).not.toContain('bg-spotify-green/5');
+    expect(unpinnedRow?.className).not.toContain('bg-accent-soft');
   });
 
   it('filters memories when a pill is clicked', async () => {

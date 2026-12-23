@@ -19,24 +19,24 @@ export default function ProcessTracker({ pathTaken, activeNode }: ProcessTracker
           <div key={`${node}-${i}`} className="flex items-center gap-1">
             <div className="flex items-center gap-1.5">
               {isActive ? (
-                <div className="w-4 h-4 rounded-full bg-spotify-green/20 flex items-center justify-center">
-                  <Loader2 size={10} className="text-spotify-green animate-spin" />
+                <div className="w-4 h-4 rounded-full bg-accent-soft flex items-center justify-center">
+                  <Loader2 size={10} className="text-accent-ink animate-spin" />
                 </div>
               ) : (
-                <div className="w-4 h-4 rounded-full bg-spotify-green/20 flex items-center justify-center">
-                  <Check size={10} className="text-spotify-green" />
+                <div className="w-4 h-4 rounded-full bg-accent-soft flex items-center justify-center">
+                  <Check size={10} className="text-success" />
                 </div>
               )}
               <span
-                className={`text-[10px] font-medium ${
-                  isActive ? 'text-spotify-green' : 'text-spotify-silver'
+                className={`text-xs font-medium ${
+                  isActive ? 'text-accent-ink' : 'text-ink-muted'
                 }`}
               >
                 {getNodeLabel(node)}
               </span>
             </div>
             {!isLast && (
-              <div className="w-3 h-px bg-spotify-line/50" />
+              <div className="w-3 h-px bg-line" />
             )}
           </div>
         );

@@ -340,14 +340,14 @@ export default function AgentPlannerChatPanel({
   };
 
   return (
-    <div className="flex flex-col h-full bg-spotify-darkgray rounded-lg border border-spotify-gray">
+    <div className="flex flex-col h-full bg-surface rounded-lg border border-line">
       {active && <KeptText text={input} setText={setInput} />}
-      <div className="px-4 py-2 border-b border-spotify-gray flex items-center justify-between">
+      <div className="px-4 py-2 border-b border-line flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Bot size={14} className="text-spotify-green" />
-          <span className="text-xs font-medium text-spotify-white">Agent Planner</span>
+          <Bot size={14} className="text-accent-ink" />
+          <span className="text-xs font-medium text-ink">Agent Planner</span>
           {/* Always there, so that a change in it is read aloud. */}
-          <span role={active ? 'status' : undefined} className="text-xs text-spotify-green flex items-center gap-1">
+          <span role={active ? 'status' : undefined} className="text-xs text-accent-ink flex items-center gap-1">
             {running && (
               <>
                 <Loader2 size={12} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />
@@ -365,7 +365,7 @@ export default function AgentPlannerChatPanel({
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
         {loadingHistory && (
-          <div role="status" className="flex items-center justify-center gap-2 py-4 text-xs text-spotify-silver">
+          <div role="status" className="flex items-center justify-center gap-2 py-4 text-xs text-ink-muted">
             <Loader2 size={16} aria-hidden className="animate-spin" />
             Loading the conversation...
           </div>
@@ -374,12 +374,12 @@ export default function AgentPlannerChatPanel({
           const planned = onUsePrompt && msg.role === 'assistant' ? parsePlannedPrompt(msg.content) : null;
           return (
           <div key={idx} className={`flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            {msg.role === 'assistant' && <Bot size={14} className="text-spotify-green mt-0.5 shrink-0" />}
+            {msg.role === 'assistant' && <Bot size={14} className="text-accent-ink mt-0.5 shrink-0" />}
             <div
               className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
                 msg.role === 'user'
-                  ? 'bg-spotify-green/20 text-spotify-white whitespace-pre-wrap'
-                  : 'bg-spotify-gray/50 text-spotify-white'
+                  ? 'bg-accent-soft text-ink whitespace-pre-wrap'
+                  : 'bg-surface-sunken text-ink'
               }`}
             >
               {msg.role === 'assistant' ? (
@@ -405,39 +405,39 @@ export default function AgentPlannerChatPanel({
                 msg.content
               )}
             </div>
-            {msg.role === 'user' && <User size={14} className="text-spotify-silver mt-0.5" />}
+            {msg.role === 'user' && <User size={14} className="text-ink-muted mt-0.5" />}
           </div>
           );
         })}
 
         {phaseLog.length > 0 && (
-          <div className="rounded-lg border border-spotify-gray/40 bg-spotify-gray/30 p-2">
-            <p className="text-[11px] text-spotify-lightgray mb-1">Reasoning progress</p>
+          <div className="rounded-lg border border-line bg-surface-sunken/60 p-2">
+            <p className="text-xs text-ink-subtle mb-1">Reasoning progress</p>
             <div className="space-y-1">
               {phaseLog.map((line, idx) => (
-                <p key={idx} className="text-[11px] text-spotify-silver">{line}</p>
+                <p key={idx} className="text-xs text-ink-muted">{line}</p>
               ))}
             </div>
           </div>
         )}
 
         {toolSelection && (
-          <div className="rounded-lg border border-spotify-green/40 bg-spotify-green/10 p-3 space-y-3">
+          <div className="rounded-lg border border-accent/40 bg-accent-soft p-3 space-y-3">
             <div className="flex items-center gap-1.5">
-              <Wrench size={12} className="text-spotify-green" />
-              <p className="text-xs font-medium text-spotify-green">Confirm MCP tools</p>
+              <Wrench size={12} className="text-accent-ink" />
+              <p className="text-xs font-medium text-accent-ink">Confirm MCP tools</p>
             </div>
-            <p className="text-[11px] text-spotify-silver">{toolSelection.message || 'Select which MCP tools to include in the agent prompt, then confirm.'}</p>
+            <p className="text-xs text-ink-muted">{toolSelection.message || 'Select which MCP tools to include in the agent prompt, then confirm.'}</p>
             <div className="space-y-2 max-h-48 overflow-y-auto">
               {proposedTools.length === 0 ? (
-                <p className="text-[11px] text-spotify-silver">
+                <p className="text-xs text-ink-muted">
                   No tools were proposed for this intent. You can still generate a prompt without MCP tools.
                 </p>
               ) : (
                 proposedTools.map((tool) => (
                 <label
                   key={tool.name}
-                  className="flex items-start gap-2 cursor-pointer rounded border border-spotify-gray/40 bg-spotify-darkgray/50 p-2"
+                  className="flex items-start gap-2 cursor-pointer rounded border border-line bg-surface p-2"
                 >
                   <input
                     type="checkbox"
@@ -446,8 +446,8 @@ export default function AgentPlannerChatPanel({
                     onChange={() => toggleTool(tool.name)}
                   />
                   <span className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-[11px] font-medium text-spotify-white">{tool.name}</span>
-                    <span className="text-[11px] text-spotify-silver">{tool.reason}</span>
+                    <span className="text-xs font-medium text-ink">{tool.name}</span>
+                    <span className="text-xs text-ink-muted">{tool.reason}</span>
                   </span>
                 </label>
                 ))
@@ -473,29 +473,29 @@ export default function AgentPlannerChatPanel({
         )}
 
         {analysis && (
-          <div className="rounded-lg border border-spotify-gray/40 bg-spotify-gray/20 p-3 space-y-2">
-            <p className="text-xs font-medium text-spotify-lightgray">Analysis</p>
+          <div className="rounded-lg border border-line bg-surface-sunken/60 p-3 space-y-2">
+            <p className="text-xs font-medium text-ink-subtle">Analysis</p>
             <div className="space-y-1.5">
               <div>
-                <span className="text-[11px] text-spotify-silver font-medium">Logic Archetype: </span>
-                <span className="text-[11px] text-spotify-green">{analysis.logic_archetype.replace(/_/g, ' ')}</span>
+                <span className="text-xs text-ink-muted font-medium">Logic Archetype: </span>
+                <span className="text-xs text-accent-ink">{analysis.logic_archetype.replace(/_/g, ' ')}</span>
               </div>
               {analysis.failure_points.length > 0 && (
                 <div>
-                  <p className="text-[11px] text-spotify-silver font-medium mb-0.5">Critical Failure Points:</p>
+                  <p className="text-xs text-ink-muted font-medium mb-0.5">Critical Failure Points:</p>
                   <ul className="list-disc list-inside space-y-0.5">
                     {analysis.failure_points.map((fp, i) => (
-                      <li key={i} className="text-[11px] text-spotify-silver">{fp}</li>
+                      <li key={i} className="text-xs text-ink-muted">{fp}</li>
                     ))}
                   </ul>
                 </div>
               )}
               {analysis.negative_constraints.length > 0 && (
                 <div>
-                  <p className="text-[11px] text-spotify-silver font-medium mb-0.5">Negative Constraints:</p>
+                  <p className="text-xs text-ink-muted font-medium mb-0.5">Negative Constraints:</p>
                   <ul className="list-disc list-inside space-y-0.5">
                     {analysis.negative_constraints.map((nc, i) => (
-                      <li key={i} className="text-[11px] text-spotify-silver">{nc}</li>
+                      <li key={i} className="text-xs text-ink-muted">{nc}</li>
                     ))}
                   </ul>
                 </div>
@@ -505,16 +505,16 @@ export default function AgentPlannerChatPanel({
         )}
 
         {!toolSelection && usedTools.length > 0 && (
-          <div className="rounded-lg border border-spotify-green/30 bg-spotify-green/5 p-3 space-y-2">
+          <div className="rounded-lg border border-accent/40 bg-accent-soft p-3 space-y-2">
             <div className="flex items-center gap-1.5">
-              <Wrench size={12} className="text-spotify-green" />
-              <p className="text-xs font-medium text-spotify-green">Tools in this prompt</p>
+              <Wrench size={12} className="text-accent-ink" />
+              <p className="text-xs font-medium text-accent-ink">Tools in this prompt</p>
             </div>
             <div className="space-y-1.5">
               {usedTools.map((tool, idx) => (
                 <div key={idx} className="flex flex-col gap-0.5">
-                  <span className="text-[11px] font-medium text-spotify-white">{tool.name}</span>
-                  <span className="text-[11px] text-spotify-silver">{tool.reason}</span>
+                  <span className="text-xs font-medium text-ink">{tool.name}</span>
+                  <span className="text-xs text-ink-muted">{tool.reason}</span>
                 </div>
               ))}
             </div>
@@ -524,8 +524,8 @@ export default function AgentPlannerChatPanel({
         {running && (
           <LostConnection connection={connection} goesOn="The planner keeps working on the server." isHidden={!active} />
         )}
-        {notice && <p role="status" className="text-xs text-spotify-silver">{notice}</p>}
-        {problem && <p role="alert" className="text-sm text-spotify-red break-words">{problem}</p>}
+        {notice && <p role="status" className="text-xs text-ink-muted">{notice}</p>}
+        {problem && <p role="alert" className="text-sm text-danger break-words">{problem}</p>}
         {isNotLoaded && conversationId && (
           <Button
             size="sm"
@@ -540,7 +540,7 @@ export default function AgentPlannerChatPanel({
         )}
       </div>
 
-      <div className="px-4 py-3 border-t border-spotify-gray flex items-center gap-2">
+      <div className="px-4 py-3 border-t border-line flex items-center gap-2">
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -552,7 +552,7 @@ export default function AgentPlannerChatPanel({
           }}
           aria-label="What the agent should do"
           placeholder="Describe what the agent should do..."
-          className="flex-1 spotify-input text-sm"
+          className="flex-1 field text-sm"
           disabled={running || loadingHistory || isNotLoaded || !!toolSelection}
         />
         {running ? (

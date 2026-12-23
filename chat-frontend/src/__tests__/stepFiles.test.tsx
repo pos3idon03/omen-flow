@@ -96,7 +96,7 @@ describe('the files of a step', () => {
     await happens(DONE);
     const check = () => {
       expect(downloads()).toEqual(['Download mine.pdf', 'Download offer.pdf']);
-      const bubble = (name: string) => screen.getByRole('button', { name }).closest('.rounded-xl');
+      const bubble = (name: string) => screen.getByRole('button', { name }).closest('.rounded-lg');
       expect(bubble('Download mine.pdf')).toHaveTextContent('Write it');
       expect(bubble('Download mine.pdf')).not.toHaveTextContent('Here it is.');
       expect(bubble('Download offer.pdf')).toHaveTextContent('Step 1 result');

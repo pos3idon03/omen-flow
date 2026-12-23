@@ -56,12 +56,12 @@ export default function AgentPlannerSidebar({
   };
 
   return (
-    <div className="w-full md:w-56 shrink-0 flex flex-col md:h-full max-md:max-h-40 border-b md:border-b-0 md:border-r border-spotify-gray bg-spotify-black/50">
-      <div className="p-3 border-b border-spotify-gray">
+    <div className="w-full md:w-56 shrink-0 flex flex-col md:h-full max-md:max-h-40 border-b md:border-b-0 md:border-r border-line bg-canvas">
+      <div className="p-3 border-b border-line">
         <button
           onClick={onNewChat}
           className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm
-            text-spotify-white bg-spotify-green/20 hover:bg-spotify-green/30 transition-colors"
+            text-ink bg-accent-soft hover:bg-accent-soft transition-colors"
         >
           <Plus size={14} />
           New Chat
@@ -71,7 +71,7 @@ export default function AgentPlannerSidebar({
       <nav className="flex-1 overflow-y-auto py-2">
         {loading && (
           <div className="flex justify-center py-4">
-            <Loader2 size={16} className="animate-spin text-spotify-lightgray" />
+            <Loader2 size={16} className="animate-spin text-ink-subtle" />
           </div>
         )}
         {conversations.map((conv) => (
@@ -85,7 +85,7 @@ export default function AgentPlannerSidebar({
         ))}
         {failed && <ListFailed what="conversations" onRetry={() => { setLoading(true); void load(); }} />}
         {!loading && !failed && conversations.length === 0 && (
-          <p className="px-3 py-4 text-xs text-spotify-lightgray text-center">
+          <p className="px-3 py-4 text-xs text-ink-subtle text-center">
             No conversations yet
           </p>
         )}

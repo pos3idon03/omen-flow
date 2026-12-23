@@ -24,7 +24,7 @@ export default function ToolAccounts() {
 
   return (
     <section aria-labelledby="tool-accounts" className="space-y-3">
-      <h2 id="tool-accounts" className="text-base font-semibold text-spotify-white">Tools</h2>
+      <h2 id="tool-accounts" className="text-base font-semibold text-ink">Tools</h2>
       {tools ? (
         tools.length ? (
           <ul className="space-y-2">
@@ -37,18 +37,18 @@ export default function ToolAccounts() {
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-spotify-silver">
+          <p className="text-sm text-ink-muted">
             No tool needs an account of yours yet. When a builder adds one that does, connect it here.
           </p>
         )
       ) : error ? (
         <div className="space-y-3">
-          <p role="alert" className="text-sm text-spotify-red">{error}</p>
+          <p role="alert" className="text-sm text-danger">{error}</p>
           <Button variant="secondary" onClick={() => void load()}>Try again</Button>
         </div>
       ) : (
-        <p role="status" className="flex items-center gap-2 py-4 text-sm text-spotify-silver">
-          <Loader2 size={18} className="animate-spin text-spotify-green" aria-hidden /> Loading your tools...
+        <p role="status" className="flex items-center gap-2 py-4 text-sm text-ink-muted">
+          <Loader2 size={18} className="animate-spin text-accent-ink" aria-hidden /> Loading your tools...
         </p>
       )}
     </section>
@@ -76,16 +76,16 @@ function ToolRow({ tool, onDisconnected }: { tool: ToolConnection; onDisconnecte
   const disconnect = () => run(async () => { await disconnectOAuth(tool.tool_id); onDisconnected(); }, false);
 
   return (
-    <li aria-labelledby={nameId} className="rounded-lg border border-spotify-gray p-3 md:p-4">
+    <li aria-labelledby={nameId} className="rounded-lg border border-line p-3 md:p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p id={nameId} className="font-medium text-spotify-white break-words">{tool.tool_name}</p>
+          <p id={nameId} className="font-medium text-ink break-words">{tool.tool_name}</p>
           {tool.connected ? (
-            <p className="flex items-center gap-1 text-sm text-spotify-green">
+            <p className="flex items-center gap-1 text-sm text-accent-ink">
               <CheckCircle2 size={14} aria-hidden /> Connected
             </p>
           ) : (
-            <p className="text-sm text-spotify-silver">Not connected</p>
+            <p className="text-sm text-ink-muted">Not connected</p>
           )}
         </div>
         {tool.connected ? (
@@ -96,7 +96,7 @@ function ToolRow({ tool, onDisconnected }: { tool: ToolConnection; onDisconnecte
           <Button size="sm" onClick={connect} disabled={busy} aria-label={`Connect ${tool.tool_name}`}>{busy ? 'Connecting...' : 'Connect'}</Button>
         )}
       </div>
-      {error && <p role="alert" className="mt-2 text-sm text-spotify-red break-words">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-danger break-words">{error}</p>}
     </li>
   );
 }

@@ -1,0 +1,267 @@
+/*
+ * The look of both apps: colours, motion and the parts that every page shares. Light is the default; public/theme.js and
+ * theme.ts put data-theme on <html>. A colour is three numbers, so that Tailwind can fade it: bg-accent/40.
+ * No page names a hex value or a Tailwind palette colour. src/__tests__/theme.test.ts checks that, and the contrast.
+ */
+:root {
+  --canvas: 247 247 250;
+  --surface: 255 255 255;
+  --surface-raised: 255 255 255;
+  --surface-sunken: 238 238 244;
+  --line: 225 225 234;
+  --line-strong: 132 132 154;
+  --ink: 27 26 39;
+  --ink-muted: 83 82 102;
+  --ink-subtle: 101 100 125;
+  --accent: 91 60 196;
+  --accent-hover: 72 41 163;
+  --on-accent: 255 255 255;
+  --accent-soft: 236 232 251;
+  --accent-ink: 82 51 184;
+  --focus: 109 75 224;
+  --scrim: rgba(16, 16, 22, 0.42);
+  --success: 23 102 58;
+  --success-soft: 226 243 232;
+  --warning: 122 75 0;
+  --warning-soft: 251 239 217;
+  --danger: 179 32 47;
+  --danger-soft: 252 232 234;
+  --info: 29 79 168;
+  --info-soft: 229 237 251;
+  --danger-fill: 192 38 54;
+  --danger-hover: 150 25 39;
+  --on-danger: 255 255 255;
+  --node-agent: 26 127 69;
+  --node-router: 47 111 214;
+  --node-human: 194 86 12;
+  --node-transformer: 11 125 138;
+  --shadow-card: 0 1px 2px rgba(16, 16, 22, 0.05);
+  --shadow-float: 0 2px 4px rgba(16, 16, 22, 0.05), 0 8px 24px rgba(16, 16, 22, 0.10);
+  --shadow-modal: 0 4px 8px rgba(16, 16, 22, 0.06), 0 24px 56px rgba(16, 16, 22, 0.20);
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --canvas: 17 16 24;
+  --surface: 25 24 34;
+  --surface-raised: 33 32 44;
+  --surface-sunken: 41 40 54;
+  --line: 47 45 61;
+  --line-strong: 119 117 144;
+  --ink: 242 241 248;
+  --ink-muted: 181 179 198;
+  --ink-subtle: 153 151 173;
+  --accent: 169 150 245;
+  --accent-hover: 194 180 251;
+  --on-accent: 25 18 47;
+  --accent-soft: 48 42 76;
+  --accent-ink: 192 178 251;
+  --focus: 169 150 245;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --success: 111 207 151;
+  --success-soft: 22 48 31;
+  --warning: 240 185 89;
+  --warning-soft: 53 39 14;
+  --danger: 255 154 159;
+  --danger-soft: 61 26 31;
+  --info: 141 184 247;
+  --info-soft: 24 42 69;
+  --danger-fill: 255 128 135;
+  --danger-hover: 255 166 171;
+  --on-danger: 43 7 11;
+  --node-agent: 79 192 127;
+  --node-router: 122 171 245;
+  --node-human: 242 149 90;
+  --node-transformer: 76 195 214;
+  --shadow-card: 0 0 0 0 rgba(0, 0, 0, 0);
+  --shadow-float: 0 2px 4px rgba(0, 0, 0, 0.30), 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-modal: 0 4px 8px rgba(0, 0, 0, 0.35), 0 24px 56px rgba(0, 0, 0, 0.60);
+  color-scheme: dark;
+}
+
+:root {
+  --dur-press: 80ms;
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 260ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@layer base {
+  body {
+    @apply m-0 bg-canvas p-0 font-sans text-ink;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  input,
+  textarea,
+  select {
+    caret-color: rgb(var(--ink));
+  }
+
+  /* One ring for everything that takes the focus, unless the element draws its own. */
+  :focus-visible {
+    outline: 2px solid rgb(var(--focus));
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line-strong) / 0.5) transparent;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md border border-transparent font-medium;
+    transition:
+      background-color var(--dur-fast) var(--ease-move),
+      border-color var(--dur-fast) var(--ease-move),
+      color var(--dur-fast) var(--ease-move),
+      transform var(--dur-press) var(--ease-move);
+  }
+  .btn:active {
+    transform: scale(0.98);
+  }
+  .btn-sm {
+    @apply min-h-[30px] px-2.5 py-1 text-[13px] leading-5;
+  }
+  .btn-md {
+    @apply min-h-[36px] px-3.5 py-1.5 text-[13px] leading-5;
+  }
+  @media (pointer: coarse) {
+    .btn {
+      min-height: 44px;
+    }
+  }
+  .btn-lg {
+    @apply min-h-[44px] px-[18px] py-2 text-sm;
+  }
+  .btn-primary {
+    @apply bg-accent text-on-accent hover:bg-accent-hover;
+  }
+  .btn-secondary {
+    @apply border-line-strong bg-surface text-ink hover:border-ink-muted hover:bg-surface-sunken;
+  }
+  .btn-ghost {
+    @apply bg-transparent text-ink-muted hover:bg-surface-sunken hover:text-ink;
+  }
+  .btn-danger {
+    @apply bg-danger-fill text-on-danger hover:bg-danger-hover;
+  }
+  .btn:disabled {
+    @apply pointer-events-none border-transparent bg-surface-sunken text-ink-subtle;
+  }
+
+  .field {
+    @apply rounded-md border border-line-strong bg-surface px-3 py-2 text-sm text-ink placeholder-ink-subtle outline-none
+      hover:border-ink-muted focus:border-focus focus:ring-1 focus:ring-focus disabled:border-line disabled:bg-surface-sunken disabled:text-ink-subtle;
+    transition:
+      border-color var(--dur-fast) var(--ease-move),
+      box-shadow var(--dur-fast) var(--ease-move);
+  }
+
+  .card {
+    @apply rounded-lg border border-line bg-surface shadow-card;
+  }
+
+  /* What floats: a menu, a list of choices, a tooltip. Use it with <Pop>, which also plays the way out. */
+  .menu {
+    @apply z-50 rounded-lg border border-line bg-surface-raised p-1 shadow-float;
+    animation: pop-in var(--dur-base) var(--ease-out);
+  }
+  .menu-item {
+    @apply flex w-full items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-left text-sm text-ink transition-colors
+      hover:bg-surface-sunken focus-visible:bg-surface-sunken focus-visible:outline-offset-[-2px] disabled:text-ink-subtle;
+  }
+  .menu-item > svg {
+    @apply shrink-0 text-ink-muted;
+  }
+  .menu-item-danger,
+  .menu-item-danger > svg {
+    @apply text-danger;
+  }
+  .tip {
+    @apply z-50 rounded-md border border-line bg-surface-raised px-2.5 py-1.5 text-xs text-ink shadow-float;
+    animation: fade-in var(--dur-fast) var(--ease-out);
+  }
+
+  .scrim {
+    @apply fixed inset-0 bg-scrim;
+    animation: fade-in var(--dur-base) linear;
+  }
+  .dialog {
+    @apply border border-line bg-surface-raised shadow-modal;
+    animation: dialog-in var(--dur-slow) var(--ease-out);
+  }
+  .toast {
+    @apply flex items-center gap-2.5 rounded-lg border border-line bg-surface-raised py-2.5 pl-3.5 pr-2 text-sm text-ink shadow-float;
+    animation: rise-in var(--dur-slow) var(--ease-out);
+  }
+
+  .animate-rise {
+    animation: rise-in var(--dur-slow) var(--ease-out) both;
+  }
+
+  /* The way out, on a copy of what was closed (theme/exit.ts). */
+  .leaving {
+    animation: fade-out var(--dur-fast) var(--ease-in) forwards;
+  }
+  .leaving *:not(.dialog) {
+    animation: none;
+  }
+  .leaving.scrim {
+    animation-duration: var(--dur-base);
+  }
+  .leaving .dialog {
+    animation: dialog-out var(--dur-base) var(--ease-in) forwards;
+  }
+  .leaving.toast {
+    animation: toast-out var(--dur-base) var(--ease-in) forwards;
+  }
+}
+
+/* While the theme changes, all colours cross-fade together. */
+.theming,
+.theming * {
+  transition:
+    background-color var(--dur-base) linear,
+    border-color var(--dur-base) linear,
+    color var(--dur-base) linear !important;
+}
+
+@keyframes pop-in {
+  from { opacity: 0; scale: 0.96; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes fade-out {
+  to { opacity: 0; }
+}
+@keyframes rise-in {
+  from { opacity: 0; translate: 0 12px; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; translate: 0 12px; scale: 0.98; }
+}
+@keyframes dialog-out {
+  to { opacity: 0; translate: 0 6px; scale: 0.99; }
+}
+@keyframes toast-out {
+  to { opacity: 0; translate: 12px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

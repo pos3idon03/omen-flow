@@ -116,14 +116,14 @@ export default function RAGDetailPage() {
   if (!currentStore && !error) {
     return (
       <div className="flex items-center justify-center h-full">
-        <Loader2 className="animate-spin text-spotify-green" size={32} />
+        <Loader2 className="animate-spin text-accent-ink" size={32} />
       </div>
     );
   }
 
   if (!currentStore) {
     return (
-      <div role="alert" className="flex items-center justify-center h-full text-spotify-silver">{error}</div>
+      <div role="alert" className="flex items-center justify-center h-full text-ink-muted">{error}</div>
     );
   }
 
@@ -133,19 +133,19 @@ export default function RAGDetailPage() {
         <div className="flex items-center gap-3">
           <span className={`text-xs font-medium px-2 py-1 rounded-full ${
             currentStore.mode === 'vector'
-              ? 'bg-blue-500/20 text-blue-300'
-              : 'bg-spotify-green/20 text-spotify-green'
+              ? 'bg-info-soft text-info'
+              : 'bg-accent-soft text-accent-ink'
           }`}>
             {currentStore.mode === 'vector' ? 'Vector' : 'Graph'}
           </span>
           <span className={`text-xs font-medium capitalize px-2 py-1 rounded-full ${
             currentStore.status === 'ready'
-              ? 'bg-spotify-green/20 text-spotify-green'
+              ? 'bg-accent-soft text-accent-ink'
               : currentStore.status === 'processing'
-                ? 'bg-spotify-yellow/20 text-spotify-yellow'
+                ? 'bg-warning-soft text-warning'
                 : currentStore.status === 'error'
-                  ? 'bg-spotify-red/20 text-spotify-red'
-                  : 'bg-spotify-gray text-spotify-silver'
+                  ? 'bg-danger-soft text-danger'
+                  : 'bg-surface-sunken text-ink-muted'
           }`}>
             {currentStore.status}
           </span>
@@ -156,7 +156,7 @@ export default function RAGDetailPage() {
       </TopBar>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="border-b border-spotify-gray">
+        <div className="border-b border-line">
           <div className="flex gap-0 px-6">
             {tabs.map((tab) => (
               <button
@@ -164,8 +164,8 @@ export default function RAGDetailPage() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
                   activeTab === tab.id
-                    ? 'border-spotify-green text-spotify-white'
-                    : 'border-transparent text-spotify-silver hover:text-spotify-white'
+                    ? 'border-accent text-ink'
+                    : 'border-transparent text-ink-muted hover:text-ink'
                 }`}
               >
                 {tab.label}

@@ -18,9 +18,7 @@ export default function NewThreadButton({ compact = false }: { compact?: boolean
     <button
       type="button"
       onClick={handleClick}
-      className="ml-auto flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium
-        text-spotify-green bg-spotify-lavender hover:bg-spotify-green hover:text-white transition-colors shrink-0
-        focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2"
+      className="btn btn-secondary btn-md ml-auto shrink-0"
     >
       <Plus size={16} aria-hidden />
       <span className={compact ? 'sr-only sm:not-sr-only' : ''}>New thread</span>

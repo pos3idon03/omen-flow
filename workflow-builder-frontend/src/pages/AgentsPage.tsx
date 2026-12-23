@@ -21,6 +21,7 @@ import { getDefaultConfig } from '../utils/nodeDefaults';
 import { useTableSort } from '../hooks/useTableSort';
 import { useExchange } from '../hooks/useExchange';
 import type { StandaloneAgent } from '../types/agent';
+import { askFirst } from '../components/shared/askFirst';
 
 export default function AgentsPage() {
   const navigate = useNavigate();
@@ -145,7 +146,7 @@ export default function AgentsPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this agent? This cannot be undone.')) return;
+    if (!await askFirst({ title: 'Delete this agent?', text: 'This cannot be undone.', action: 'Delete', danger: true })) return;
     try {
       await deleteAgent(id);
       addToast('Agent deleted', 'success');
@@ -224,13 +225,13 @@ export default function AgentsPage() {
 
         {loading && agents.length === 0 && (
           <div className="flex items-center justify-center h-64">
-            <Loader2 className="animate-spin text-spotify-green" size={32} />
+            <Loader2 className="animate-spin text-accent-ink" size={32} />
           </div>
         )}
 
         {error && (
-          <div className="bg-spotify-red/10 border border-spotify-red/30 rounded-lg p-4 mb-4">
-            <p className="text-sm text-spotify-red">{error}</p>
+          <div className="bg-danger-soft border border-danger/40 rounded-lg p-4 mb-4">
+            <p className="text-sm text-danger">{error}</p>
           </div>
         )}
 
@@ -238,13 +239,13 @@ export default function AgentsPage() {
           <div className="overflow-x-auto">
             <table className="table-cards w-full text-sm text-left">
               <thead>
-                <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+                <tr className="border-b border-line text-ink-subtle text-xs">
                   <th className="py-3 px-2 w-8">
                     <input
                       type="checkbox"
                       checked={sortedItems.length > 0 && selectedIds.size === sortedItems.length}
                       onChange={toggleAll}
-                      className="accent-spotify-green"
+                      className="accent-accent"
                     />
                   </th>
                   <SortableHeader label="Name" sortKey="name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
@@ -259,37 +260,37 @@ export default function AgentsPage() {
                 {sortedItems.map((agent) => (
                   <tr
                     key={agent.id}
-                    className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
+                    className="border-b border-line hover:bg-surface-sunken/60 transition-colors"
                   >
                     <td className="py-3 px-2 w-8">
                       <input
                         type="checkbox"
                         checked={selectedIds.has(agent.id)}
                         onChange={() => toggleSelected(agent.id)}
-                        className="accent-spotify-green"
+                        className="accent-accent"
                       />
                     </td>
-                    <td className="py-3 px-4 text-spotify-white font-medium">
+                    <td className="py-3 px-4 text-ink font-medium">
                       <button
-                        className="hover:text-spotify-green transition-colors text-left flex items-center gap-2"
+                        className="hover:text-accent-ink transition-colors text-left flex items-center gap-2"
                         onClick={() => navigate(`/agents/${agent.id}`)}
                       >
-                        <Bot size={14} className="text-spotify-green shrink-0" />
+                        <Bot size={14} className="text-accent-ink shrink-0" />
                         {agent.name}
                       </button>
                     </td>
-                    <td className="py-3 px-4 text-spotify-silver max-w-[300px] truncate">
+                    <td className="py-3 px-4 text-ink-muted max-w-[300px] truncate">
                       {agent.description || 'No description'}
                     </td>
-                    <td className="py-3 px-4 text-spotify-silver text-xs">
+                    <td className="py-3 px-4 text-ink-muted text-xs">
                       {modelLabel(agent.config)}
                     </td>
                     <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-spotify-green/15 text-spotify-green border border-spotify-green/30">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent-soft text-accent-ink border border-accent/40">
                         {getModeLabel(agent.config)}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-spotify-silver">
+                    <td className="py-3 px-4 text-ink-muted">
                       {agent.created_at
                         ? new Date(agent.created_at).toLocaleDateString()
                         : '—'}
@@ -336,8 +337,8 @@ export default function AgentsPage() {
 
         {!loading && agents.length === 0 && !error && (
           <div className="flex flex-col items-center justify-center h-64 text-center">
-            <Bot size={48} className="text-spotify-gray mb-4" />
-            <p className="text-spotify-silver mb-4">
+            <Bot size={48} className="text-line-strong mb-4" />
+            <p className="text-ink-muted mb-4">
               No agents yet. Create your first standalone agent.
             </p>
             {canBuild && (

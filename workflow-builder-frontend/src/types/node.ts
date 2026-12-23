@@ -243,12 +243,13 @@ export const NODE_TYPE_LABELS: Record<NodeType, string> = {
   trigger: 'Trigger',
 };
 
+/** Colours of the theme, so they follow light and dark. For `style` and SVG. */
 export const NODE_TYPE_COLORS: Record<NodeType, string> = {
-  agent: '#1DB954',
-  router: '#3B82F6',
-  human: '#F97316',
-  transformer: '#14B8A6',
-  start: '#22C55E',
-  end: '#EF4444',
-  trigger: '#F59E0B',
+  agent: 'rgb(var(--node-agent))',
+  router: 'rgb(var(--node-router))',
+  human: 'rgb(var(--node-human))',
+  transformer: 'rgb(var(--node-transformer))',
+  start: 'rgb(var(--success))',
+  end: 'rgb(var(--danger))',
+  trigger: 'rgb(var(--warning))',
 };

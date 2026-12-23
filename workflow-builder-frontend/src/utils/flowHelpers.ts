@@ -8,9 +8,9 @@ const NODE_WIDTH = 250;
 const NODE_HEIGHT = 120;
 const LABEL_LENGTH = 28;
 
-export const EDGE_COLOR_NORMAL = '#6B7280';
-export const EDGE_COLOR_APPROVED = '#16A34A';
-export const EDGE_COLOR_REJECTED = '#DC2626';
+export const EDGE_COLOR_NORMAL = 'rgb(var(--line-strong))';
+export const EDGE_COLOR_APPROVED = 'rgb(var(--success))';
+export const EDGE_COLOR_REJECTED = 'rgb(var(--danger))';
 
 function getSavedPosition(
   config: Record<string, unknown>,
@@ -64,7 +64,7 @@ export function apiNodesToFlow(apiNodes: NodeResponse[]): Node[] {
         hasPosition: saved !== null,
       },
       style: {
-        borderColor: NODE_TYPE_COLORS[n.node_type] || '#1DB954',
+        borderColor: NODE_TYPE_COLORS[n.node_type] || 'rgb(var(--accent))',
       },
     };
   });
@@ -152,7 +152,8 @@ export function drawArrows(nodes: Node[], edges: Edge[]): Edge[] {
       sourceHandle: sourceHandleOf(source, edge, goesBack),
       targetHandle: targetHandleOf(target, edge, goesBack),
       label: look?.label ?? (source?.type === 'router' ? ruleLabel(source.data.config as RouterConfig, edge.target) : undefined),
-      labelStyle: { fill: '#111827', fontSize: 12, fontWeight: 600 },
+      labelStyle: { fill: 'rgb(var(--ink))', fontSize: 12, fontWeight: 600 },
+      labelBgStyle: { fill: 'rgb(var(--surface))' },
       labelBgPadding: [6, 3],
       labelBgBorderRadius: 4,
       // An arrow back runs beside the steps, not behind them.

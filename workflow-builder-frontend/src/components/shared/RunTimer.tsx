@@ -18,7 +18,7 @@ export default function RunTimer({ startedAt }: RunTimerProps) {
   }, [startedAt]);
 
   return (
-    <span className="inline-flex items-center gap-1 text-[10px] text-spotify-lightgray font-medium tabular-nums">
+    <span className="inline-flex items-center gap-1 text-xs text-ink-subtle font-medium tabular-nums">
       <Clock size={10} aria-hidden />
       {formatElapsed(elapsed)}
     </span>

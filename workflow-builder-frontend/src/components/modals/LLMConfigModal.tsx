@@ -192,8 +192,8 @@ export default function LLMConfigModal({
         <button
           type="button"
           onClick={() => setMode('select')}
-          className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors
-            ${mode === 'select' ? 'bg-spotify-green text-white' : 'bg-spotify-gray text-spotify-silver'}`}
+          className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors
+            ${mode === 'select' ? 'bg-accent-soft text-accent-ink' : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'}`}
         >
           Select Existing
         </button>
@@ -206,8 +206,8 @@ export default function LLMConfigModal({
               setLlmStatus('production');
               setNotes('');
             }}
-            className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors
-              ${mode === 'create' ? 'bg-spotify-green text-white' : 'bg-spotify-gray text-spotify-silver'}`}
+            className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors
+              ${mode === 'create' ? 'bg-accent-soft text-accent-ink' : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'}`}
           >
             Create New
           </button>
@@ -217,7 +217,7 @@ export default function LLMConfigModal({
       {mode === 'select' ? (
         <div className="space-y-4">
           {configs.length === 0 && (
-            <p className="text-sm text-spotify-lightgray">
+            <p className="text-sm text-ink-subtle">
               No LLM configs found.{canBuild ? ' Create one first.' : ''}
             </p>
           )}
@@ -241,15 +241,15 @@ export default function LLMConfigModal({
       ) : (
         <div className="space-y-4">
           {!hasVendorCatalog && (
-            <div className="rounded-lg border border-spotify-gray bg-spotify-gray/30 p-4">
-              <p className="text-sm text-spotify-silver">
+            <div className="rounded-lg border border-line bg-surface-sunken/60 p-4">
+              <p className="text-sm text-ink-muted">
                 Add at least one entry in `LLM Vendors` before creating a new LLM config.
               </p>
             </div>
           )}
           {vendorCatalogError && (
-            <div className="rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-4">
-              <p className="text-sm text-spotify-red">{vendorCatalogError}</p>
+            <div className="rounded-lg border border-danger/40 bg-danger-soft p-4">
+              <p className="text-sm text-danger">{vendorCatalogError}</p>
             </div>
           )}
           <Select
@@ -335,7 +335,7 @@ export default function LLMConfigModal({
             aria-describedby="llm-create-error"
           />
           {saveError && (
-            <p id="llm-create-error" role="alert" className="text-sm text-spotify-red break-words">{saveError}</p>
+            <p id="llm-create-error" role="alert" className="text-sm text-danger break-words">{saveError}</p>
           )}
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>

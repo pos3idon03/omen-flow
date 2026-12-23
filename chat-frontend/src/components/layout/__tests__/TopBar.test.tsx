@@ -31,12 +31,12 @@ describe('TopBar', () => {
   it('highlights the active nav link', () => {
     renderTopBar('/approvals');
     const approvalsLink = screen.getByText('Approvals').closest('a');
-    expect(approvalsLink?.className).toContain('bg-spotify-green');
+    expect(approvalsLink?.className).toContain('bg-accent-soft');
   });
 
-  it('renders OMEN with display font', () => {
+  it('renders OMEN as its name', () => {
     renderTopBar();
     const brandEl = screen.getByText('OMEN');
-    expect(brandEl.className).toContain('font-display');
+    expect(brandEl.className).toContain('font-semibold');
   });
 });

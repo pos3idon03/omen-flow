@@ -9,13 +9,13 @@ export default function Input({ label, className = '', id, ...props }: InputProp
   return (
     <div className="flex flex-col gap-1.5">
       {label && (
-        <label htmlFor={inputId} className="text-sm text-spotify-silver font-medium">
+        <label htmlFor={inputId} className="text-sm text-ink-muted font-medium">
           {label}
         </label>
       )}
       <input
         id={inputId}
-        className={`spotify-input w-full ${className}`}
+        className={`field w-full ${className}`}
         {...props}
       />
     </div>

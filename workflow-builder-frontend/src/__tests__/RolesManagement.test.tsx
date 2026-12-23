@@ -40,6 +40,9 @@ vi.mock('../api/agents', () => ({
 
 import * as operationalRolesApi from '../api/operationalRoles';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 vi.mock('../api/operationalRoles', () => ({
   listOperationalRoles: vi.fn().mockResolvedValue([]),
@@ -60,7 +63,7 @@ function resetStore() {
 
 function getModalContainer(titleText: string): HTMLElement {
   const heading = screen.getByText(titleText);
-  const modal = heading.closest('[class*="bg-spotify-darkgray"]')!;
+  const modal = heading.closest('[role="dialog"]')!;
   return modal as HTMLElement;
 }
 
@@ -267,8 +270,7 @@ describe('RolesManagement', () => {
         detail: 'MFA has been reset',
         email: 'alice@test.com',
       });
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
-      vi.spyOn(window, 'alert').mockImplementation(() => {});
+      vi.mocked(askFirst).mockReset().mockResolvedValue(true);
 
       const user = userEvent.setup();
       render(<RolesManagement />);
@@ -344,7 +346,7 @@ describe('RolesManagement', () => {
       asRole('SuperAdmin'); // the first in the list is one
       vi.mocked(authAdmin.deleteUser).mockResolvedValue(undefined);
       vi.mocked(operationalRolesApi.removeUserFromAllRoles).mockResolvedValue(undefined);
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      vi.mocked(askFirst).mockReset().mockResolvedValue(true);
 
       const user = userEvent.setup();
       render(<RolesManagement />);

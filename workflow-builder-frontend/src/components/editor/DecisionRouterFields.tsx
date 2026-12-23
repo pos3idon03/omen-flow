@@ -12,7 +12,7 @@ export default function DecisionRouterFields({ config, updateConfig, ...next }: 
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-spotify-silver">
+      <p className="text-xs text-ink-muted">
         The decision model of the Settings chooses one of the connected steps, by their names and descriptions. Connect
         at least two. When it is less sure than the threshold, or cannot answer, the step for unsure answers comes next.
       </p>

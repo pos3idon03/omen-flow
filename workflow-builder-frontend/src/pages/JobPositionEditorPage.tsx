@@ -150,7 +150,7 @@ export default function JobPositionEditorPage() {
   if (loading) {
     return (
       <div className="flex items-center justify-center h-full">
-        <Loader2 className="animate-spin text-spotify-green" size={32} />
+        <Loader2 className="animate-spin text-accent-ink" size={32} />
       </div>
     );
   }
@@ -180,15 +180,15 @@ export default function JobPositionEditorPage() {
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6">
         <div className="max-w-3xl mx-auto">
-          <div className="flex gap-1 border-b border-spotify-gray mb-6">
+          <div className="flex gap-1 border-b border-line mb-6">
             {tabs.map((t) => (
               <button
                 key={t.key}
                 onClick={() => setTab(t.key)}
                 className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
                   tab === t.key
-                    ? 'border-spotify-green text-spotify-white'
-                    : 'border-transparent text-spotify-silver hover:text-spotify-white'
+                    ? 'border-accent text-ink'
+                    : 'border-transparent text-ink-muted hover:text-ink'
                 }`}
               >
                 {t.label}
@@ -254,7 +254,7 @@ export default function JobPositionEditorPage() {
                 <div className="flex items-center gap-2">
                   <select
                     aria-label="Add a workflow"
-                    className="flex-1 px-3 py-2 rounded-md bg-spotify-darkgray border border-spotify-gray text-spotify-white text-sm"
+                    className="flex-1 px-3 py-2 rounded-md bg-surface border border-line-strong text-ink text-sm"
                     defaultValue=""
                     onChange={(e) => {
                       if (e.target.value) {
@@ -276,7 +276,7 @@ export default function JobPositionEditorPage() {
               )}
 
               {allocatedWorkflowIds.length === 0 ? (
-                <p className="text-spotify-silver text-sm py-8 text-center">
+                <p className="text-ink-muted text-sm py-8 text-center">
                   No workflows allocated.{canBuild && ' Use the dropdown above to add workflows.'}
                 </p>
               ) : (
@@ -286,14 +286,14 @@ export default function JobPositionEditorPage() {
                     return (
                       <div
                         key={wfId}
-                        className="flex items-center justify-between px-4 py-3 rounded-lg bg-spotify-darkgray border border-spotify-gray"
+                        className="flex items-center justify-between px-4 py-3 rounded-lg bg-surface border border-line"
                       >
                         <div>
-                          <p className="text-sm text-spotify-white font-medium">
+                          <p className="text-sm text-ink font-medium">
                             {wf?.name ?? wfId}
                           </p>
                           {wf?.description && (
-                            <p className="text-xs text-spotify-silver mt-0.5 truncate max-w-md">
+                            <p className="text-xs text-ink-muted mt-0.5 truncate max-w-md">
                               {wf.description}
                             </p>
                           )}
@@ -302,7 +302,7 @@ export default function JobPositionEditorPage() {
                           <button
                             aria-label={`Remove ${wf?.name ?? wfId}`}
                             onClick={() => removeWorkflow(wfId)}
-                            className="text-spotify-silver hover:text-spotify-red transition-colors"
+                            className="text-ink-muted hover:text-danger transition-colors"
                           >
                             <X size={16} />
                           </button>
@@ -332,7 +332,7 @@ export default function JobPositionEditorPage() {
                 <div className="flex items-center gap-2">
                   <select
                     aria-label="Add an agent"
-                    className="flex-1 px-3 py-2 rounded-md bg-spotify-darkgray border border-spotify-gray text-spotify-white text-sm"
+                    className="flex-1 px-3 py-2 rounded-md bg-surface border border-line-strong text-ink text-sm"
                     defaultValue=""
                     onChange={(e) => {
                       if (e.target.value) {
@@ -354,7 +354,7 @@ export default function JobPositionEditorPage() {
               )}
 
               {allocatedAgentIds.length === 0 ? (
-                <p className="text-spotify-silver text-sm py-8 text-center">
+                <p className="text-ink-muted text-sm py-8 text-center">
                   No agents allocated.{canBuild && ' Use the dropdown above to add agents.'}
                 </p>
               ) : (
@@ -364,14 +364,14 @@ export default function JobPositionEditorPage() {
                     return (
                       <div
                         key={agId}
-                        className="flex items-center justify-between px-4 py-3 rounded-lg bg-spotify-darkgray border border-spotify-gray"
+                        className="flex items-center justify-between px-4 py-3 rounded-lg bg-surface border border-line"
                       >
                         <div>
-                          <p className="text-sm text-spotify-white font-medium">
+                          <p className="text-sm text-ink font-medium">
                             {ag?.name ?? agId}
                           </p>
                           {ag?.description && (
-                            <p className="text-xs text-spotify-silver mt-0.5 truncate max-w-md">
+                            <p className="text-xs text-ink-muted mt-0.5 truncate max-w-md">
                               {ag.description}
                             </p>
                           )}
@@ -380,7 +380,7 @@ export default function JobPositionEditorPage() {
                           <button
                             aria-label={`Remove ${ag?.name ?? agId}`}
                             onClick={() => removeAgent(agId)}
-                            className="text-spotify-silver hover:text-spotify-red transition-colors"
+                            className="text-ink-muted hover:text-danger transition-colors"
                           >
                             <X size={16} />
                           </button>

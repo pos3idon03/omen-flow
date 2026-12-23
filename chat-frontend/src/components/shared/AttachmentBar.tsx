@@ -60,13 +60,13 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFi
         type="button"
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
-        className={`inline-flex min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 justify-center items-center gap-1.5 px-3 py-1.5 rounded-full text-xs
-          focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green
-          transition-all duration-150 active:scale-95 disabled:opacity-50 disabled:pointer-events-none
+        className={`inline-flex min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 justify-center items-center gap-1.5 px-3 py-1.5 rounded-md text-xs
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-focus
+          transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none
           ${
             dragOver
-              ? 'bg-spotify-green/20 text-spotify-green'
-              : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-line/30'
+              ? 'bg-accent-soft text-accent-ink'
+              : 'bg-surface-sunken text-ink-muted hover:text-ink hover:bg-line'
           }`}
       >
         <Paperclip size={12} aria-hidden />
@@ -92,8 +92,8 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFi
             return (
               <div
                 key={`${file.name}-${idx}`}
-                className="flex items-center gap-1.5 bg-spotify-gray rounded-full px-3 py-1
-                  text-xs text-spotify-silver max-w-[200px]"
+                className="flex items-center gap-1.5 bg-surface-sunken rounded-full px-3 py-1
+                  text-xs text-ink-muted max-w-[200px]"
               >
                 <Icon size={12} className="shrink-0" />
                 <span className="truncate">{file.name}</span>
@@ -104,8 +104,8 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFi
                     e.stopPropagation();
                     onRemove(idx);
                   }}
-                  className="-m-4 p-4 md:-m-2.5 md:p-2.5 rounded-full hover:text-spotify-white transition-colors
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+                  className="-m-4 p-4 md:-m-2.5 md:p-2.5 rounded-md hover:text-ink transition-colors
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                   <X size={12} aria-hidden />
                 </button>

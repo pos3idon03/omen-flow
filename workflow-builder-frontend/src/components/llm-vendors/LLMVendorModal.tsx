@@ -192,9 +192,9 @@ export default function LLMVendorModal({
           ]}
         />
         {isOpenRouter && (
-          <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
-            <TriangleAlert size={14} className="mt-0.5 text-amber-400 shrink-0" aria-hidden="true" />
-            <p id={privacyId} className="min-w-0 break-words text-xs text-amber-400">
+          <div className="flex items-start gap-2 p-3 rounded-lg bg-warning-soft border border-warning/40">
+            <TriangleAlert size={14} className="mt-0.5 text-warning shrink-0" aria-hidden="true" />
+            <p id={privacyId} className="min-w-0 break-words text-xs text-warning">
               OpenRouter passes your data on to other providers. Unless you restrict it, that can include
               providers that store it or train on it. This app does not restrict it for you. Choose which
               providers are allowed in your{' '}
@@ -202,7 +202,7 @@ export default function LLMVendorModal({
                 href="https://openrouter.ai/settings/privacy"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline hover:text-amber-300"
+                className="underline hover:text-warning"
               >
                 OpenRouter privacy settings
               </a>.
@@ -252,7 +252,7 @@ export default function LLMVendorModal({
               cached_input_cost_per_million_tokens: typedCost(e.target.value),
             }))}
           />
-          <p id={cachedHintId} className="self-end pb-2 text-xs text-spotify-silver">
+          <p id={cachedHintId} className="self-end pb-2 text-xs text-ink-muted">
             Optional. If empty, the normal input price is used.
           </p>
         </div>
@@ -262,7 +262,7 @@ export default function LLMVendorModal({
             id={hintId}
             role="status"
             tabIndex={-1}
-            className={`min-w-0 break-words text-xs ${asksForCost ? 'text-spotify-yellow' : 'text-spotify-silver'}`}
+            className={`min-w-0 break-words text-xs ${asksForCost ? 'text-warning' : 'text-ink-muted'}`}
           >
             {hint}
           </p>

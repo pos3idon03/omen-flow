@@ -20,13 +20,13 @@ export default function ModelSummary({ config }: { config?: InlineLLMConfig | nu
     return (
       <>
         <p>System default model</p>
-        <p className="text-xs text-spotify-lightgray">Uses the primary LLM in Settings.</p>
+        <p className="text-xs text-ink-subtle">Uses the primary LLM in Settings.</p>
       </>
     );
   }
   if (model === 'missing') {
     return (
-      <p role="status" className="text-spotify-red">
+      <p role="status" className="text-danger">
         The saved model configuration does not exist any more. Choose another one.
       </p>
     );
@@ -34,7 +34,7 @@ export default function ModelSummary({ config }: { config?: InlineLLMConfig | nu
   if (!model) {
     return error && !loading ? (
       <div className="space-y-2">
-        <p role="alert" className="text-spotify-red break-words">The model configuration could not be loaded: {error}</p>
+        <p role="alert" className="text-danger break-words">The model configuration could not be loaded: {error}</p>
         <Button size="sm" variant="secondary" onClick={() => void fetchConfigs()}>Try again</Button>
       </div>
     ) : (

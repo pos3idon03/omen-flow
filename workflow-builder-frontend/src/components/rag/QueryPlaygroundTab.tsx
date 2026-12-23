@@ -116,40 +116,40 @@ export default function QueryPlaygroundTab({ store }: Props) {
   return (
     <div className="flex flex-col h-[calc(100vh-220px)]">
       {/* Controls bar */}
-      <div className="flex items-center gap-4 mb-4 pb-3 border-b border-spotify-gray">
+      <div className="flex items-center gap-4 mb-4 pb-3 border-b border-line">
         {isGraphMode && (
-          <label className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+          <label className="flex items-center gap-2 text-sm text-ink-muted cursor-pointer">
             <input
               type="checkbox"
               checked={useGraph}
               onChange={(e) => setUseGraph(e.target.checked)}
-              className="accent-spotify-green"
+              className="accent-accent"
             />
             <GitBranch size={14} />
             Graph
           </label>
         )}
 
-        <label className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+        <label className="flex items-center gap-2 text-sm text-ink-muted cursor-pointer">
           <input
             type="checkbox"
             checked={useVector}
             onChange={(e) => setUseVector(e.target.checked)}
-            className="accent-spotify-green"
+            className="accent-accent"
           />
           <Database size={14} />
           Vector
         </label>
 
         <div className="flex items-center gap-2">
-          <label className="text-sm text-spotify-silver">Top K:</label>
+          <label className="text-sm text-ink-muted">Top K:</label>
           <input
             type="number"
             min={1}
             max={50}
             value={topK}
             onChange={(e) => setTopK(Number(e.target.value))}
-            className="spotify-input text-xs py-1 px-2 w-16"
+            className="field text-xs py-1 px-2 w-16"
           />
         </div>
 
@@ -171,11 +171,11 @@ export default function QueryPlaygroundTab({ store }: Props) {
         className="flex-1 overflow-y-auto space-y-4 pr-2"
       >
         {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full text-spotify-silver">
+          <div className="flex flex-col items-center justify-center h-full text-ink-muted">
             <Database size={40} className="mb-3 opacity-30" />
             <p className="text-sm">Ask a question to test your knowledge base.</p>
             {!isReady && (
-              <p className="text-xs text-spotify-lightgray mt-1">
+              <p className="text-xs text-ink-subtle mt-1">
                 Store must be in &quot;ready&quot; status to query.
               </p>
             )}
@@ -194,11 +194,11 @@ export default function QueryPlaygroundTab({ store }: Props) {
       </div>
 
       {/* Input area */}
-      <div className="mt-4 pt-3 border-t border-spotify-gray">
+      <div className="mt-4 pt-3 border-t border-line">
         <div className="flex gap-2 items-end">
           <textarea
             ref={inputRef}
-            className="spotify-input flex-1 text-sm resize-none min-h-[42px] max-h-32"
+            className="field flex-1 text-sm resize-none min-h-[42px] max-h-32"
             rows={1}
             placeholder={
               isReady
@@ -230,7 +230,7 @@ export default function QueryPlaygroundTab({ store }: Props) {
 function UserBubble({ content }: { content: string }) {
   return (
     <div className="flex justify-end">
-      <div className="bg-spotify-green/20 text-spotify-white rounded-2xl rounded-br-sm px-4 py-2.5 max-w-[75%]">
+      <div className="bg-accent-soft text-ink rounded-lg rounded-br-sm px-4 py-2.5 max-w-[75%]">
         <p className="text-sm whitespace-pre-wrap">{content}</p>
       </div>
     </div>
@@ -243,8 +243,8 @@ function AssistantBubble({ message }: { message: ChatMessage }) {
   if (message.loading) {
     return (
       <div className="flex justify-start">
-        <div className="bg-spotify-gray/30 rounded-2xl rounded-bl-sm px-4 py-3 max-w-[75%]">
-          <Loader2 size={16} className="animate-spin text-spotify-silver" />
+        <div className="bg-surface-sunken/60 rounded-lg rounded-bl-sm px-4 py-3 max-w-[75%]">
+          <Loader2 size={16} className="animate-spin text-ink-muted" />
         </div>
       </div>
     );
@@ -252,14 +252,14 @@ function AssistantBubble({ message }: { message: ChatMessage }) {
 
   return (
     <div className="flex flex-col items-start max-w-[75%]">
-      <div className="bg-spotify-gray/30 rounded-2xl rounded-bl-sm px-4 py-3 w-full">
+      <div className="bg-surface-sunken/60 rounded-lg rounded-bl-sm px-4 py-3 w-full">
         <ChatMarkdown content={message.content} variant="default" />
       </div>
 
       {message.context && (
         <button
           onClick={() => setShowContext((v) => !v)}
-          className="flex items-center gap-1 text-xs text-spotify-lightgray hover:text-spotify-silver mt-1.5 ml-2 transition-colors"
+          className="flex items-center gap-1 text-xs text-ink-subtle hover:text-ink-muted mt-1.5 ml-2 transition-colors"
         >
           {showContext ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           Context &amp; Metadata
@@ -286,7 +286,7 @@ function ContextInspector({ result }: { result: RAGQueryResult }) {
         open={metaOpen}
         onToggle={() => setMetaOpen((v) => !v)}
       >
-        <pre className="text-[11px] text-spotify-lightgray font-mono whitespace-pre-wrap bg-spotify-black/30 rounded p-2 overflow-x-auto">
+        <pre className="text-xs text-ink-subtle font-mono whitespace-pre-wrap bg-canvas rounded p-2 overflow-x-auto">
           {JSON.stringify(result.metadata, null, 2)}
         </pre>
       </CollapsibleSection>
@@ -298,7 +298,7 @@ function ContextInspector({ result }: { result: RAGQueryResult }) {
           open={graphOpen}
           onToggle={() => setGraphOpen((v) => !v)}
         >
-          <pre className="text-[11px] text-spotify-lightgray font-mono whitespace-pre-wrap bg-spotify-black/30 rounded p-2 overflow-x-auto max-h-60 overflow-y-auto">
+          <pre className="text-xs text-ink-subtle font-mono whitespace-pre-wrap bg-canvas rounded p-2 overflow-x-auto max-h-60 overflow-y-auto">
             {JSON.stringify(result.graph_context, null, 2)}
           </pre>
         </CollapsibleSection>
@@ -311,7 +311,7 @@ function ContextInspector({ result }: { result: RAGQueryResult }) {
           open={vectorOpen}
           onToggle={() => setVectorOpen((v) => !v)}
         >
-          <pre className="text-[11px] text-spotify-lightgray font-mono whitespace-pre-wrap bg-spotify-black/30 rounded p-2 overflow-x-auto max-h-60 overflow-y-auto">
+          <pre className="text-xs text-ink-subtle font-mono whitespace-pre-wrap bg-canvas rounded p-2 overflow-x-auto max-h-60 overflow-y-auto">
             {JSON.stringify(result.vector_context, null, 2)}
           </pre>
         </CollapsibleSection>
@@ -332,10 +332,10 @@ function CollapsibleSection({
   children: React.ReactNode;
 }) {
   return (
-    <div className="border border-spotify-gray/50 rounded-lg overflow-hidden">
+    <div className="border border-line rounded-lg overflow-hidden">
       <button
         onClick={onToggle}
-        className="flex items-center justify-between w-full px-3 py-1.5 text-xs font-medium text-spotify-silver hover:bg-spotify-gray/20 transition-colors"
+        className="flex items-center justify-between w-full px-3 py-1.5 text-xs font-medium text-ink-muted hover:bg-surface-sunken/60 transition-colors"
       >
         {label}
         {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}

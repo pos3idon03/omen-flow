@@ -94,7 +94,7 @@ describe('AgentPlannerSidebar', () => {
 
     await waitFor(() => {
       const item = screen.getByText('Research Agent').closest('div');
-      expect(item?.className).toContain('bg-spotify-gray');
+      expect(item?.className).toContain('bg-surface-sunken');
     });
   });
 });

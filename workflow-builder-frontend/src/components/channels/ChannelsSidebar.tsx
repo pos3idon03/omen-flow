@@ -5,6 +5,7 @@ import { Hash, Send, Plus, Trash2, Loader2 } from 'lucide-react';
 import type { TriggerChannel } from '../../types/channel';
 import { useCanBuild } from '../../hooks/useRole';
 import AddChannelModal from '../modals/AddChannelModal';
+import { askFirst } from '../shared/askFirst';
 
 const CHANNEL_ICONS: Record<string, React.ReactNode> = {
   telegram: <Send size={20} />,
@@ -12,8 +13,8 @@ const CHANNEL_ICONS: Record<string, React.ReactNode> = {
 };
 
 const CHANNEL_COLORS: Record<string, string> = {
-  telegram: 'text-sky-400',
-  slack: 'text-purple-400',
+  telegram: 'text-info',
+  slack: 'text-accent-ink',
 };
 
 interface ChannelsSidebarProps {
@@ -57,7 +58,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
   };
 
   const handleDelete = async (ch: TriggerChannel) => {
-    if (!confirm(`Delete channel "${ch.name}"?`)) return;
+    if (!await askFirst({ title: `Delete channel "${ch.name}"?`, action: 'Delete', danger: true })) return;
     try {
       await deleteChannel(ch.id);
       addToast('Channel deleted', 'success');
@@ -68,10 +69,10 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
 
   return (
     <>
-      <div className="py-3 border-t border-spotify-gray">
+      <div className="py-3 border-t border-line">
         <div className="flex items-center gap-3 px-4 py-2.5 mx-2">
           {!collapsed && (
-            <span className="flex-1 text-sm font-medium text-spotify-silver">
+            <span className="flex-1 text-sm font-medium text-ink-muted">
               Channels
             </span>
           )}
@@ -81,7 +82,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
                 setEditChannel(null);
                 setAddModalOpen(true);
               }}
-              className={`p-1 rounded hover:bg-spotify-gray/50 text-spotify-silver hover:text-spotify-green transition-colors ${
+              className={`p-1 rounded-md hover:bg-surface-sunken text-ink-muted hover:text-accent-ink transition-colors ${
                 collapsed ? 'mx-auto' : ''
               }`}
               title="Add Channel"
@@ -94,20 +95,20 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
 
         {channels.length === 0 && !collapsed && (
           loading ? (
-            <p role="status" className="text-xs text-spotify-silver px-6">Loading channels...</p>
+            <p role="status" className="text-xs text-ink-muted px-6">Loading channels...</p>
           ) : error ? (
-            <div role="alert" className="px-6 text-xs text-spotify-red">
+            <div role="alert" className="px-6 text-xs text-danger">
               <p>{error}</p>
               <button
                 type="button"
                 onClick={() => fetchChannels()}
-                className="mt-1 font-medium text-spotify-silver underline hover:text-spotify-white"
+                className="mt-1 font-medium text-ink-muted underline hover:text-ink"
               >
                 Try again
               </button>
             </div>
           ) : (
-            <p className="text-xs text-spotify-lightgray px-6">No channels</p>
+            <p className="text-xs text-ink-subtle px-6">No channels</p>
           )
         )}
 
@@ -115,18 +116,18 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
           {channels.map((ch) => (
             <div
               key={ch.id}
-              className={`group relative flex items-center gap-3 px-4 py-2.5 mx-2 rounded-md hover:bg-spotify-gray/40 transition-colors ${
+              className={`group relative flex items-center gap-3 px-4 py-2.5 mx-2 rounded-md hover:bg-surface-sunken/60 transition-colors ${
                 collapsed ? 'justify-center' : ''
               }`}
             >
-              <span className={`shrink-0 ${CHANNEL_COLORS[ch.channel_type] || 'text-spotify-silver'}`}>
+              <span className={`shrink-0 ${CHANNEL_COLORS[ch.channel_type] || 'text-ink-muted'}`}>
                 {CHANNEL_ICONS[ch.channel_type] ?? <Send size={20} />}
               </span>
 
               {!collapsed && !canBuild && (
                 <>
-                  <p className="flex-1 min-w-0 text-sm text-spotify-white truncate">{ch.name}</p>
-                  <span className="text-xs text-spotify-silver">{ch.is_active ? 'On' : 'Off'}</span>
+                  <p className="flex-1 min-w-0 text-sm text-ink truncate">{ch.name}</p>
+                  <span className="text-xs text-ink-muted">{ch.is_active ? 'On' : 'Off'}</span>
                 </>
               )}
 
@@ -140,7 +141,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
                       setAddModalOpen(true);
                     }}
                   >
-                    <p className="text-sm text-spotify-white truncate">{ch.name}</p>
+                    <p className="text-sm text-ink truncate">{ch.name}</p>
                   </button>
 
                   <button
@@ -150,23 +151,23 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
                     aria-label={ch.name}
                     disabled={togglingId === ch.id}
                     className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                      ch.is_active ? 'bg-spotify-green' : 'bg-spotify-line/40'
+                      ch.is_active ? 'bg-accent' : 'bg-line-strong'
                     }`}
                     title={ch.is_active ? 'Deactivate' : 'Activate'}
                   >
                     <span
-                      className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                      className={`inline-block h-3 w-3 rounded-full bg-surface transition-transform ${
                         ch.is_active ? 'translate-x-3.5' : 'translate-x-0.5'
                       }`}
                     />
                     {togglingId === ch.id && (
-                      <Loader2 size={10} className="absolute inset-0 m-auto animate-spin text-white" />
+                      <Loader2 size={10} className="absolute inset-0 m-auto animate-spin text-ink" />
                     )}
                   </button>
 
                   <button
                     onClick={() => handleDelete(ch)}
-                    className="p-0.5 rounded text-spotify-lightgray hover:text-red-400 transition-colors shrink-0"
+                    className="p-0.5 rounded-md text-ink-subtle hover:text-danger transition-colors shrink-0"
                     title="Delete"
                     aria-label={`Delete ${ch.name}`}
                   >
@@ -178,7 +179,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
               {collapsed && (
                 <span
                   className={`absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full ${
-                    ch.is_active ? 'bg-spotify-green' : 'bg-spotify-line'
+                    ch.is_active ? 'bg-success' : 'bg-line-strong'
                   }`}
                 />
               )}

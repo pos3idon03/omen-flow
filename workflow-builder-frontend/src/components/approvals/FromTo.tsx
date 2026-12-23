@@ -7,22 +7,22 @@ export default function FromTo({ approval }: { approval: Approval }) {
   const { name, email } = senderOf(approval);
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-      <dt className="text-spotify-silver">From</dt>
-      <dd className="break-words text-spotify-white">
+      <dt className="text-ink-muted">From</dt>
+      <dd className="break-words text-ink">
         {name && <VisibleText text={name} />}
         {name && email && ' · '}
         {email && (
           <a
             href={`mailto:${encodeURIComponent(email).replace('%40', '@')}`}
-            className="rounded py-1 text-spotify-green underline focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+            className="rounded py-1 text-accent-ink underline focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             <VisibleText text={email} />
           </a>
         )}
         {!name && !email && UNKNOWN_SENDER}
       </dd>
-      <dt className="text-spotify-silver">To</dt>
-      <dd className="break-words text-spotify-white"><VisibleText text={recipientOf(approval)} /></dd>
+      <dt className="text-ink-muted">To</dt>
+      <dd className="break-words text-ink"><VisibleText text={recipientOf(approval)} /></dd>
     </dl>
   );
 }

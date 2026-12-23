@@ -11,6 +11,7 @@ import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import NeedsBuilderRole from '../components/shared/NeedsBuilderRole';
 import TemplateUploadModal from '../components/modals/TemplateUploadModal';
+import ThemeToggle from '../components/shared/ThemeToggle';
 import AccountSecurity from '../components/settings/AccountSecurity';
 import { Loader2, Save, Zap, Info, Upload, Trash2, Download, FileText, Star } from 'lucide-react';
 import * as llmApi from '../api/llm';
@@ -292,11 +293,11 @@ export default function SettingsPage() {
     : templates.filter((t) => t.category === templateFilter);
 
   const categoryColors: Record<string, string> = {
-    presentation: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
-    newsletter: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
-    spreadsheet: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    report: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-    other: 'bg-gray-500/15 text-spotify-lightgray border-gray-500/30',
+    presentation: 'bg-info-soft text-info border-info/40',
+    newsletter: 'bg-accent-soft text-accent-ink border-accent/40',
+    spreadsheet: 'bg-success-soft text-success border-success/40',
+    report: 'bg-warning-soft text-warning border-warning/40',
+    other: 'bg-surface-sunken text-ink-subtle border-line',
   };
 
   const renderModelRow = (
@@ -338,7 +339,7 @@ export default function SettingsPage() {
       <>
         <TopBar title="Settings" />
         <div className="flex items-center justify-center h-64">
-          <Loader2 className="animate-spin text-spotify-green" size={32} />
+          <Loader2 className="animate-spin text-accent-ink" size={32} />
         </div>
       </>
     );
@@ -352,12 +353,20 @@ export default function SettingsPage() {
         {/* ── Section 0: Account Security ── */}
         <AccountSecurity />
 
+        <section className="bg-surface rounded-lg border border-line p-6">
+          <h2 className="text-lg font-semibold text-ink mb-1">Appearance</h2>
+          <p className="text-sm text-ink-muted mb-4">
+            Choose a light or a dark page. System follows the setting of your device.
+          </p>
+          <ThemeToggle />
+        </section>
+
         {/* ── Section 1: System LLM Configuration ── */}
-        <section className="bg-spotify-darkgray rounded-xl border border-spotify-gray p-6">
-          <h2 className="text-lg font-semibold text-spotify-white mb-1">
+        <section className="bg-surface rounded-lg border border-line p-6">
+          <h2 className="text-lg font-semibold text-ink mb-1">
             System LLM Configuration
           </h2>
-          <p className="text-sm text-spotify-silver mb-6">
+          <p className="text-sm text-ink-muted mb-6">
             Select the LLM models used by system services (Workflow Planner,
             Routing Orchestrator, etc.). The system will try Primary first, then
             Secondary, then Tertiary as fallbacks.
@@ -370,10 +379,10 @@ export default function SettingsPage() {
           </div>
 
           <div className="mt-8 mb-2">
-            <h3 className="text-base font-semibold text-spotify-white mb-1">
+            <h3 className="text-base font-semibold text-ink mb-1">
               System Embedding Configuration
             </h3>
-            <p className="text-sm text-spotify-silver mb-4">
+            <p className="text-sm text-ink-muted mb-4">
               Select the embedding models used as fallback when a RAG store does
               not specify its own embedding model. Primary is tried first, then
               Secondary.
@@ -385,10 +394,10 @@ export default function SettingsPage() {
           </div>
 
           <div className="mt-8 mb-2">
-            <h3 className="text-base font-semibold text-spotify-white mb-1">
+            <h3 className="text-base font-semibold text-ink mb-1">
               System OCR LLM Configuration
             </h3>
-            <p className="text-sm text-spotify-silver mb-4">
+            <p className="text-sm text-ink-muted mb-4">
               Select the OCR models used for document text extraction (PDF, images).
               When an agent&apos;s own LLM is not configured for OCR, the system
               falls back to Primary, then Secondary.
@@ -400,10 +409,10 @@ export default function SettingsPage() {
           </div>
 
           <div className="mt-8 mb-2">
-            <h3 className="text-base font-semibold text-spotify-white mb-1">
+            <h3 className="text-base font-semibold text-ink mb-1">
               Decision Models
             </h3>
-            <p className="text-sm text-spotify-silver mb-4">
+            <p className="text-sm text-ink-muted mb-4">
               Select the models that answer typed decisions, such as which step a Decision by decision model takes. Use a config
               of vendor typesafe for Jev (at TypeSafe, or any host of its API through the base URL), or any chat model,
               for example one at OpenRouter or Azure, which answers in its place. Primary is tried first, then Secondary.
@@ -442,11 +451,11 @@ export default function SettingsPage() {
         </section>
 
         {/* ── Section 2: SOUL Description ── */}
-        <section className="bg-spotify-darkgray rounded-xl border border-spotify-gray p-6">
-          <h2 className="text-lg font-semibold text-spotify-white mb-1">
+        <section className="bg-surface rounded-lg border border-line p-6">
+          <h2 className="text-lg font-semibold text-ink mb-1">
             SOUL Description
           </h2>
-          <p className="text-sm text-spotify-silver mb-6">
+          <p className="text-sm text-ink-muted mb-6">
             Define your enterprise's identity, voice, tone, and operational
             guidelines. This will be used by AI services to align generated
             content with your brand.
@@ -456,21 +465,20 @@ export default function SettingsPage() {
             {SOUL_SECTIONS.map((section) => (
               <div key={section.key}>
                 <div className="flex items-center gap-2 mb-2">
-                  <h3 className="text-sm font-semibold text-spotify-white">
+                  <h3 className="text-sm font-semibold text-ink">
                     {section.title}
                   </h3>
                   <div className="relative group">
                     <Info
                       size={15}
-                      className="text-spotify-silver hover:text-spotify-green cursor-help transition-colors"
+                      className="text-ink-muted hover:text-accent-ink cursor-help transition-colors"
                     />
                     <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 hidden group-hover:block z-50 w-80 pointer-events-none">
-                      <div className="bg-spotify-black border border-spotify-gray rounded-lg px-4 py-3 shadow-xl">
-                        <p className="text-xs text-spotify-silver whitespace-pre-line leading-relaxed">
+                      <div className="tip px-4 py-3">
+                        <p className="text-xs text-ink-muted whitespace-pre-line leading-relaxed">
                           {section.hint}
                         </p>
                       </div>
-                      <div className="w-2 h-2 bg-spotify-black border-r border-b border-spotify-gray rotate-45 mx-auto -mt-1" />
                     </div>
                   </div>
                 </div>
@@ -505,9 +513,9 @@ export default function SettingsPage() {
         </section>
 
         {/* ── Section 3: Document Templates ── */}
-        <section className="bg-spotify-darkgray rounded-xl border border-spotify-gray p-6">
+        <section className="bg-surface rounded-lg border border-line p-6">
           <div className="flex items-center justify-between mb-1">
-            <h2 className="text-lg font-semibold text-spotify-white">
+            <h2 className="text-lg font-semibold text-ink">
               Document Templates
             </h2>
             {canBuild && (
@@ -517,7 +525,7 @@ export default function SettingsPage() {
               </Button>
             )}
           </div>
-          <p className="text-sm text-spotify-silver mb-6">
+          <p className="text-sm text-ink-muted mb-6">
             Upload and manage reusable document templates (presentations, newsletters,
             spreadsheets, reports). Agents can reference these templates when generating
             documents in workflows.
@@ -534,10 +542,10 @@ export default function SettingsPage() {
               <button
                 key={cat}
                 onClick={() => setTemplateFilter(cat)}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                   templateFilter === cat
-                    ? 'bg-spotify-green text-white'
-                    : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white'
+                    ? 'bg-accent-soft text-accent-ink'
+                    : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
                 }`}
               >
                 {cat === 'all' ? 'All' : cat.charAt(0).toUpperCase() + cat.slice(1)}
@@ -547,10 +555,10 @@ export default function SettingsPage() {
 
           {templatesLoading && templates.length === 0 ? (
             <div className="flex items-center justify-center h-24">
-              <Loader2 className="animate-spin text-spotify-green" size={24} />
+              <Loader2 className="animate-spin text-accent-ink" size={24} />
             </div>
           ) : filteredTemplates.length === 0 ? (
-            <p className="text-sm text-spotify-lightgray text-center py-8">
+            <p className="text-sm text-ink-subtle text-center py-8">
               {templates.length === 0
                 ? `No templates uploaded yet.${canBuild ? ' Click "Upload Template" to get started.' : ''}`
                 : 'No templates match the selected category.'}
@@ -560,33 +568,33 @@ export default function SettingsPage() {
               {filteredTemplates.map((tmpl) => (
                 <div
                   key={tmpl.id}
-                  className="flex items-center gap-3 p-3 rounded-lg border border-spotify-gray/40 hover:border-spotify-gray transition-colors"
+                  className="flex items-center gap-3 p-3 rounded-lg border border-line hover:border-line transition-colors"
                 >
-                  <FileText size={20} className="text-spotify-silver shrink-0" />
+                  <FileText size={20} className="text-ink-muted shrink-0" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <p className="text-sm text-spotify-white font-medium truncate">
+                      <p className="text-sm text-ink font-medium truncate">
                         {tmpl.name}
                       </p>
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-medium border ${
+                        className={`px-1.5 py-0.5 rounded text-xs font-medium border ${
                           categoryColors[tmpl.category] || categoryColors.other
                         }`}
                       >
                         {tmpl.category}
                       </span>
-                      <span className="text-[10px] text-spotify-lightgray uppercase">
+                      <span className="text-xs text-ink-subtle uppercase">
                         .{tmpl.file_type}
                       </span>
-                      <span className="text-[10px] text-spotify-lightgray">
+                      <span className="text-xs text-ink-subtle">
                         {formatFileSize(tmpl.file_size)}
                       </span>
                       {tmpl.is_default && (
-                        <Star size={11} className="text-amber-400 fill-amber-400" />
+                        <Star size={11} className="text-warning fill-warning" />
                       )}
                     </div>
                     {tmpl.description && (
-                      <p className="text-[10px] text-spotify-lightgray truncate mt-0.5">
+                      <p className="text-xs text-ink-subtle truncate mt-0.5">
                         {tmpl.description}
                       </p>
                     )}
@@ -595,7 +603,7 @@ export default function SettingsPage() {
                         {tmpl.tags.map((tag) => (
                           <span
                             key={tag}
-                            className="px-1.5 py-0.5 rounded text-[9px] bg-spotify-gray/50 text-spotify-silver"
+                            className="px-1.5 py-0.5 rounded text-xs bg-surface-sunken text-ink-muted"
                           >
                             {tag}
                           </span>
@@ -609,7 +617,7 @@ export default function SettingsPage() {
                         href={tmpl.signed_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="p-1.5 rounded text-spotify-silver hover:text-spotify-white transition-colors"
+                        className="p-1.5 rounded-md text-ink-muted hover:text-ink transition-colors"
                         title="Download"
                       >
                         <Download size={14} />
@@ -619,7 +627,7 @@ export default function SettingsPage() {
                       <button
                         onClick={() => handleDeleteTemplate(tmpl.id)}
                         disabled={deletingId === tmpl.id}
-                        className="p-1.5 rounded text-spotify-silver hover:text-red-400 transition-colors disabled:opacity-50"
+                        className="p-1.5 rounded-md text-ink-muted hover:text-danger transition-colors disabled:opacity-50"
                         title={`Delete ${tmpl.name}`}
                       >
                         {deletingId === tmpl.id ? (

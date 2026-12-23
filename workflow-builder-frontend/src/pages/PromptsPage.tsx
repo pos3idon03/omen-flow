@@ -14,6 +14,7 @@ import { Plus, Edit2, Trash2, Loader2, History, Copy } from 'lucide-react';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
 import { useTableSort } from '../hooks/useTableSort';
 import type { PromptResponse } from '../types/prompt';
+import { askFirst } from '../components/shared/askFirst';
 
 export default function PromptsPage() {
   const prompts = usePromptStore((s) => s.prompts);
@@ -124,7 +125,7 @@ export default function PromptsPage() {
     });
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this prompt?')) return;
+    if (!await askFirst({ title: 'Delete this prompt?', action: 'Delete', danger: true })) return;
     try {
       await deletePrompt(id);
       addToast('Prompt deleted', 'success');
@@ -146,14 +147,14 @@ export default function PromptsPage() {
 
         {loading && prompts.length === 0 && (
           <div className="flex items-center justify-center h-64">
-            <Loader2 className="animate-spin text-spotify-green" size={32} />
+            <Loader2 className="animate-spin text-accent-ink" size={32} />
           </div>
         )}
 
         <div className="overflow-x-auto">
           <table className="table-cards w-full text-sm text-left">
             <thead>
-              <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+              <tr className="border-b border-line text-ink-subtle text-xs">
                 <SortableHeader label="Name" sortKey="name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
                 <SortableHeader label="Role" sortKey="role" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
                 <SortableHeader label="Execution Protocol" sortKey="task" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
@@ -162,10 +163,10 @@ export default function PromptsPage() {
             </thead>
             <tbody>
               {sortedItems.map((p) => (
-                <tr key={p.id} className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors">
-                  <td className="py-3 px-4 text-spotify-white font-medium">{p.name}</td>
-                  <td className="py-3 px-4 text-spotify-silver max-w-[200px] truncate">{p.role}</td>
-                  <td className="py-3 px-4 text-spotify-silver max-w-[250px] truncate">{p.task}</td>
+                <tr key={p.id} className="border-b border-line hover:bg-surface-sunken/60 transition-colors">
+                  <td className="py-3 px-4 text-ink font-medium">{p.name}</td>
+                  <td className="py-3 px-4 text-ink-muted max-w-[200px] truncate">{p.role}</td>
+                  <td className="py-3 px-4 text-ink-muted max-w-[250px] truncate">{p.task}</td>
                   <td className="py-3 px-4">
                     <div className="flex gap-2">
                       <Button size="sm" variant="ghost" onClick={() => setHistoryPrompt(p)} title="Version history"><History size={12} /></Button>
@@ -186,7 +187,7 @@ export default function PromptsPage() {
 
         {!loading && prompts.length === 0 && (
           <div className="flex flex-col items-center justify-center h-64">
-            <p className="text-spotify-silver mb-4">No prompts in the library yet.</p>
+            <p className="text-ink-muted mb-4">No prompts in the library yet.</p>
             {canBuild && <Button onClick={openCreate}><Plus size={16} /> Create Prompt</Button>}
           </div>
         )}

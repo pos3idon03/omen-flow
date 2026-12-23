@@ -114,14 +114,14 @@ export default function ScheduleModal({
     <Modal open={open} onClose={onClose} title="Schedule Workflow">
       <div className="space-y-5">
         {currentSchedule?.needs_resave && (
-          <p role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-400">
+          <p role="alert" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft p-3 text-sm text-warning">
             <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
             This workflow changed since the schedule was saved, so scheduled runs are paused. Save the schedule to run it
             with your accounts.
           </p>
         )}
         {currentSchedule?.runs_as && (
-          <p className="text-sm text-spotify-silver">Runs with the connected accounts of {currentSchedule.runs_as}</p>
+          <p className="text-sm text-ink-muted">Runs with the connected accounts of {currentSchedule.runs_as}</p>
         )}
         <Select
           label="Run interval"
@@ -133,21 +133,21 @@ export default function ScheduleModal({
         {intervalPreset === 'custom' && (
           <div>
             <div className="flex items-center gap-2 mb-1.5">
-              <label className="text-sm text-spotify-silver font-medium">
+              <label className="text-sm text-ink-muted font-medium">
                 Cron expression
               </label>
               <button
                 type="button"
                 onClick={() => setShowCronInfo(!showCronInfo)}
-                className="text-spotify-silver hover:text-spotify-white transition-colors"
+                className="text-ink-muted hover:text-ink transition-colors"
                 title="Cron syntax help"
               >
                 <Info size={14} />
               </button>
             </div>
             {showCronInfo && (
-              <div className="bg-spotify-gray/50 rounded-lg p-3 mb-2 text-xs text-spotify-silver space-y-1">
-                <p className="font-medium text-spotify-white">Cron format: * * * * *</p>
+              <div className="bg-surface-sunken rounded-lg p-3 mb-2 text-xs text-ink-muted space-y-1">
+                <p className="font-medium text-ink">Cron format: * * * * *</p>
                 <div className="grid grid-cols-5 gap-1 text-center">
                   <span>Minute</span>
                   <span>Hour</span>
@@ -155,7 +155,7 @@ export default function ScheduleModal({
                   <span>Month</span>
                   <span>Day of Week</span>
                 </div>
-                <div className="grid grid-cols-5 gap-1 text-center text-spotify-lightgray">
+                <div className="grid grid-cols-5 gap-1 text-center text-ink-subtle">
                   <span>0-59</span>
                   <span>0-23</span>
                   <span>1-31</span>
@@ -163,9 +163,9 @@ export default function ScheduleModal({
                   <span>0-6</span>
                 </div>
                 <p className="mt-1">
-                  Use <code className="bg-spotify-gray px-1 rounded">*</code> for any,{' '}
-                  <code className="bg-spotify-gray px-1 rounded">*/N</code> for every N units.
-                  Example: <code className="bg-spotify-gray px-1 rounded">*/10 * * * *</code> = every 10 min.
+                  Use <code className="bg-surface-sunken px-1 rounded">*</code> for any,{' '}
+                  <code className="bg-surface-sunken px-1 rounded">*/N</code> for every N units.
+                  Example: <code className="bg-surface-sunken px-1 rounded">*/10 * * * *</code> = every 10 min.
                 </p>
               </div>
             )}
@@ -174,13 +174,13 @@ export default function ScheduleModal({
               value={cronExpression}
               onChange={(e) => setCronExpression(e.target.value)}
               placeholder="* * * * *"
-              className="spotify-input w-full font-mono"
+              className="field w-full font-mono"
             />
           </div>
         )}
 
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="schedule-prompt" className="text-sm text-spotify-silver font-medium">
+          <label htmlFor="schedule-prompt" className="text-sm text-ink-muted font-medium">
             Prompt
           </label>
           <textarea
@@ -189,7 +189,7 @@ export default function ScheduleModal({
             onChange={(e) => setPrompt(e.target.value)}
             placeholder="Enter the prompt to send when this schedule triggers..."
             rows={3}
-            className="spotify-input w-full resize-y"
+            className="field w-full resize-y"
           />
         </div>
 
@@ -207,19 +207,19 @@ export default function ScheduleModal({
           onChange={(e) => setEndAt(e.target.value)}
         />
         {!endAt && (
-          <p className="text-xs text-spotify-silver -mt-3">
+          <p className="text-xs text-ink-muted -mt-3">
             No end date — runs indefinitely until manually stopped.
           </p>
         )}
 
-        <div className="flex items-center justify-between pt-2 border-t border-spotify-gray">
+        <div className="flex items-center justify-between pt-2 border-t border-line">
           <div>
             {currentSchedule && (
               <Button
                 variant="secondary"
                 onClick={handleDelete}
                 disabled={loading}
-                className="text-red-400 hover:text-red-300"
+                className="text-danger hover:text-danger"
               >
                 Remove Schedule
               </Button>

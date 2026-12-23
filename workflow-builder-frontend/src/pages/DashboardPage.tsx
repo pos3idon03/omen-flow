@@ -19,6 +19,7 @@ import SearchInput from '../components/shared/SearchInput';
 import RoutingLogsTable from '../components/dashboard/RoutingLogsTable';
 import { useExchange } from '../hooks/useExchange';
 import { Plus, Loader2, PenLine, ExternalLink, Trash2, Shield, Clock, Hash, Send, MessageSquare, Download, Upload } from 'lucide-react';
+import { askFirst } from '../components/shared/askFirst';
 
 const TRIGGER_SERVICE_META: Record<string, { icon: React.ReactNode; label: string }> = {
   chat: { icon: <MessageSquare size={14} />, label: 'Chat' },
@@ -130,7 +131,7 @@ export default function DashboardPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this workflow? This cannot be undone.')) return;
+    if (!await askFirst({ title: 'Delete this workflow?', text: 'This cannot be undone.', action: 'Delete', danger: true })) return;
     try {
       await deleteWorkflow(id);
       addToast('Workflow deleted', 'success');
@@ -201,26 +202,26 @@ export default function DashboardPage() {
 
         {loading && workflows.length === 0 && (
           <div className="flex items-center justify-center h-64">
-            <Loader2 className="animate-spin text-spotify-green" size={32} />
+            <Loader2 className="animate-spin text-accent-ink" size={32} />
           </div>
         )}
 
         {error && (
-          <div className="bg-spotify-red/10 border border-spotify-red/30 rounded-lg p-4 mb-4">
-            <p className="text-sm text-spotify-red">{error}</p>
+          <div className="bg-danger-soft border border-danger/40 rounded-lg p-4 mb-4">
+            <p className="text-sm text-danger">{error}</p>
           </div>
         )}
 
         <div className="overflow-x-auto">
           <table className="table-cards w-full text-sm text-left">
             <thead>
-              <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+              <tr className="border-b border-line text-ink-subtle text-xs">
                 <th className="py-3 px-2 w-8">
                   <input
                     type="checkbox"
                     checked={filteredWorkflows.length > 0 && selectedIds.size === filteredWorkflows.length}
                     onChange={toggleAll}
-                    className="accent-spotify-green"
+                    className="accent-accent"
                   />
                 </th>
                 <th className="py-3 px-4">Name</th>
@@ -234,24 +235,24 @@ export default function DashboardPage() {
             </thead>
             <tbody>
               {filteredWorkflows.map((wf) => (
-                <tr key={wf.id} className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors">
+                <tr key={wf.id} className="border-b border-line hover:bg-surface-sunken/60 transition-colors">
                   <td className="py-3 px-2 w-8">
                     <input
                       type="checkbox"
                       checked={selectedIds.has(wf.id)}
                       onChange={() => toggleSelected(wf.id)}
-                      className="accent-spotify-green"
+                      className="accent-accent"
                     />
                   </td>
-                  <td className="py-3 px-4 text-spotify-white font-medium">
+                  <td className="py-3 px-4 text-ink font-medium">
                     <button
-                      className="hover:text-spotify-green transition-colors text-left"
+                      className="hover:text-accent-ink transition-colors text-left"
                       onClick={() => navigate(`/workflows/${wf.id}`)}
                     >
                       {wf.name}
                     </button>
                   </td>
-                  <td className="py-3 px-4 text-spotify-silver max-w-[300px] truncate">
+                  <td className="py-3 px-4 text-ink-muted max-w-[300px] truncate">
                     {wf.description || 'No description'}
                   </td>
                   <td className="py-3 px-4">
@@ -260,7 +261,7 @@ export default function DashboardPage() {
                         {wf.triggers.map((t, i) => {
                           const meta = TRIGGER_SERVICE_META[t.trigger_service];
                           return (
-                            <span key={i} className="flex items-center gap-1.5 text-amber-500 text-xs">
+                            <span key={i} className="flex items-center gap-1.5 text-warning text-xs">
                               {meta?.icon ?? null}
                               <span>{meta?.label ?? t.trigger_service}</span>
                             </span>
@@ -268,12 +269,12 @@ export default function DashboardPage() {
                         })}
                       </div>
                     ) : (
-                      <span className="text-spotify-silver text-xs">None</span>
+                      <span className="text-ink-muted text-xs">None</span>
                     )}
                   </td>
-                  <td className="py-3 px-4 text-spotify-silver">{wf.node_count}</td>
-                  <td className="py-3 px-4 text-spotify-silver">{wf.edge_count}</td>
-                  <td className="py-3 px-4 text-spotify-silver">
+                  <td className="py-3 px-4 text-ink-muted">{wf.node_count}</td>
+                  <td className="py-3 px-4 text-ink-muted">{wf.edge_count}</td>
+                  <td className="py-3 px-4 text-ink-muted">
                     {new Date(wf.created_at).toLocaleDateString()}
                   </td>
                   <td className="py-3 px-4">
@@ -288,7 +289,7 @@ export default function DashboardPage() {
                             variant="ghost"
                             onClick={() => setGuardrailTarget(wf)}
                             title="PII Guardrails"
-                            className={wf.pii_guard_config?.enabled ? 'text-spotify-green' : ''}
+                            className={wf.pii_guard_config?.enabled ? 'text-success' : ''}
                           >
                             <Shield size={12} />
                           </Button>
@@ -297,7 +298,7 @@ export default function DashboardPage() {
                             variant="ghost"
                             onClick={() => openScheduleModal(wf)}
                             title="Schedule"
-                            className={wf.schedule_config?.enabled ? 'text-spotify-green' : ''}
+                            className={wf.schedule_config?.enabled ? 'text-success' : ''}
                           >
                             <Clock size={12} />
                           </Button>
@@ -321,7 +322,7 @@ export default function DashboardPage() {
 
         {!loading && workflows.length === 0 && !error && (
           <div className="flex flex-col items-center justify-center h-64 text-center">
-            <p className="text-spotify-silver mb-4">No workflows yet. Create your first one.</p>
+            <p className="text-ink-muted mb-4">No workflows yet. Create your first one.</p>
             {canBuild && (
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus size={16} /> Create Workflow

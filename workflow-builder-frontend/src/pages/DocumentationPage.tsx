@@ -27,7 +27,7 @@ function CollapsibleSection({
         className="flex items-center gap-2 w-full text-left group"
       >
         <svg
-          className={`w-4 h-4 text-spotify-silver transition-transform duration-200 ${open ? 'rotate-90' : ''}`}
+          className={`w-4 h-4 text-ink-muted transition-transform duration-200 ${open ? 'rotate-90' : ''}`}
           viewBox="0 0 20 20"
           fill="currentColor"
         >
@@ -37,7 +37,7 @@ function CollapsibleSection({
             clipRule="evenodd"
           />
         </svg>
-        <h2 className="text-xl font-bold text-spotify-white group-hover:text-spotify-green transition-colors">
+        <h2 className="text-xl font-semibold text-ink group-hover:text-accent-ink transition-colors">
           {title}
         </h2>
       </button>
@@ -107,13 +107,13 @@ const STRATEGY_DETAILS: Record<ReasoningStrategy, string> = {
 
 export default function DocumentationPage() {
   return (
-    <div className="flex flex-col h-full bg-spotify-black">
+    <div className="flex flex-col h-full bg-canvas">
       <TopBar title="Documentation" />
       <main className="flex-1 overflow-y-auto p-4 md:p-6">
         <div className="max-w-3xl mx-auto space-y-12">
           {/* Section 1: Agent Execution Modes */}
           <CollapsibleSection title="Agent Execution Modes">
-            <p className="text-sm text-spotify-silver mb-6">
+            <p className="text-sm text-ink-muted mb-6">
               Agent nodes support configurable execution patterns. All modes share
               the same WorkflowState contract (messages, actions, invocations),
               making them transparent to the rest of the LangGraph orchestration
@@ -123,12 +123,12 @@ export default function DocumentationPage() {
               {EXECUTION_MODES.map((mode) => (
                 <div
                   key={mode.name}
-                  className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-4"
+                  className="bg-surface border border-line rounded-lg p-4"
                 >
-                  <h3 className="text-base font-semibold text-spotify-white mb-2">
+                  <h3 className="text-base font-semibold text-ink mb-2">
                     {mode.name}
                   </h3>
-                  <p className="text-sm text-spotify-white leading-relaxed">
+                  <p className="text-sm text-ink leading-relaxed">
                     {mode.description}
                   </p>
                 </div>
@@ -138,57 +138,57 @@ export default function DocumentationPage() {
 
           {/* Section 2: Steps and arrows of a workflow */}
           <CollapsibleSection title="Steps and Arrows of a Workflow">
-            <h3 className="text-base font-semibold text-spotify-white mt-2 mb-3">
+            <h3 className="text-base font-semibold text-ink mt-2 mb-3">
               Steps
             </h3>
             <div className="space-y-3 mb-8">
               {NODE_ORDER.map((type) => (
                 <div
                   key={type}
-                  className="flex items-start gap-3 bg-spotify-darkgray border border-spotify-gray rounded-lg p-3"
+                  className="flex items-start gap-3 bg-surface border border-line rounded-lg p-3"
                 >
                   <span
                     className="shrink-0 w-3 h-3 rounded-full mt-1"
                     style={{ backgroundColor: NODE_TYPE_COLORS[type] }}
                   />
                   <div>
-                    <p className="text-sm font-medium text-spotify-white">
+                    <p className="text-sm font-medium text-ink">
                       {NODE_TYPE_LABELS[type]}
                     </p>
-                    <p className="text-xs text-spotify-lightgray mt-0.5">
+                    <p className="text-xs text-ink-subtle mt-0.5">
                       {NODE_TYPE_DESCRIPTIONS[type]}.
                     </p>
-                    {WHEN_TO_USE[type] && <p className="text-sm text-spotify-silver mt-1">{WHEN_TO_USE[type]}</p>}
+                    {WHEN_TO_USE[type] && <p className="text-sm text-ink-muted mt-1">{WHEN_TO_USE[type]}</p>}
                   </div>
                 </div>
               ))}
             </div>
 
-            <h3 className="text-base font-semibold text-spotify-white mb-2">Two ways to ask a person</h3>
-            <p className="text-sm text-spotify-silver mb-8">
+            <h3 className="text-base font-semibold text-ink mb-2">Two ways to ask a person</h3>
+            <p className="text-sm text-ink-muted mb-8">
               An Approval step stops the whole flow and lets the answer choose the way. To ask only before an agent uses
               one tool, such as sending an email, put a guard on that tool in the Skills tab of the agent: the agent
               waits, and then goes on with its work.
             </p>
 
-            <h3 className="text-base font-semibold text-spotify-white mt-6 mb-3">
+            <h3 className="text-base font-semibold text-ink mt-6 mb-3">
               Arrows
             </h3>
             <div className="space-y-3">
               {ARROWS.map((edge) => (
                 <div
                   key={edge.name}
-                  className="flex items-start gap-3 bg-spotify-darkgray border border-spotify-gray rounded-lg p-3"
+                  className="flex items-start gap-3 bg-surface border border-line rounded-lg p-3"
                 >
                   <span
                     className="shrink-0 w-3 h-3 rounded-full mt-1"
                     style={{ backgroundColor: edge.color }}
                   />
                   <div>
-                    <p className="text-sm font-medium text-spotify-white">
+                    <p className="text-sm font-medium text-ink">
                       {edge.name}
                     </p>
-                    <p className="text-xs text-spotify-lightgray mt-0.5">
+                    <p className="text-xs text-ink-subtle mt-0.5">
                       {edge.description}
                     </p>
                   </div>
@@ -199,7 +199,7 @@ export default function DocumentationPage() {
 
           {/* Section 3: Reasoning Strategies */}
           <CollapsibleSection title="Reasoning Strategies">
-            <p className="text-sm text-spotify-silver mb-4">
+            <p className="text-sm text-ink-muted mb-4">
               Strategies append a reasoning instruction to the system prompt,
               guiding how the LLM approaches the task. Available on agents
               via the Config tab.
@@ -209,16 +209,16 @@ export default function DocumentationPage() {
                 ([key, label]) => (
                   <div
                     key={key}
-                    className="flex items-start gap-3 bg-spotify-darkgray border border-spotify-gray rounded-lg p-3"
+                    className="flex items-start gap-3 bg-surface border border-line rounded-lg p-3"
                   >
-                    <span className="shrink-0 text-xs font-mono text-violet-400 bg-violet-500/10 border border-violet-500/20 px-2 py-0.5 rounded mt-0.5">
+                    <span className="shrink-0 text-xs font-mono text-accent-ink bg-accent-soft border border-accent/40 px-2 py-0.5 rounded mt-0.5">
                       {key}
                     </span>
                     <div>
-                      <p className="text-sm font-medium text-spotify-white">
+                      <p className="text-sm font-medium text-ink">
                         {label}
                       </p>
-                      <p className="text-xs text-spotify-lightgray mt-0.5">
+                      <p className="text-xs text-ink-subtle mt-0.5">
                         {STRATEGY_DETAILS[key]}
                       </p>
                     </div>

@@ -13,12 +13,13 @@ import TextArea from '../components/shared/TextArea';
 import { Plus, Loader2, ExternalLink, Trash2, Network, Database, GitBranch } from 'lucide-react';
 import { useTableSort } from '../hooks/useTableSort';
 import type { RAGStore, RAGStoreMode } from '../types/rag';
+import { askFirst } from '../components/shared/askFirst';
 
 const STATUS_COLORS: Record<string, string> = {
-  draft: 'text-spotify-silver',
-  processing: 'text-spotify-yellow animate-pulse',
-  ready: 'text-spotify-green',
-  error: 'text-spotify-red',
+  draft: 'text-ink-muted',
+  processing: 'text-warning animate-pulse',
+  ready: 'text-success',
+  error: 'text-danger',
 };
 
 export default function RAGPage() {
@@ -78,7 +79,7 @@ export default function RAGPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this knowledge graph? All data will be permanently removed.')) return;
+    if (!await askFirst({ title: 'Delete this knowledge graph?', text: 'All data will be permanently removed.', action: 'Delete', danger: true })) return;
     try {
       await deleteStore(id);
       addToast('Knowledge graph deleted', 'success');
@@ -104,20 +105,20 @@ export default function RAGPage() {
 
         {loading && stores.length === 0 && (
           <div className="flex items-center justify-center h-64">
-            <Loader2 className="animate-spin text-spotify-green" size={32} />
+            <Loader2 className="animate-spin text-accent-ink" size={32} />
           </div>
         )}
 
         {error && (
-          <div className="bg-spotify-red/10 border border-spotify-red/30 rounded-lg p-4 mb-4">
-            <p className="text-sm text-spotify-red">{error}</p>
+          <div className="bg-danger-soft border border-danger/40 rounded-lg p-4 mb-4">
+            <p className="text-sm text-danger">{error}</p>
           </div>
         )}
 
         <div className="overflow-x-auto">
           <table className="table-cards w-full text-sm text-left">
             <thead>
-              <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+              <tr className="border-b border-line text-ink-subtle text-xs">
                 <SortableHeader label="Name" sortKey="name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
                 <SortableHeader label="Mode" sortKey="mode" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
                 <SortableHeader label="Description" sortKey="description" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
@@ -132,16 +133,16 @@ export default function RAGPage() {
               {sortedItems.map((store) => (
                 <tr
                   key={store.id}
-                  className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
+                  className="border-b border-line hover:bg-surface-sunken/60 transition-colors"
                 >
-                  <td className="py-3 px-4 text-spotify-white font-medium">
+                  <td className="py-3 px-4 text-ink font-medium">
                     <button
-                      className="hover:text-spotify-green transition-colors text-left flex items-center gap-2"
+                      className="hover:text-accent-ink transition-colors text-left flex items-center gap-2"
                       onClick={() => navigate(`/rag/${store.id}`)}
                     >
                       {store.mode === 'vector'
-                        ? <Database size={14} className="text-blue-400" />
-                        : <Network size={14} className="text-spotify-green" />
+                        ? <Database size={14} className="text-info" />
+                        : <Network size={14} className="text-accent-ink" />
                       }
                       {store.name}
                     </button>
@@ -149,23 +150,23 @@ export default function RAGPage() {
                   <td className="py-3 px-4">
                     <span className={`text-xs font-medium capitalize px-2 py-0.5 rounded-full ${
                       store.mode === 'vector'
-                        ? 'bg-blue-500/20 text-blue-300'
-                        : 'bg-spotify-green/20 text-spotify-green'
+                        ? 'bg-info-soft text-info'
+                        : 'bg-accent-soft text-accent-ink'
                     }`}>
                       {store.mode === 'vector' ? 'Vector' : 'Graph'}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-spotify-silver max-w-[300px] truncate">
+                  <td className="py-3 px-4 text-ink-muted max-w-[300px] truncate">
                     {store.description || 'No description'}
                   </td>
                   <td className="py-3 px-4">
-                    <span className={`text-xs font-medium capitalize ${STATUS_COLORS[store.status] || 'text-spotify-silver'}`}>
+                    <span className={`text-xs font-medium capitalize ${STATUS_COLORS[store.status] || 'text-ink-muted'}`}>
                       {store.status}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-spotify-silver">{store.document_count}</td>
-                  <td className="py-3 px-4 text-spotify-silver">{store.triple_count}</td>
-                  <td className="py-3 px-4 text-spotify-silver">
+                  <td className="py-3 px-4 text-ink-muted">{store.document_count}</td>
+                  <td className="py-3 px-4 text-ink-muted">{store.triple_count}</td>
+                  <td className="py-3 px-4 text-ink-muted">
                     {store.created_at ? new Date(store.created_at).toLocaleDateString() : '-'}
                   </td>
                   <td className="py-3 px-4">
@@ -188,8 +189,8 @@ export default function RAGPage() {
 
         {!loading && stores.length === 0 && !error && (
           <div className="flex flex-col items-center justify-center h-64 text-center">
-            <Network size={48} className="text-spotify-lightgray mb-4" />
-            <p className="text-spotify-silver mb-4">
+            <Network size={48} className="text-ink-subtle mb-4" />
+            <p className="text-ink-muted mb-4">
               No knowledge bases yet.{canBuild && ' Create your first Vector or Graph RAG store.'}
             </p>
             {canBuild && (
@@ -210,35 +211,35 @@ export default function RAGPage() {
         <div className="space-y-4">
           {/* Mode selector */}
           <div>
-            <label className="text-sm text-spotify-silver font-medium mb-2 block">Mode</label>
+            <label className="text-sm text-ink-muted font-medium mb-2 block">Mode</label>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setMode('vector')}
-                className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all text-left ${
+                className={`flex flex-col items-center gap-2 p-4 rounded-md border-2 transition-all text-left ${
                   mode === 'vector'
-                    ? 'border-blue-400 bg-blue-500/10'
-                    : 'border-spotify-gray hover:border-spotify-line'
+                    ? 'border-info bg-info-soft'
+                    : 'border-line hover:border-line-strong'
                 }`}
               >
-                <Database size={24} className={mode === 'vector' ? 'text-blue-400' : 'text-spotify-lightgray'} />
-                <span className="text-sm font-semibold text-spotify-white">Vector RAG</span>
-                <span className="text-[11px] text-spotify-lightgray text-center leading-tight">
+                <Database size={24} className={mode === 'vector' ? 'text-info' : 'text-ink-subtle'} />
+                <span className="text-sm font-semibold text-ink">Vector RAG</span>
+                <span className="text-xs text-ink-subtle text-center leading-tight">
                   Semantic search over document chunks. Fast to set up.
                 </span>
               </button>
               <button
                 type="button"
                 onClick={() => setMode('graph')}
-                className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all text-left ${
+                className={`flex flex-col items-center gap-2 p-4 rounded-md border-2 transition-all text-left ${
                   mode === 'graph'
-                    ? 'border-spotify-green bg-spotify-green/10'
-                    : 'border-spotify-gray hover:border-spotify-line'
+                    ? 'border-accent bg-accent-soft'
+                    : 'border-line hover:border-line-strong'
                 }`}
               >
-                <GitBranch size={24} className={mode === 'graph' ? 'text-spotify-green' : 'text-spotify-lightgray'} />
-                <span className="text-sm font-semibold text-spotify-white">Graph RAG</span>
-                <span className="text-[11px] text-spotify-lightgray text-center leading-tight">
+                <GitBranch size={24} className={mode === 'graph' ? 'text-accent-ink' : 'text-ink-subtle'} />
+                <span className="text-sm font-semibold text-ink">Graph RAG</span>
+                <span className="text-xs text-ink-subtle text-center leading-tight">
                   Knowledge graph with entities and relationships for structured reasoning.
                 </span>
               </button>

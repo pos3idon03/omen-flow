@@ -48,7 +48,7 @@ describe('AgentChatPanel thinking display', () => {
     expect(screen.getByText('Let me analyze the data.')).toBeInTheDocument();
   });
 
-  it('renders tool calls with purple styling in thinking block', async () => {
+  it('renders tool calls with the accent colour in thinking block', async () => {
     const user = userEvent.setup();
     render(<AgentChatPanel agentId="a1" />);
 
@@ -101,7 +101,7 @@ describe('AgentChatPanel thinking display', () => {
     expect(screen.getByText('Final answer.')).toBeInTheDocument();
   });
 
-  it('uses purple styling for tool pills on completed messages', async () => {
+  it('uses the accent colour for tool pills on completed messages', async () => {
     const user = userEvent.setup();
     render(<AgentChatPanel agentId="a1" />);
 
@@ -116,7 +116,7 @@ describe('AgentChatPanel thinking display', () => {
     const toolPill = screen.getByText('my_tool');
     expect(toolPill.closest('span')).toBeTruthy();
     const pillEl = toolPill.closest('span')!;
-    expect(pillEl.className).toContain('purple');
+    expect(pillEl.className).toContain('text-accent-ink');
     expect(pillEl.className).not.toContain('amber');
   });
 });

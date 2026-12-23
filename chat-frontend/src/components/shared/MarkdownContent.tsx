@@ -38,7 +38,7 @@ const markdownComponents = {
           onClick={(e) => handleSignedLinkClick(href, e)}
           {...(downloadName ? { download: downloadName } : {})}
           {...(doc ? { title: 'Download file' } : {})}
-          className="text-spotify-green underline hover:brightness-110 transition-opacity"
+          className="text-accent-ink underline hover:bg-accent-hover transition-opacity"
         >
           {children}
         </a>
@@ -52,42 +52,42 @@ const markdownComponents = {
         rel="noopener noreferrer"
         {...(downloadName ? { download: downloadName } : {})}
         {...(doc ? { title: 'Download file' } : {})}
-        className="text-spotify-green underline hover:brightness-110"
+        className="text-accent-ink underline hover:bg-accent-hover"
       >
         {children}
       </a>
     );
   },
   h1: ({ children }: { children?: ReactNode }) => (
-    <h1 className="text-xl font-bold mb-3 mt-4 first:mt-0 text-spotify-white">{children}</h1>
+    <h1 className="text-xl font-semibold mb-3 mt-4 first:mt-0 text-ink">{children}</h1>
   ),
   h2: ({ children }: { children?: ReactNode }) => (
-    <h2 className="text-lg font-bold mb-2 mt-3 first:mt-0 text-spotify-white">{children}</h2>
+    <h2 className="text-lg font-semibold mb-2 mt-3 first:mt-0 text-ink">{children}</h2>
   ),
   h3: ({ children }: { children?: ReactNode }) => (
-    <h3 className="text-base font-semibold mb-2 mt-3 first:mt-0 text-spotify-white">{children}</h3>
+    <h3 className="text-base font-semibold mb-2 mt-3 first:mt-0 text-ink">{children}</h3>
   ),
   h4: ({ children }: { children?: ReactNode }) => (
-    <h4 className="text-sm font-semibold mb-1.5 mt-2 first:mt-0 text-spotify-white">{children}</h4>
+    <h4 className="text-sm font-semibold mb-1.5 mt-2 first:mt-0 text-ink">{children}</h4>
   ),
   h5: ({ children }: { children?: ReactNode }) => (
-    <h5 className="text-xs font-semibold mb-1 mt-2 first:mt-0 text-spotify-lightgray">{children}</h5>
+    <h5 className="text-xs font-semibold mb-1 mt-2 first:mt-0 text-ink-subtle">{children}</h5>
   ),
   h6: ({ children }: { children?: ReactNode }) => (
-    <h6 className="text-xs font-medium mb-1 mt-2 first:mt-0 text-spotify-lightgray">{children}</h6>
+    <h6 className="text-xs font-medium mb-1 mt-2 first:mt-0 text-ink-subtle">{children}</h6>
   ),
   p: ({ children }: { children?: ReactNode }) => (
     <p className="text-sm mb-2 leading-relaxed last:mb-0 whitespace-pre-wrap">{children}</p>
   ),
   ul: ({ children }: { children?: ReactNode }) => (
-    <ul className="text-sm list-disc pl-5 mb-2 space-y-1 marker:text-spotify-lightgray">{children}</ul>
+    <ul className="text-sm list-disc pl-5 mb-2 space-y-1 marker:text-ink-subtle">{children}</ul>
   ),
   ol: ({ children, start }: { children?: ReactNode; start?: number }) => (
     <ol
       start={start}
       // A long number has no room in the usual space on the left.
       style={start && start > 99 ? { paddingLeft: `${String(start).length + 2}ch` } : undefined}
-      className="text-sm list-decimal pl-5 mb-2 space-y-1 marker:text-spotify-lightgray"
+      className="text-sm list-decimal pl-5 mb-2 space-y-1 marker:text-ink-subtle"
     >
       {children}
     </ol>
@@ -96,13 +96,13 @@ const markdownComponents = {
     <li className="text-sm leading-relaxed">{children}</li>
   ),
   blockquote: ({ children }: { children?: ReactNode }) => (
-    <blockquote className="border-l-2 border-spotify-gray pl-3 my-2 text-spotify-lightgray italic">
+    <blockquote className="border-l-2 border-line pl-3 my-2 text-ink-subtle italic">
       {children}
     </blockquote>
   ),
-  hr: () => <hr className="border-spotify-gray/60 my-3" />,
+  hr: () => <hr className="border-line my-3" />,
   strong: ({ children }: { children?: ReactNode }) => (
-    <strong className="font-semibold text-spotify-white">{children}</strong>
+    <strong className="font-semibold text-ink">{children}</strong>
   ),
   em: ({ children }: { children?: ReactNode }) => <em className="italic">{children}</em>,
   del: ({ children }: { children?: ReactNode }) => <del className="opacity-80">{children}</del>,
@@ -111,12 +111,12 @@ const markdownComponents = {
     const isBlock = codeClassName?.startsWith('language-') || String(children).includes('\n');
     if (isBlock) {
       return (
-        <pre className="bg-spotify-black/50 rounded-lg p-3 overflow-x-auto my-2 text-xs">
+        <pre className="bg-canvas rounded-lg p-3 overflow-x-auto my-2 text-xs">
           <code className={codeClassName}>{children}</code>
         </pre>
       );
     }
-    return <code className="bg-spotify-black/50 rounded px-1 py-0.5 text-xs">{children}</code>;
+    return <code className="bg-canvas rounded px-1 py-0.5 text-xs">{children}</code>;
   },
   pre: ({ children }: { children?: ReactNode }) => <>{children}</>,
   table: ({ children }: { children?: ReactNode }) => (
@@ -125,16 +125,16 @@ const markdownComponents = {
     </div>
   ),
   thead: ({ children }: { children?: ReactNode }) => (
-    <thead className="bg-spotify-darkgray">{children}</thead>
+    <thead className="bg-surface">{children}</thead>
   ),
   tbody: ({ children }: { children?: ReactNode }) => <tbody>{children}</tbody>,
   th: ({ children }: { children?: ReactNode }) => (
-    <th className="border border-spotify-gray px-2 py-1 text-left font-semibold">
+    <th className="border border-line px-2 py-1 text-left font-semibold">
       {children}
     </th>
   ),
   td: ({ children }: { children?: ReactNode }) => (
-    <td className="border border-spotify-gray px-2 py-1 align-top">{children}</td>
+    <td className="border border-line px-2 py-1 align-top">{children}</td>
   ),
   input: ({ checked, disabled, type }: { checked?: boolean; disabled?: boolean; type?: string }) => {
     if (type !== 'checkbox') return null;
@@ -144,7 +144,7 @@ const markdownComponents = {
         checked={checked}
         disabled={disabled ?? true}
         readOnly
-        className="mr-2 accent-spotify-green align-middle"
+        className="mr-2 accent-accent align-middle"
       />
     );
   },

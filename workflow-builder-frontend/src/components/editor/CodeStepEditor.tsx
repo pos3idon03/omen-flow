@@ -49,9 +49,9 @@ export default function CodeStepEditor({ config, onChange }: CodeStepEditorProps
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-xs">
         {approved ? (
-          <span className="inline-flex items-center gap-1 text-emerald-400"><CheckCircle2 size={14} /> Approved: this code runs in the workflow once the step is saved</span>
+          <span className="inline-flex items-center gap-1 text-success"><CheckCircle2 size={14} /> Approved: this code runs in the workflow once the step is saved</span>
         ) : (
-          <span className="inline-flex items-center gap-1 text-amber-400"><AlertTriangle size={14} /> Needs approval: the workflow does not start until this step's code is approved and saved</span>
+          <span className="inline-flex items-center gap-1 text-warning"><AlertTriangle size={14} /> Needs approval: the workflow does not start until this step's code is approved and saved</span>
         )}
       </div>
 
@@ -88,18 +88,18 @@ export default function CodeStepEditor({ config, onChange }: CodeStepEditorProps
         </Button>
       </div>
 
-      {failure && <p role="alert" className="text-xs text-red-400">{failure}</p>}
+      {failure && <p role="alert" className="text-xs text-danger">{failure}</p>}
       {result && (
-        <div className={`rounded-md border p-2 text-xs ${result.ok ? 'border-emerald-500/30' : 'border-red-500/30'}`}>
-          <p className="mb-1 text-spotify-silver">{result.ok ? 'Result on the sample:' : 'The step failed on the sample:'}</p>
-          <pre className="whitespace-pre-wrap font-mono text-spotify-lightgray">{result.ok ? shown(result.output) : result.error}</pre>
-          {result.stdout && <pre className="mt-2 whitespace-pre-wrap font-mono text-spotify-gray">{result.stdout}</pre>}
+        <div className={`rounded-md border p-2 text-xs ${result.ok ? 'border-success/40' : 'border-danger/40'}`}>
+          <p className="mb-1 text-ink-muted">{result.ok ? 'Result on the sample:' : 'The step failed on the sample:'}</p>
+          <pre className="whitespace-pre-wrap font-mono text-ink-subtle">{result.ok ? shown(result.output) : result.error}</pre>
+          {result.stdout && <pre className="mt-2 whitespace-pre-wrap font-mono text-line-strong">{result.stdout}</pre>}
         </div>
       )}
 
       {code && (
         <div>
-          <button type="button" className="inline-flex items-center gap-1 text-xs text-spotify-silver hover:text-white" onClick={() => setShowCode(!showCode)}>
+          <button type="button" className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink" onClick={() => setShowCode(!showCode)}>
             <Code2 size={14} /> {showCode ? 'Hide code' : 'View code'}
           </button>
           {showCode && (

@@ -172,12 +172,14 @@ Files that both apps have are the same in both: `scripts/check-shared-frontend.s
 | --- | --- | --- |
 | In a dialog Tab stays inside; the focus goes in on opening and back to what opened it; Escape closes it (after asking, where input would be lost), and only the dialog on top answers | `dialogFocus` | `dialogFocus` |
 | The menu of a phone is a dialog with the same rules | `phoneMenu`, `sidebarNames` | - |
-| Grey text reaches 4.5:1 on the page, the cards and the fields; the grey of lines is not text and stays soft | `greyContrast` | `greyContrast` |
+| Every text colour reaches 4.5:1 on every ground it is used on, and the edge of a control 3:1, in the light and in the dark theme | `theme` | `theme` |
 | A thread or planner conversation that cannot be deleted stays in the list, and the person is told | `deleteThread` | `sidebarFailures` |
 | A list of conversations that could not be loaded says so and offers "Try again", instead of "No threads yet" | - | `sidebarFailures` |
 | Enter twice on a new test suite, and a double click on Duplicate, make one | - | `madeOnce` |
 | A long name on a label of the office stops with an ellipsis | - | `fitLabel` |
-| Amber, yellow, orange, red and green text reaches 4.5:1 on the light pages (only `text-*` is changed, not fills or borders) | `greyContrast` | `greyContrast` |
+| A page names no colour of its own: all of them come from `src/theme/theme.css` | `theme` | `theme` |
+| Light, dark or as the system says: the choice is remembered, set before the page is drawn, and can be made with the keyboard | `themeChoice` | `themeChoice` |
+| A question before something is deleted is a dialog of the app that starts on Cancel | `themeChoice` | `themeChoice` |
 | A form with typed input is not thrown away by Escape or a click outside: both ask first; Close and Cancel close at once | `dialogFocus` | `dialogFocus`, `unsavedInput`, `AddChannelModal` |
 | The office says "could not be loaded" with "Try again" when the departments or the job positions fail or come in the wrong shape | - | `officeFailures` |
 

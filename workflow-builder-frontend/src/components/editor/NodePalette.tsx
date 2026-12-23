@@ -43,27 +43,27 @@ export default function NodePalette({ onAddNode }: NodePaletteProps) {
   const isThere = (type: NodeType) => (type === 'start' && hasStart) || (type === 'end' && hasEnd);
 
   return (
-    <div className="w-56 bg-spotify-darkgray border-r border-spotify-gray h-full overflow-y-auto p-3 space-y-4">
+    <div className="w-56 bg-surface border-r border-line h-full overflow-y-auto p-3 space-y-4">
       {GROUPS.map((group) => (
         <section key={group.title} aria-label={group.title}>
-          <h3 className="text-xs font-bold text-spotify-silver mb-2 px-1">{group.title}</h3>
+          <h3 className="text-xs font-semibold text-ink-muted mb-2 px-1">{group.title}</h3>
           <div className="flex flex-col gap-1">
             {group.items.filter((item) => !isThere(item.type)).map(({ type, service, icon }) => (
               <button
                 key={service ?? type}
                 type="button"
                 onClick={() => (service ? onAddNode(type, { trigger_service: service }) : onAddNode(type))}
-                className="flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-spotify-gray/60
+                className="flex items-start gap-2.5 p-2.5 rounded-md hover:bg-surface-sunken
                   transition-colors text-left group"
               >
                 <span className="mt-0.5 shrink-0" style={{ color: NODE_TYPE_COLORS[type] }}>
                   {icon}
                 </span>
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-spotify-white group-hover:text-spotify-green transition-colors">
+                  <p className="text-sm font-medium text-ink group-hover:text-accent-ink transition-colors">
                     {service ? TRIGGER_SERVICE_LABELS[service] : NODE_TYPE_LABELS[type]}
                   </p>
-                  <p className="text-[11px] text-spotify-lightgray leading-tight mt-0.5">
+                  <p className="text-xs text-ink-subtle leading-tight mt-0.5">
                     {service ? TRIGGER_SERVICE_DESCRIPTIONS[service] : NODE_TYPE_DESCRIPTIONS[type]}
                   </p>
                 </div>

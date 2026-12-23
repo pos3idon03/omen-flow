@@ -54,10 +54,10 @@ export function latencyStatus(seconds: number): StatusTier {
 }
 
 const STATUS_STYLES: Record<StatusTier, { bg: string; text: string }> = {
-  success: { bg: 'bg-eval-success-bg', text: 'text-eval-success-text' },
-  warning: { bg: 'bg-orange-50', text: 'text-eval-warn' },
-  error: { bg: 'bg-eval-error-bg', text: 'text-eval-error-text' },
-  neutral: { bg: 'bg-spotify-gray/30', text: 'text-spotify-white' },
+  success: { bg: 'bg-success-soft', text: 'text-success' },
+  warning: { bg: 'bg-warning-soft', text: 'text-warning' },
+  error: { bg: 'bg-danger-soft', text: 'text-danger' },
+  neutral: { bg: 'bg-surface-sunken/60', text: 'text-ink' },
 };
 
 export default function EvaluationTab({ store }: Props) {
@@ -239,7 +239,7 @@ export default function EvaluationTab({ store }: Props) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-12 text-spotify-silver">
+      <div className="flex items-center justify-center py-12 text-ink-muted">
         <Loader2 size={20} className="animate-spin mr-2" /> Loading evaluation data...
       </div>
     );
@@ -268,10 +268,10 @@ export default function EvaluationTab({ store }: Props) {
           {/* Ground Truth Questions */}
           <section>
             <div className="flex items-center justify-between mb-2">
-              <h3 className="text-lg font-semibold text-spotify-white">Ground Truth Questions</h3>
+              <h3 className="text-lg font-semibold text-ink">Ground Truth Questions</h3>
               <div className="flex gap-2 items-center">
                 <select
-                  className="spotify-input text-xs py-1 px-2"
+                  className="field text-xs py-1 px-2"
                   value={gtFilter}
                   onChange={(e) => setGtFilter(e.target.value as GTFilter)}
                 >
@@ -283,7 +283,7 @@ export default function EvaluationTab({ store }: Props) {
                   <div className="flex items-center gap-1">
                     <input
                       type="number"
-                      className="spotify-input text-xs py-1 px-2 w-16"
+                      className="field text-xs py-1 px-2 w-16"
                       min={1}
                       max={100}
                       value={synCount}
@@ -308,20 +308,20 @@ export default function EvaluationTab({ store }: Props) {
             </div>
 
             {canBuild ? (
-              <p className="text-sm text-spotify-silver mb-4">
+              <p className="text-sm text-ink-muted mb-4">
                 Add golden questions with expected answers, or generate synthetic ones from your indexed data.
               </p>
             ) : (
               <div className="mb-4"><NeedsBuilderRole /></div>
             )}
-            {!canBuild && questions.length === 0 && <p className="text-sm text-spotify-silver">No questions yet.</p>}
+            {!canBuild && questions.length === 0 && <p className="text-sm text-ink-muted">No questions yet.</p>}
 
             <div className="space-y-3">
               {filteredQuestions.map((q) => (
                 <div key={q.id} className="grid grid-cols-[1fr_1fr_auto] gap-3 items-start">
                   <div className="flex items-start gap-2">
                     <textarea
-                      className="spotify-input text-sm flex-1 resize-none overflow-y-auto"
+                      className="field text-sm flex-1 resize-none overflow-y-auto"
                       rows={3}
                       value={q.question}
                       onChange={(e) => handleFieldChange(q.id, 'question', e.target.value)}
@@ -331,19 +331,19 @@ export default function EvaluationTab({ store }: Props) {
                     />
                     <div className="flex flex-col gap-1 pt-1">
                       {q.is_synthetic && (
-                        <span className="text-[10px] bg-purple-600/30 text-black px-1.5 py-0.5 rounded whitespace-nowrap">
+                        <span className="text-xs bg-accent-soft text-accent-ink px-1.5 py-0.5 rounded whitespace-nowrap">
                           synthetic
                         </span>
                       )}
                       {q.status === 'pending' && (
-                        <span className="text-[10px] bg-yellow-600/30 text-black px-1.5 py-0.5 rounded whitespace-nowrap">
+                        <span className="text-xs bg-warning-soft text-warning px-1.5 py-0.5 rounded whitespace-nowrap">
                           pending
                         </span>
                       )}
                     </div>
                   </div>
                   <textarea
-                    className="spotify-input text-sm resize-none overflow-y-auto"
+                    className="field text-sm resize-none overflow-y-auto"
                     rows={3}
                     value={q.expected_answer}
                     onChange={(e) => handleFieldChange(q.id, 'expected_answer', e.target.value)}
@@ -385,7 +385,7 @@ export default function EvaluationTab({ store }: Props) {
             {canBuild && (
               <div className="grid grid-cols-[1fr_1fr_auto] gap-3 items-start mt-3">
                 <textarea
-                  className="spotify-input text-sm resize-none overflow-y-auto"
+                  className="field text-sm resize-none overflow-y-auto"
                   rows={3}
                   placeholder="Question"
                   value={newQuestion}
@@ -398,7 +398,7 @@ export default function EvaluationTab({ store }: Props) {
                   }}
                 />
                 <textarea
-                  className="spotify-input text-sm resize-none overflow-y-auto"
+                  className="field text-sm resize-none overflow-y-auto"
                   rows={3}
                   placeholder="Expected answer"
                   value={newAnswer}
@@ -436,7 +436,7 @@ export default function EvaluationTab({ store }: Props) {
           {result && (
             <>
               <section>
-                <h3 className="text-lg font-semibold text-spotify-white mb-4">Summary</h3>
+                <h3 className="text-lg font-semibold text-ink mb-4">Summary</h3>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <SummaryCard
                     label="GraphRAG Faithfulness"
@@ -473,7 +473,7 @@ export default function EvaluationTab({ store }: Props) {
               </section>
 
               <section>
-                <h3 className="text-lg font-semibold text-spotify-white mb-4">Head-to-Head Comparison</h3>
+                <h3 className="text-lg font-semibold text-ink mb-4">Head-to-Head Comparison</h3>
                 <div className="space-y-4">
                   {result.results.map((item, idx) => (
                     <ComparisonCard key={idx} item={item} index={idx} />
@@ -487,29 +487,29 @@ export default function EvaluationTab({ store }: Props) {
 
       {subTab === 'history' && (
         <section>
-          <h3 className="text-lg font-semibold text-spotify-white mb-4">Evaluation History</h3>
+          <h3 className="text-lg font-semibold text-ink mb-4">Evaluation History</h3>
           {loadingHistory ? (
-            <div className="flex items-center text-spotify-silver py-8">
+            <div className="flex items-center text-ink-muted py-8">
               <Loader2 size={16} className="animate-spin mr-2" /> Loading...
             </div>
           ) : history.length === 0 ? (
-            <p className="text-spotify-silver text-sm">No evaluation runs yet.</p>
+            <p className="text-ink-muted text-sm">No evaluation runs yet.</p>
           ) : (
             <div className="space-y-2">
               {history.map((run) => (
                 <div
                   key={run.id}
-                  className="flex items-center justify-between bg-spotify-gray/20 rounded-lg border border-spotify-gray p-3"
+                  className="flex items-center justify-between bg-surface-sunken/60 rounded-lg border border-line p-3"
                 >
                   <div className="flex items-center gap-3">
                     {run.is_baseline && (
-                      <Star size={14} className="text-yellow-400 fill-yellow-400" />
+                      <Star size={14} className="text-warning fill-warning" />
                     )}
                     <div>
-                      <p className="text-sm text-spotify-white">
+                      <p className="text-sm text-ink">
                         {run.run_label || run.created_at || run.id.slice(0, 8)}
                       </p>
-                      <p className="text-xs text-spotify-lightgray font-mono tabular-nums">
+                      <p className="text-xs text-ink-subtle font-mono tabular-nums">
                         Faith: {((run.summary?.avg_graph_faithfulness ?? 0) * 100).toFixed(0)}% graph
                         {' / '}
                         {((run.summary?.avg_vector_faithfulness ?? 0) * 100).toFixed(0)}% vector
@@ -538,18 +538,18 @@ export default function EvaluationTab({ store }: Props) {
 
 function RegressionBanner({ alerts }: { alerts: RegressionAlert[] }) {
   return (
-    <div className="bg-red-900/30 border border-red-700 rounded-lg p-4">
+    <div className="bg-danger-soft border border-danger rounded-lg p-4">
       <div className="flex items-center gap-2 mb-2">
-        <AlertTriangle size={16} className="text-red-400" />
-        <span className="text-sm font-medium text-red-300">
+        <AlertTriangle size={16} className="text-danger" />
+        <span className="text-sm font-medium text-danger">
           Regression detected in {alerts.length} metric{alerts.length > 1 ? 's' : ''}
         </span>
       </div>
       <div className="space-y-1">
         {alerts.map((a) => (
-          <p key={a.metric} className="text-xs text-red-200">
+          <p key={a.metric} className="text-xs text-danger">
             <span className="font-medium">{a.metric}</span>: {a.baseline_value.toFixed(3)} &rarr; {a.current_value.toFixed(3)}{' '}
-            <span className="text-red-400">({a.delta > 0 ? '+' : ''}{a.delta.toFixed(3)})</span>
+            <span className="text-danger">({a.delta > 0 ? '+' : ''}{a.delta.toFixed(3)})</span>
           </p>
         ))}
       </div>
@@ -560,9 +560,9 @@ function RegressionBanner({ alerts }: { alerts: RegressionAlert[] }) {
 export function SummaryCard({ label, value, status = 'neutral' }: { label: string; value: string; status?: StatusTier }) {
   const styles = STATUS_STYLES[status];
   return (
-    <div className={`${styles.bg} rounded-lg p-4 border ${status === 'error' ? 'border-red-200' : status === 'success' ? 'border-green-200' : status === 'warning' ? 'border-orange-200' : 'border-transparent'}`}>
-      <p className="text-xs text-spotify-lightgray mb-1">{label}</p>
-      <p className={`text-xl font-bold font-mono tabular-nums ${styles.text}`}>
+    <div className={`${styles.bg} rounded-lg p-4 border ${status === 'error' ? 'border-danger/40' : status === 'success' ? 'border-success/40' : status === 'warning' ? 'border-warning/40' : 'border-transparent'}`}>
+      <p className="text-xs text-ink-subtle mb-1">{label}</p>
+      <p className={`text-xl font-semibold font-mono tabular-nums ${styles.text}`}>
         {value}
       </p>
     </div>
@@ -573,14 +573,14 @@ export function ComparisonCard({ item, index }: { item: EvaluationResultItem; in
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div className="rounded-lg border border-spotify-gray overflow-hidden">
+    <div className="rounded-lg border border-line overflow-hidden">
       {/* Question Header Zone */}
-      <div className="flex items-center justify-between bg-eval-zone px-4 py-3 border-b border-spotify-gray">
-        <p className="text-sm font-semibold text-spotify-white">
+      <div className="flex items-center justify-between bg-surface-sunken px-4 py-3 border-b border-line">
+        <p className="text-sm font-semibold text-ink">
           Q{index + 1}: {item.question}
         </p>
         <button
-          className="text-spotify-silver hover:text-spotify-white transition-colors"
+          className="text-ink-muted hover:text-ink transition-colors"
           onClick={() => setExpanded((v) => !v)}
         >
           {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -590,27 +590,27 @@ export function ComparisonCard({ item, index }: { item: EvaluationResultItem; in
       <div className="p-4 space-y-4">
         {/* Ground Truth Reference Box */}
         {item.expected_answer && (
-          <div className="bg-eval-ground border border-slate-200 rounded-md p-3 flex items-start gap-2">
-            <BookOpen size={14} className="text-spotify-lightgray mt-0.5 shrink-0" />
+          <div className="bg-canvas border border-line rounded-md p-3 flex items-start gap-2">
+            <BookOpen size={14} className="text-ink-subtle mt-0.5 shrink-0" />
             <div>
-              <span className="text-[10px] font-medium uppercase tracking-wider text-spotify-lightgray">Reference Answer</span>
-              <p className="text-sm text-spotify-silver mt-0.5">{item.expected_answer}</p>
+              <span className="text-xs font-medium text-ink-subtle">Reference Answer</span>
+              <p className="text-sm text-ink-muted mt-0.5">{item.expected_answer}</p>
             </div>
           </div>
         )}
 
         {/* Model Columns with Distinct Tints */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-0">
-          <div className="bg-eval-graph-tint rounded-t-lg sm:rounded-tr-none sm:rounded-l-lg p-3 border-b sm:border-b-0 sm:border-r border-slate-200">
+          <div className="bg-info-soft rounded-t-lg sm:rounded-tr-none sm:rounded-l-lg p-3 border-b sm:border-b-0 sm:border-r border-line">
             <PipelineResult label="GraphRAG" data={item.graph_rag} highlight />
           </div>
-          <div className="bg-eval-vector-tint rounded-b-lg sm:rounded-bl-none sm:rounded-r-lg p-3">
+          <div className="bg-warning-soft rounded-b-lg sm:rounded-bl-none sm:rounded-r-lg p-3">
             <PipelineResult label="Vector RAG" data={item.vector_rag} />
           </div>
         </div>
 
         {expanded && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-spotify-gray">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-line">
             <ChunkList label="GraphRAG Chunks" chunks={item.graph_rag.retrieved_chunks} />
             <ChunkList label="Vector RAG Chunks" chunks={item.vector_rag.retrieved_chunks} />
           </div>
@@ -623,7 +623,7 @@ export function ComparisonCard({ item, index }: { item: EvaluationResultItem; in
 function MetricBadge({ label, value, status = 'neutral' }: { label: string; value: string; status?: StatusTier }) {
   const styles = STATUS_STYLES[status];
   return (
-    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium font-mono tabular-nums ${styles.bg} ${styles.text} ${status !== 'neutral' ? 'border' : ''} ${status === 'error' ? 'border-red-200' : status === 'success' ? 'border-green-200' : status === 'warning' ? 'border-orange-200' : ''}`}>
+    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium font-mono tabular-nums ${styles.bg} ${styles.text} ${status !== 'neutral' ? 'border' : ''} ${status === 'error' ? 'border-danger/40' : status === 'success' ? 'border-success/40' : status === 'warning' ? 'border-warning/40' : ''}`}>
       {label}: {value}
     </span>
   );
@@ -646,8 +646,8 @@ export function PipelineResult({
   return (
     <div>
       <div className="flex items-center justify-between mb-2">
-        <span className={`text-xs font-semibold flex items-center gap-1 ${highlight ? 'text-spotify-green' : 'text-spotify-silver'}`}>
-          {hasError && <AlertTriangle size={12} className="text-eval-error-text" />}
+        <span className={`text-xs font-semibold flex items-center gap-1 ${highlight ? 'text-accent-ink' : 'text-ink-muted'}`}>
+          {hasError && <AlertTriangle size={12} className="text-danger" />}
           {label}
         </span>
       </div>
@@ -661,24 +661,24 @@ export function PipelineResult({
 
       {metrics && (
         <div className="flex gap-2 mb-2">
-          <span className="text-[10px] font-mono tabular-nums text-spotify-lightgray">R@k: {(metrics.recall_at_k * 100).toFixed(0)}%</span>
-          <span className="text-[10px] font-mono tabular-nums text-spotify-lightgray">MRR: {metrics.mrr.toFixed(2)}</span>
-          <span className="text-[10px] font-mono tabular-nums text-spotify-lightgray">nDCG: {metrics.ndcg_at_k.toFixed(2)}</span>
+          <span className="text-xs font-mono tabular-nums text-ink-subtle">R@k: {(metrics.recall_at_k * 100).toFixed(0)}%</span>
+          <span className="text-xs font-mono tabular-nums text-ink-subtle">MRR: {metrics.mrr.toFixed(2)}</span>
+          <span className="text-xs font-mono tabular-nums text-ink-subtle">nDCG: {metrics.ndcg_at_k.toFixed(2)}</span>
         </div>
       )}
       {data.citation_precision !== undefined && (
         <div className="flex gap-2 mb-2">
-          <span className="text-[10px] font-mono tabular-nums text-spotify-lightgray">Cite Prec: {(data.citation_precision * 100).toFixed(0)}%</span>
-          <span className="text-[10px] font-mono tabular-nums text-spotify-lightgray">Cite Rec: {((data.citation_recall ?? 0) * 100).toFixed(0)}%</span>
+          <span className="text-xs font-mono tabular-nums text-ink-subtle">Cite Prec: {(data.citation_precision * 100).toFixed(0)}%</span>
+          <span className="text-xs font-mono tabular-nums text-ink-subtle">Cite Rec: {((data.citation_recall ?? 0) * 100).toFixed(0)}%</span>
         </div>
       )}
 
       {hasError ? (
-        <pre className="bg-gray-900 border border-red-300 rounded p-3 overflow-x-auto">
-          <code className="text-xs text-[#FCA5A5] font-mono whitespace-pre-wrap break-words">{data.answer}</code>
+        <pre className="bg-canvas border border-danger/40 rounded p-3 overflow-x-auto">
+          <code className="text-xs text-danger font-mono whitespace-pre-wrap break-words">{data.answer}</code>
         </pre>
       ) : (
-        <p className={`text-sm text-spotify-silver rounded p-3 ${fStatus === 'success' ? 'bg-eval-success-bg' : 'bg-spotify-black/30'}`}>
+        <p className={`text-sm text-ink-muted rounded p-3 ${fStatus === 'success' ? 'bg-success-soft' : 'bg-canvas'}`}>
           {data.answer}
         </p>
       )}
@@ -696,15 +696,15 @@ function ChunkList({
   if (!chunks || chunks.length === 0) return null;
   return (
     <div>
-      <p className="text-xs font-medium text-spotify-lightgray mb-2">{label}</p>
+      <p className="text-xs font-medium text-ink-subtle mb-2">{label}</p>
       <div className="space-y-1.5 max-h-48 overflow-y-auto">
         {chunks.map((c) => (
-          <div key={`${c.id}-${c.rank}`} className="text-[11px] bg-spotify-black/20 rounded p-2">
-            <span className="text-spotify-silver font-medium font-mono tabular-nums">#{c.rank}</span>
+          <div key={`${c.id}-${c.rank}`} className="text-xs bg-canvas rounded p-2">
+            <span className="text-ink-muted font-medium font-mono tabular-nums">#{c.rank}</span>
             {c.rrf_score != null && (
-              <span className="text-spotify-lightgray ml-2 font-mono tabular-nums">rrf: {c.rrf_score.toFixed(4)}</span>
+              <span className="text-ink-subtle ml-2 font-mono tabular-nums">rrf: {c.rrf_score.toFixed(4)}</span>
             )}
-            <p className="text-spotify-lightgray mt-0.5 line-clamp-2">{c.chunk_text_preview}</p>
+            <p className="text-ink-subtle mt-0.5 line-clamp-2">{c.chunk_text_preview}</p>
           </div>
         ))}
       </div>

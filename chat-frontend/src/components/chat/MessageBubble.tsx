@@ -19,20 +19,18 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
   const useMarkdown = isAssistant || isInterrupt;
 
   const iconBg = isUser
-    ? 'bg-spotify-green'
-    : isInterrupt
-      ? 'bg-amber-500'
-      : isSystem
-        ? 'bg-spotify-yellow'
-        : 'bg-spotify-gray border border-spotify-line';
+    ? 'bg-accent-soft text-accent-ink'
+    : isInterrupt || isSystem
+      ? 'bg-warning-soft text-warning'
+        : 'bg-surface-sunken border border-line';
 
   const bubbleBg = isUser
-    ? 'bg-spotify-green text-white rounded-br-md'
+    ? 'bg-accent-soft text-ink rounded-br-sm'
     : isInterrupt
-      ? 'bg-amber-50 border border-amber-300 text-amber-900 rounded-bl-md'
+      ? 'bg-warning-soft border border-warning/40 text-ink rounded-bl-sm'
       : isSystem
-        ? 'bg-spotify-yellow/10 border border-spotify-yellow/30 text-spotify-white rounded-bl-md'
-        : 'bg-spotify-darkgray text-spotify-white border border-spotify-gray rounded-bl-md';
+        ? 'bg-warning-soft border border-warning/40 text-ink rounded-bl-sm'
+        : 'bg-surface text-ink border border-line rounded-bl-sm';
 
   return (
     <div className={`flex gap-3 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}>
@@ -40,23 +38,23 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
         className={`shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${iconBg}`}
       >
         {isUser ? (
-          <User size={16} className="text-white" />
+          <User size={16} aria-hidden />
         ) : isInterrupt ? (
-          <ShieldAlert size={16} className="text-white" />
+          <ShieldAlert size={16} aria-hidden />
         ) : isSystem ? (
-          <AlertCircle size={16} className="text-white" />
+          <AlertCircle size={16} aria-hidden />
         ) : (
-          <Bot size={16} className="text-spotify-silver" />
+          <Bot size={16} className="text-ink-muted" />
         )}
       </div>
 
-      <div className={`min-w-0 max-w-[85%] md:max-w-[70%] rounded-2xl px-4 py-3 ${bubbleBg}`}>
+      <div className={`min-w-0 max-w-[85%] md:max-w-[70%] rounded-lg px-4 py-3 ${bubbleBg}`}>
         {message.attachments && message.attachments.length > 0 && (
           <MessageAttachments attachments={message.attachments} />
         )}
 
         {isInterrupt && message.interruptNode && (
-          <p className="mb-1 text-[10px] font-medium uppercase tracking-wider opacity-60">
+          <p className="mb-1 text-xs font-medium text-ink-muted">
             {message.interruptNode}
           </p>
         )}
@@ -68,11 +66,11 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
         )}
 
         {isInterrupt && message.interruptContent && (
-          <div className="mt-3 pt-3 border-t border-amber-300">
-            <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-amber-700/60">
+          <div className="mt-3 pt-3 border-t border-warning/40">
+            <p className="mb-1 text-xs font-medium text-warning">
               Content for review
             </p>
-            <MarkdownContent untrusted text={message.interruptContent} className="text-spotify-white" />
+            <MarkdownContent untrusted text={message.interruptContent} className="text-ink" />
           </div>
         )}
 
@@ -81,13 +79,13 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
         )}
 
         {message.workflowName && !isUser && (
-          <p className="mt-1.5 text-[10px] opacity-60">
+          <p className="mt-1.5 text-xs text-ink-muted">
             via {message.workflowName}
           </p>
         )}
 
         {message.runSummary && (
-          <p className="mt-1.5 text-xs text-spotify-lightgray break-words">{message.runSummary}</p>
+          <p className="mt-1.5 text-xs text-ink-subtle break-words">{message.runSummary}</p>
         )}
 
         {isAssistant && evaluation && (
@@ -101,8 +99,8 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
         )}
 
         <p
-          className={`mt-1 text-[10px] ${
-            isUser ? 'text-white/50' : 'text-spotify-lightgray'
+          className={`mt-1 text-xs ${
+            isUser ? 'text-ink-muted' : 'text-ink-subtle'
           }`}
         >
           {new Date(message.timestamp).toLocaleTimeString([], {

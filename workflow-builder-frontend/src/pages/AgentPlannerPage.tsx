@@ -141,7 +141,7 @@ export default function AgentPlannerPage() {
           <div
             onMouseDown={handleMouseDown}
             className={`h-2 flex items-center justify-center cursor-row-resize shrink-0 transition-colors
-              ${dragging ? 'bg-spotify-green/30' : 'bg-spotify-gray hover:bg-spotify-gray/80'}`}
+              ${dragging ? 'bg-accent-soft' : 'bg-surface-sunken hover:bg-surface-sunken'}`}
           />
 
           <div className="overflow-hidden p-4 pt-2" style={{ height: `${100 - splitPercent}%` }}>

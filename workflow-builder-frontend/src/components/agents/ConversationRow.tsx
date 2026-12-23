@@ -16,8 +16,8 @@ export default function ConversationRow({ title: saved, active, working, onSelec
     <div
       className={`group flex items-center gap-2 pr-3 mx-2 rounded-md transition-colors text-sm
         ${active
-          ? 'bg-spotify-gray text-spotify-white'
-          : 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50'
+          ? 'bg-surface-sunken text-ink'
+          : 'text-ink-muted hover:text-ink hover:bg-surface-sunken'
         }`}
     >
       <button
@@ -27,7 +27,7 @@ export default function ConversationRow({ title: saved, active, working, onSelec
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-2.5 pl-3 text-left"
       >
         {working
-          ? <Loader2 size={14} className="shrink-0 animate-spin motion-reduce:animate-none text-spotify-green" aria-hidden />
+          ? <Loader2 size={14} className="shrink-0 animate-spin motion-reduce:animate-none text-accent-ink" aria-hidden />
           : <MessageSquare size={14} className="shrink-0" aria-hidden />}
         <span className="flex-1 truncate">{title}</span>
         {working && <span className="sr-only">(at work)</span>}
@@ -36,8 +36,8 @@ export default function ConversationRow({ title: saved, active, working, onSelec
         type="button"
         aria-label={`Delete conversation: ${title}`}
         onClick={onDelete}
-        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-spotify-lightgray
-          hover:text-spotify-red transition-opacity"
+        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-ink-subtle
+          hover:text-danger transition-opacity"
       >
         <Trash2 size={12} aria-hidden />
       </button>

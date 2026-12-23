@@ -6,6 +6,9 @@ import LLMVendorsPage from '../pages/LLMVendorsPage';
 import apiClient from '../api/client';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 const createVendor = vi.fn().mockResolvedValue(undefined);
 const updateVendor = vi.fn().mockResolvedValue(undefined);
@@ -272,7 +275,7 @@ describe('the price in the LLM vendor form', () => {
 
     await user.type(screen.getByLabelText('Model'), '-own');
     await hintSays(/No known price for this model\. Enter both costs to save, or 0 if it is free\./);
-    expect(screen.getByRole('status')).toHaveClass('text-spotify-yellow');
+    expect(screen.getByRole('status')).toHaveClass('text-warning');
     expect(inputCost()).toHaveValue(null);
     expect(outputCost()).toHaveValue(null);
     expect(useButton()).not.toBeInTheDocument();
@@ -284,7 +287,7 @@ describe('the price in the LLM vendor form', () => {
 
     await user.type(outputCost(), '0');
     expect(screen.getByRole('status')).toHaveTextContent(/^No known price for this model\.$/);
-    expect(screen.getByRole('status')).not.toHaveClass('text-spotify-yellow');
+    expect(screen.getByRole('status')).not.toHaveClass('text-warning');
     await user.click(screen.getByText('Create'));
     expect(createVendor).toHaveBeenCalledWith({
       vendor_name: 'openai',
@@ -354,18 +357,16 @@ describe('the price in the LLM vendor form', () => {
     listPrices({});
     await openSaved();
     await hintSays(/^No known price for this model\.$/);
-    expect(screen.getByRole('status')).not.toHaveClass('text-spotify-yellow');
+    expect(screen.getByRole('status')).not.toHaveClass('text-warning');
     expect(screen.getByText('Update')).toBeEnabled();
   });
 
   it('closes an untouched new form without asking', async () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirm);
     const user = userEvent.setup();
     render(<MemoryRouter><LLMVendorsPage /></MemoryRouter>);
     await user.click(screen.getByText('New Vendor'));
     await user.keyboard('{Escape}');
-    expect(confirm).not.toHaveBeenCalled();
+    expect(askFirst).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

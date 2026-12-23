@@ -32,9 +32,11 @@ export const useUIStore = create<UIStore>((set, get) => ({
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
 
   addToast: (message, type) => {
+    if (get().toasts.some((t) => t.type === 'error' && type === 'error' && t.message === message)) return;
     const id = `toast-${++toastCounter}`;
     set({ toasts: [...get().toasts, { id, message, type }] });
-    setTimeout(() => get().removeToast(id), 4000);
+    // An error stays until it is dismissed.
+    if (type !== 'error') setTimeout(() => get().removeToast(id), 4000);
   },
 
   removeToast: (id) => {

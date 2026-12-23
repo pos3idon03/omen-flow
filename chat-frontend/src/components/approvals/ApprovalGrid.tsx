@@ -61,15 +61,15 @@ export default function ApprovalGrid() {
   if (loading && isEmpty) {
     return (
       <div role="status" className="flex items-center justify-center h-full">
-        <p className="text-sm text-spotify-silver">Loading approvals...</p>
+        <p className="text-sm text-ink-muted">Loading approvals...</p>
       </div>
     );
   }
 
   // A refresh that fails leaves the list on the screen.
   const alert = error && (
-    <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-3">
-      <p className="min-w-0 break-words text-sm text-spotify-red">
+    <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/40 bg-danger-soft p-3">
+      <p className="min-w-0 break-words text-sm text-danger">
         {!isEmpty && 'This list may be out of date. '}<span>{error}</span>
       </p>
       <Button size="sm" variant="secondary" onClick={() => void fetchApprovals()}>Try again</Button>
@@ -92,16 +92,16 @@ export default function ApprovalGrid() {
         {categories.map(({ title, approvals, showActions }) => {
           const isExpanded = expandedSections.has(title);
           return (
-            <div key={title} className="bg-spotify-darkgray/50 rounded-xl overflow-hidden">
+            <div key={title} className="bg-surface rounded-lg overflow-hidden">
               <button
                 type="button"
                 onClick={() => toggleSection(title)}
                 aria-expanded={isExpanded}
-                className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-spotify-white"
+                className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-ink"
               >
                 <span>
                   {title}
-                  <span className="ml-2 text-xs text-spotify-lightgray font-normal">
+                  <span className="ml-2 text-xs text-ink-subtle font-normal">
                     ({approvals.length})
                   </span>
                 </span>
@@ -132,7 +132,7 @@ export default function ApprovalGrid() {
         {categories.map(({ title, approvals, showActions }) => (
           <div
             key={title}
-            className="bg-spotify-darkgray/50 rounded-xl p-5 min-h-0 overflow-hidden flex-1"
+            className="bg-surface rounded-lg p-5 min-h-0 overflow-hidden flex-1"
             style={{ minWidth: `${minColWidth}px` }}
           >
             <ApprovalColumn title={title} approvals={approvals} showActions={showActions} />

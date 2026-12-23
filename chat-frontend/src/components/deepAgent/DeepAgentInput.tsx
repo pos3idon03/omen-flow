@@ -81,17 +81,17 @@ export default function DeepAgentInput({ followUp = false }: DeepAgentInputProps
     <div className="w-full max-w-2xl mx-auto">
       {!followUp && (
         <div className="flex items-center gap-2 mb-2 px-1">
-          <Sparkles size={14} className="text-spotify-green" aria-hidden />
-          <span className="text-xs text-spotify-silver">
+          <Sparkles size={14} className="text-accent-ink" aria-hidden />
+          <span className="text-xs text-ink-muted">
             Complex tasks — plans and runs several agents for multi-step work
           </span>
         </div>
       )}
-      <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3
-        has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
+      <div className="rounded-lg border border-line-strong bg-surface shadow-card px-4 py-3
+        transition-colors has-[textarea:focus-visible]:border-focus has-[textarea:focus-visible]:ring-1 has-[textarea:focus-visible]:ring-focus">
         <PendingFiles files={pendingFiles} onRetry={retryFile} onRemove={removeFile} heldId={heldId} />
         {/* Always there: a screen reader reads out only a change of a live region it already knows. */}
-        <p role="status" className={`px-1 text-xs text-spotify-silver ${dropped ? 'pb-1' : ''}`}>
+        <p role="status" className={`px-1 text-xs text-ink-muted ${dropped ? 'pb-1' : ''}`}>
           {dropped && 'This step takes a written answer, so the attached files were removed.'}
         </p>
         <textarea
@@ -108,7 +108,7 @@ export default function DeepAgentInput({ followUp = false }: DeepAgentInputProps
           rows={1}
           disabled={running}
           className="w-full resize-none min-h-[40px] max-h-[120px] py-2 px-1
-            bg-transparent text-spotify-white placeholder-spotify-lightgray
+            bg-transparent text-ink placeholder-ink-subtle
             focus:outline-none text-sm"
         />
         <div className="flex items-center justify-between gap-1 pt-1">
@@ -132,12 +132,7 @@ export default function DeepAgentInput({ followUp = false }: DeepAgentInputProps
                 onClick={handleSend}
                 disabled={!canSend}
                 aria-describedby={described}
-                className="shrink-0 w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-full
-                  focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2
-                  bg-spotify-green text-white
-                  hover:bg-spotify-green-light active:scale-95
-                  disabled:opacity-50 disabled:pointer-events-none
-                  transition-opacity duration-200"
+                className="btn btn-primary h-11 w-11 shrink-0 p-0 md:h-9 md:w-9"
               >
                 {running || anyUploading ? (
                   <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden />

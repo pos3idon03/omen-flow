@@ -11,7 +11,7 @@ export default function CollapsibleJson({
   defaultExpanded = 1,
 }: CollapsibleJsonProps) {
   return (
-    <div className="font-mono text-[11px] leading-relaxed">
+    <div className="font-mono text-xs leading-relaxed">
       <JsonNode value={data} depth={0} defaultExpanded={defaultExpanded} />
     </div>
   );
@@ -36,7 +36,7 @@ function JsonNode({
     return (
       <div style={{ paddingLeft: depth * 16 }}>
         {label !== undefined && <Key name={label} />}
-        <span className="text-orange-400">null</span>
+        <span className="text-warning">null</span>
         {!isLast && <Comma />}
       </div>
     );
@@ -47,7 +47,7 @@ function JsonNode({
       return (
         <div style={{ paddingLeft: depth * 16 }}>
           {label !== undefined && <Key name={label} />}
-          <span className="text-spotify-silver">{'[]'}</span>
+          <span className="text-ink-muted">{'[]'}</span>
           {!isLast && <Comma />}
         </div>
       );
@@ -57,19 +57,19 @@ function JsonNode({
       <div>
         <button
           onClick={() => setExpanded((p) => !p)}
-          className="flex items-center gap-0.5 hover:bg-spotify-gray/40 rounded px-0.5 -ml-0.5 w-full text-left"
+          className="flex items-center gap-0.5 hover:bg-surface-sunken/60 rounded-md px-0.5 -ml-0.5 w-full text-left"
           style={{ paddingLeft: depth * 16 }}
         >
           {expanded ? (
-            <ChevronDown size={12} className="text-spotify-silver shrink-0" />
+            <ChevronDown size={12} className="text-ink-muted shrink-0" />
           ) : (
-            <ChevronRight size={12} className="text-spotify-silver shrink-0" />
+            <ChevronRight size={12} className="text-ink-muted shrink-0" />
           )}
           {label !== undefined && <Key name={label} />}
           {expanded ? (
-            <span className="text-spotify-silver">{'['}</span>
+            <span className="text-ink-muted">{'['}</span>
           ) : (
-            <span className="text-spotify-silver opacity-60">
+            <span className="text-ink-muted opacity-60">
               {'['} {value.length} item{value.length !== 1 ? 's' : ''} {']'}
               {!isLast && ','}
             </span>
@@ -87,7 +87,7 @@ function JsonNode({
               />
             ))}
             <div style={{ paddingLeft: depth * 16 }}>
-              <span className="text-spotify-silver">{']'}</span>
+              <span className="text-ink-muted">{']'}</span>
               {!isLast && <Comma />}
             </div>
           </>
@@ -102,7 +102,7 @@ function JsonNode({
       return (
         <div style={{ paddingLeft: depth * 16 }}>
           {label !== undefined && <Key name={label} />}
-          <span className="text-spotify-silver">{'{}'}</span>
+          <span className="text-ink-muted">{'{}'}</span>
           {!isLast && <Comma />}
         </div>
       );
@@ -112,19 +112,19 @@ function JsonNode({
       <div>
         <button
           onClick={() => setExpanded((p) => !p)}
-          className="flex items-center gap-0.5 hover:bg-spotify-gray/40 rounded px-0.5 -ml-0.5 w-full text-left"
+          className="flex items-center gap-0.5 hover:bg-surface-sunken/60 rounded-md px-0.5 -ml-0.5 w-full text-left"
           style={{ paddingLeft: depth * 16 }}
         >
           {expanded ? (
-            <ChevronDown size={12} className="text-spotify-silver shrink-0" />
+            <ChevronDown size={12} className="text-ink-muted shrink-0" />
           ) : (
-            <ChevronRight size={12} className="text-spotify-silver shrink-0" />
+            <ChevronRight size={12} className="text-ink-muted shrink-0" />
           )}
           {label !== undefined && <Key name={label} />}
           {expanded ? (
-            <span className="text-spotify-silver">{'{'}</span>
+            <span className="text-ink-muted">{'{'}</span>
           ) : (
-            <span className="text-spotify-silver opacity-60">
+            <span className="text-ink-muted opacity-60">
               {'{'} {entries.length} key{entries.length !== 1 ? 's' : ''} {'}'}
               {!isLast && ','}
             </span>
@@ -143,7 +143,7 @@ function JsonNode({
               />
             ))}
             <div style={{ paddingLeft: depth * 16 }}>
-              <span className="text-spotify-silver">{'}'}</span>
+              <span className="text-ink-muted">{'}'}</span>
               {!isLast && <Comma />}
             </div>
           </>
@@ -165,25 +165,25 @@ function JsonNode({
 function Key({ name }: { name: string }) {
   return (
     <>
-      <span className="text-purple-400">"{name}"</span>
-      <span className="text-spotify-silver mr-1">:</span>
+      <span className="text-accent-ink">"{name}"</span>
+      <span className="text-ink-muted mr-1">:</span>
     </>
   );
 }
 
 function PrimitiveValue({ value }: { value: unknown }) {
   if (typeof value === 'string') {
-    return <span className="text-green-400">"{value}"</span>;
+    return <span className="text-success">"{value}"</span>;
   }
   if (typeof value === 'number') {
-    return <span className="text-blue-400">{String(value)}</span>;
+    return <span className="text-info">{String(value)}</span>;
   }
   if (typeof value === 'boolean') {
-    return <span className="text-yellow-400">{String(value)}</span>;
+    return <span className="text-warning">{String(value)}</span>;
   }
-  return <span className="text-spotify-silver">{String(value)}</span>;
+  return <span className="text-ink-muted">{String(value)}</span>;
 }
 
 function Comma() {
-  return <span className="text-spotify-silver">,</span>;
+  return <span className="text-ink-muted">,</span>;
 }

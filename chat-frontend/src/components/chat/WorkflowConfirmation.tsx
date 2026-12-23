@@ -29,8 +29,8 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
 
   if (rejected && !reasonSubmitted) {
     return (
-      <div className="mx-2 my-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
-        <p className="mb-3 text-sm font-medium text-amber-800">
+      <div className="mx-2 my-3 rounded-lg border border-warning/40 bg-warning-soft p-4">
+        <p className="mb-3 text-sm font-medium text-warning">
           Why did you reject this workflow?
         </p>
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -46,7 +46,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
             }}
             aria-label="Why did you reject this workflow?"
             placeholder="Describe why..."
-            className="spotify-input flex-1 text-sm py-2"
+            className="field flex-1 text-sm py-2"
           />
           <button
             type="button"
@@ -56,9 +56,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
               }
             }}
             disabled={!rejectionReason.trim()}
-            className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-sm
-              font-medium text-white hover:brightness-110 active:scale-95
-              disabled:opacity-50 disabled:pointer-events-none transition-all duration-150`}
+            className={`${TOUCH} btn btn-primary btn-md shrink-0`}
           >
             <Send size={14} aria-hidden />
             Submit
@@ -67,7 +65,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
         <button
           type="button"
           onClick={dismissProposal}
-          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green mt-2 text-xs text-amber-800 hover:underline transition-colors`}
+          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-focus mt-2 text-xs text-warning hover:underline transition-colors`}
         >
           Cancel
         </button>
@@ -79,30 +77,29 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
     const hasAlternatives = alternatives.length > 0;
 
     return (
-      <div className="mx-2 my-3 rounded-xl border border-spotify-gray bg-spotify-darkgray p-4">
+      <div className="mx-2 my-3 rounded-lg border border-line bg-surface p-4">
         {hasAlternatives ? (
           <>
-            <p ref={takeFocus} tabIndex={-1} className="mb-3 text-sm font-medium text-spotify-white focus:outline-none">
+            <p ref={takeFocus} tabIndex={-1} className="mb-3 text-sm font-medium text-ink focus:outline-none">
               Here are the most relevant workflows for your request:
             </p>
             <div className="space-y-2">
               {alternatives.map((wf) => (
                 <div
                   key={wf.id}
-                  className="flex items-center justify-between rounded-lg border border-spotify-gray
-                    bg-spotify-black p-3"
+                  className="flex items-center justify-between rounded-lg border border-line
+                    bg-canvas p-3"
                 >
                   <div className="flex-1 min-w-0 mr-3">
-                    <p className="text-sm font-medium text-spotify-white truncate">{wf.name}</p>
-                    <p className="text-xs text-spotify-lightgray mt-0.5 line-clamp-2">
+                    <p className="text-sm font-medium text-ink truncate">{wf.name}</p>
+                    <p className="text-xs text-ink-subtle mt-0.5 line-clamp-2">
                       {wf.description || 'No description'}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void chooseWorkflow(wf)}
-                    className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green shrink-0 rounded-lg bg-spotify-green px-3 py-1.5 text-xs font-medium
-                      text-white hover:brightness-110 active:scale-95 transition-all duration-150`}
+                    className={`${TOUCH} btn btn-primary btn-sm shrink-0`}
                   >
                     Select
                   </button>
@@ -112,10 +109,10 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
           </>
         ) : (
           <>
-            <p ref={takeFocus} tabIndex={-1} className="text-sm text-spotify-white font-medium mb-1 focus:outline-none">
+            <p ref={takeFocus} tabIndex={-1} className="text-sm text-ink font-medium mb-1 focus:outline-none">
               No alternative workflows found
             </p>
-            <p className="text-sm text-spotify-silver">
+            <p className="text-sm text-ink-muted">
               None of the available workflows match your request either.
               Try rephrasing your message or starting a new conversation.
             </p>
@@ -124,8 +121,8 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
         <button
           type="button"
           onClick={dismissProposal}
-          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green mt-3 rounded-lg bg-spotify-gray px-4 py-2 text-sm font-medium
-            text-spotify-silver hover:text-spotify-white active:scale-95 transition-all duration-150`}
+          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-focus mt-3 rounded-md bg-surface-sunken px-4 py-2 text-sm font-medium
+            text-ink-muted hover:text-ink active:scale-[0.98] transition-all duration-150`}
         >
           Dismiss
         </button>
@@ -135,12 +132,12 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
 
   if (clarifyOpen) {
     return (
-      <div className="mx-2 my-3 rounded-xl border border-cyan-500/40 bg-cyan-50 p-4">
+      <div className="mx-2 my-3 rounded-lg border border-info/40 bg-info-soft p-4">
         <div className="flex items-center gap-2 mb-2">
-          <MessageCircleQuestion size={16} className="text-cyan-700" />
-          <p className="text-sm font-medium text-cyan-800">Ask for clarification</p>
+          <MessageCircleQuestion size={16} className="text-info" />
+          <p className="text-sm font-medium text-info">Ask for clarification</p>
         </div>
-        <p className="text-xs text-spotify-lightgray mb-2">
+        <p className="text-xs text-ink-subtle mb-2">
           Describe what you need; we will suggest workflows again using this context.
         </p>
         <textarea
@@ -151,7 +148,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
           aria-label="What you need"
           disabled={running}
           placeholder="e.g. I need to process invoices, not customer support..."
-          className="spotify-input w-full resize-y min-h-[72px] text-sm mb-2"
+          className="field w-full resize-y min-h-[72px] text-sm mb-2"
         />
         <div className="flex flex-wrap gap-2">
           <button
@@ -164,8 +161,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
               }
             }}
             disabled={!clarifyText.trim() || running}
-            className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green rounded-lg bg-cyan-600 px-4 py-2 text-sm font-medium text-white
-              hover:brightness-110 disabled:opacity-50 disabled:pointer-events-none`}
+            className={`${TOUCH} btn btn-primary btn-md`}
           >
             {running ? '…' : 'Re-suggest workflows'}
           </button>
@@ -176,7 +172,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
               setClarifyOpen(false);
               setClarifyText('');
             }}
-            className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green rounded-lg bg-spotify-gray px-4 py-2 text-sm text-spotify-silver`}
+            className={`${TOUCH} btn btn-secondary btn-md`}
           >
             Back
           </button>
@@ -186,24 +182,24 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
   }
 
   return (
-    <div className="mx-2 my-3 rounded-xl border border-purple-500/40 bg-purple-500/5 p-4">
+    <div className="mx-2 my-3 card p-4">
       <div className="flex items-center gap-2 mb-2">
-        <Workflow size={16} className="text-purple-700" />
-        <p className="text-sm font-medium text-purple-700">
+        <Workflow size={16} className="text-accent-ink" />
+        <p className="text-sm font-medium text-accent-ink">
           Suggested Workflow
         </p>
       </div>
 
-      <div className="rounded-lg border border-purple-500/20 bg-spotify-black p-3 mb-3">
-        <p className="text-sm font-semibold text-spotify-white">
+      <div className="rounded-md bg-surface-sunken p-3 mb-3">
+        <p className="text-sm font-semibold text-ink">
           {matchedWorkflow.name}
         </p>
-        <p className="text-xs text-spotify-lightgray mt-1">
+        <p className="text-xs text-ink-subtle mt-1">
           {matchedWorkflow.description || 'No description available'}
         </p>
       </div>
 
-      <p className="mb-3 text-xs text-spotify-silver">
+      <p className="mb-3 text-xs text-ink-muted">
         Would you like to run this workflow?
       </p>
 
@@ -211,8 +207,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
         <button
           type="button"
           onClick={() => void chooseWorkflow(matchedWorkflow)}
-          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green flex items-center gap-1.5 rounded-lg bg-spotify-green px-4 py-2 text-sm font-medium
-            text-white hover:brightness-110 active:scale-95 transition-all duration-150`}
+          className={`${TOUCH} btn btn-primary btn-md`}
         >
           <CheckCircle size={14} aria-hidden />
           Yes
@@ -220,8 +215,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
         <button
           type="button"
           onClick={() => setRejected(true)}
-          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green flex items-center gap-1.5 rounded-lg bg-spotify-red px-4 py-2 text-sm font-medium
-            text-white hover:brightness-110 active:scale-95 transition-all duration-150`}
+          className={`${TOUCH} btn btn-secondary btn-md`}
         >
           <X size={14} aria-hidden />
           Reject
@@ -230,8 +224,7 @@ export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alte
           ref={cameBack.current ? takeFocus : undefined}
           type="button"
           onClick={() => setClarifyOpen(true)}
-          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green flex items-center gap-1.5 rounded-lg border border-purple-500/50 px-4 py-2 text-sm font-medium
-            text-purple-700 hover:bg-purple-500/10 active:scale-95 transition-all duration-150`}
+          className={`${TOUCH} btn btn-ghost btn-md`}
         >
           <MessageCircleQuestion size={14} aria-hidden />
           Clarify

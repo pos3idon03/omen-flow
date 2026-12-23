@@ -9,13 +9,13 @@ export default function TextArea({ label, className = '', id, ...props }: TextAr
   return (
     <div className="flex flex-col gap-1.5">
       {label && (
-        <label htmlFor={textareaId} className="text-sm text-spotify-silver font-medium">
+        <label htmlFor={textareaId} className="text-sm text-ink-muted font-medium">
           {label}
         </label>
       )}
       <textarea
         id={textareaId}
-        className={`spotify-input w-full resize-y min-h-[80px] ${className}`}
+        className={`field w-full resize-y min-h-[80px] ${className}`}
         {...props}
       />
     </div>

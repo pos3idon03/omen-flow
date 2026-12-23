@@ -51,7 +51,7 @@ export default function PasteConfig({ onFill }: { onFill: (name: string, server:
         >
           <ClipboardPaste size={14} /> Paste JSON config
         </Button>
-        <p role="status" className="text-sm text-spotify-silver">
+        <p role="status" className="text-sm text-ink-muted">
           {filled && 'The form is filled in. Check it, then save.'}
           {names.length > 0 && `This config has ${names.length} servers. Choose the one to add.`}
         </p>

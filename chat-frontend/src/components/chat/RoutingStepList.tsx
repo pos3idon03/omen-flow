@@ -23,13 +23,13 @@ export default function RoutingStepList({ steps }: RoutingStepListProps) {
         return (
           <div key={`${s.step}-${i}`} className="flex items-center gap-1">
             {i > 0 && (
-              <div className="w-4 h-px bg-spotify-line/40 mx-0.5" />
+              <div className="w-4 h-px bg-line mx-0.5" />
             )}
             <div
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-medium border ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
                 isActive
-                  ? 'bg-spotify-green/10 text-spotify-green border-spotify-green/30'
-                  : 'bg-spotify-gray/40 text-spotify-silver border-spotify-gray/60'
+                  ? 'bg-accent-soft text-accent-ink border-accent/40'
+                  : 'bg-surface-sunken/60 text-ink-muted border-line'
               }`}
             >
               {isActive ? (

@@ -5,7 +5,7 @@ import ApprovalCard from './ApprovalCard';
 const CARD_GAP = 8; // space-y-2
 const DEFAULT_PAGE_SIZE = 4;
 const PAGE_BUTTON =
-  'rounded border border-spotify-line/30 px-2 py-1 hover:border-spotify-line disabled:cursor-not-allowed disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green';
+  'rounded border border-line px-2 py-1 hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 interface ApprovalColumnProps {
   title: string;
@@ -46,19 +46,19 @@ export default function ApprovalColumn({
   return (
     <section
       aria-labelledby={titleId}
-      className="flex min-h-0 min-w-[min(340px,100%)] flex-1 flex-col rounded-xl bg-spotify-darkgray/50 p-5"
+      className="flex min-h-0 min-w-[min(340px,100%)] flex-1 flex-col rounded-lg bg-surface p-5"
     >
       <h2
         ref={headingRef}
         tabIndex={headingRef && -1}
-        className="mb-3 rounded text-sm font-semibold text-spotify-white focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+        className="mb-3 rounded text-sm font-semibold text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <span id={titleId}>{title}</span>{' '}
-        <span className="ml-1 text-xs font-normal text-spotify-lightgray">({approvals.length})</span>
+        <span className="ml-1 text-xs font-normal text-ink-subtle">({approvals.length})</span>
       </h2>
       <div ref={cardsRef} className="min-h-0 flex-1 overflow-y-auto">
         {approvals.length === 0 ? (
-          <p className="py-4 text-center text-xs text-spotify-lightgray">{empty}</p>
+          <p className="py-4 text-center text-xs text-ink-subtle">{empty}</p>
         ) : (
           <ul className="space-y-2">
             {approvals.slice(start, start + pageSize).map((a) => (
@@ -68,7 +68,7 @@ export default function ApprovalColumn({
         )}
       </div>
       {pages > 1 && (
-        <div className="mt-3 flex shrink-0 items-center justify-between text-xs text-spotify-lightgray">
+        <div className="mt-3 flex shrink-0 items-center justify-between text-xs text-ink-subtle">
           <button
             type="button"
             aria-label={`Previous page of ${title}`}

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { ChevronDown } from 'lucide-react';
+import Pop from '../shared/Pop';
 
 interface MultiSelectDropdownProps {
   label: string;
@@ -34,9 +35,7 @@ export default function MultiSelectDropdown({ label, options, selected, onChange
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-spotify-gray rounded-lg
-          bg-white hover:bg-spotify-darkgray text-spotify-silver transition-colors w-full md:min-w-[120px] justify-between
-          focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+        className="btn btn-secondary btn-sm w-full md:min-w-[120px] justify-between"
       >
         <span className="truncate">
           {selected.length === 0
@@ -47,35 +46,34 @@ export default function MultiSelectDropdown({ label, options, selected, onChange
       </button>
 
       {open && (
-        <div className="absolute z-50 mt-1 w-56 bg-white border border-spotify-gray rounded-lg shadow-lg max-h-60 overflow-y-auto">
+        <Pop className="menu absolute mt-1 max-h-60 w-56 origin-top overflow-y-auto">
           {selected.length > 0 && (
             <button
               type="button"
               onClick={() => onChange([])}
-              className="w-full px-3 py-2 text-left text-xs font-medium text-spotify-green hover:bg-spotify-darkgray
-                focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-spotify-green"
+              className="menu-item font-medium text-accent-ink"
             >
               Clear
             </button>
           )}
           {options.length === 0 && (
-            <div className="px-3 py-2 text-xs text-spotify-lightgray">No options</div>
+            <div className="px-3 py-2 text-xs text-ink-subtle">No options</div>
           )}
           {options.map((opt) => (
             <label
               key={opt}
-              className="flex min-h-[44px] md:min-h-0 items-center gap-2 px-3 py-2 text-xs text-spotify-white hover:bg-spotify-darkgray cursor-pointer"
+              className="menu-item min-h-[44px] cursor-pointer md:min-h-0"
             >
               <input
                 type="checkbox"
                 checked={selected.includes(opt)}
                 onChange={() => toggle(opt)}
-                className="rounded border-spotify-gray text-spotify-green focus:ring-spotify-green accent-spotify-green"
+                className="accent-accent"
               />
               <span className="truncate">{opt}</span>
             </label>
           ))}
-        </div>
+        </Pop>
       )}
     </div>
   );

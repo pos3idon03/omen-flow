@@ -43,7 +43,7 @@ export default function OAuthFields({ value, onChange, hasSavedSecret }: Props) 
           aria-describedby="oauth-client-hint"
           autoComplete="off"
         />
-        <p id="oauth-client-hint" className="text-xs text-spotify-silver">
+        <p id="oauth-client-hint" className="text-xs text-ink-muted">
           Leave Client ID empty if the server registers clients itself.
         </p>
       </div>
@@ -63,18 +63,18 @@ export default function OAuthFields({ value, onChange, hasSavedSecret }: Props) 
         autoComplete="off"
       />
       <div className="space-y-3">
-        <p className="text-sm text-spotify-silver">Enter both redirect addresses at the provider.</p>
+        <p className="text-sm text-ink-muted">Enter both redirect addresses at the provider.</p>
         {uris ? (
           <>
             <CopyField label="Redirect address for the builder" value={uris.builder} />
             <CopyField label="Redirect address for the chat" value={uris.chat} />
           </>
         ) : error ? (
-          <p role="alert" className="text-sm text-spotify-red break-words">
+          <p role="alert" className="text-sm text-danger break-words">
             The redirect addresses could not be loaded: {error}. Close and open this form to try again.
           </p>
         ) : (
-          <p role="status" className="flex items-center gap-2 text-sm text-spotify-silver">
+          <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
             <Loader2 size={14} className="animate-spin" aria-hidden /> Loading the redirect addresses...
           </p>
         )}

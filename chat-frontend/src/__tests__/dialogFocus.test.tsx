@@ -73,41 +73,54 @@ describe('a dialog holds the keyboard', () => {
       return { user, onClose };
     };
 
-    it('Escape asks first, and a no keeps the dialog', async () => {
-      const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const question = () => screen.findByRole('dialog', { name: 'Close without saving?' });
+
+    it('Escape asks first, and a no keeps the dialog and its focus', async () => {
       const { user, onClose } = await open();
+      await user.click(screen.getByLabelText('First'));
       await user.keyboard('{Escape}');
-      expect(ask).toHaveBeenCalledTimes(1);
+      await question();
+      await user.click(screen.getByRole('button', { name: 'Keep editing' }));
       expect(onClose).not.toHaveBeenCalled();
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+      expect(screen.getByLabelText('First')).toHaveFocus();
     });
 
     it('Escape asks first, and a yes closes it', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
       const { user, onClose } = await open();
       await user.keyboard('{Escape}');
+      await question();
+      await user.click(screen.getByRole('button', { name: 'Close without saving' }));
       expect(onClose).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('a second Escape answers the question with no', async () => {
+      const { user, onClose } = await open();
+      await user.keyboard('{Escape}');
+      await question();
+      await user.keyboard('{Escape}');
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
     });
 
     it('a click outside asks in the same way', async () => {
-      const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
       const { user, onClose } = await open();
       await user.click(screen.getByRole('dialog').parentElement!);
-      expect(ask).toHaveBeenCalledTimes(1);
+      await question();
+      await user.click(screen.getByRole('button', { name: 'Keep editing' }));
       expect(onClose).not.toHaveBeenCalled();
     });
 
     it('the Close button closes at once', async () => {
-      const ask = vi.spyOn(window, 'confirm');
       const { user, onClose } = await open();
       await user.click(screen.getByRole('button', { name: 'Close' }));
-      expect(ask).not.toHaveBeenCalled();
       expect(onClose).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });
 
   it('without anything typed Escape and a click outside close without asking', async () => {
-    const ask = vi.spyOn(window, 'confirm');
     const user = userEvent.setup();
     const onClose = vi.fn();
     render(<Page onClose={onClose} />);
@@ -115,7 +128,6 @@ describe('a dialog holds the keyboard', () => {
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Open' }));
     await user.click(screen.getByRole('dialog').parentElement!);
-    expect(ask).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 

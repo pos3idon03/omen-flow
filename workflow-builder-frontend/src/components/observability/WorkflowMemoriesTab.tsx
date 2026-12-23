@@ -12,6 +12,7 @@ import {
   createWorkflowMemory,
 } from '../../api/workflows';
 import type { WorkflowMemory } from '../../types/memory';
+import { askFirst } from '../shared/askFirst';
 
 const MEMORY_TYPES = ['lesson', 'tool_pattern', 'plan_outcome', 'domain_insight'] as const;
 const CONSOLIDATION_THRESHOLD = 50;
@@ -24,20 +25,20 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 const TYPE_COLORS: Record<string, string> = {
-  lesson: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
-  tool_pattern: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
-  plan_outcome: 'bg-green-500/20 text-green-400 border-green-500/30',
-  domain_insight: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
+  lesson: 'bg-info-soft text-info border-info/40',
+  tool_pattern: 'bg-accent-soft text-accent-ink border-accent/40',
+  plan_outcome: 'bg-success-soft text-success border-success/40',
+  domain_insight: 'bg-warning-soft text-warning border-warning/40',
 };
 
 const SCOPE_COLORS: Record<string, string> = {
-  workflow: 'bg-spotify-gray text-spotify-silver',
-  org: 'bg-spotify-green/20 text-spotify-green',
+  workflow: 'bg-surface-sunken text-ink-muted',
+  org: 'bg-accent-soft text-accent-ink',
 };
 
 const SOURCE_COLORS: Record<string, string> = {
-  auto: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30',
-  human: 'bg-rose-500/20 text-rose-400 border-rose-500/30',
+  auto: 'bg-info-soft text-info border-info/40',
+  human: 'bg-danger-soft text-danger border-danger/40',
 };
 
 interface Props {
@@ -94,7 +95,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
   }, [fetchMemories]);
 
   const handleDelete = async (memoryId: string) => {
-    if (!window.confirm('Delete this memory? This cannot be undone.')) return;
+    if (!await askFirst({ title: 'Delete this memory?', text: 'This cannot be undone.', action: 'Delete', danger: true })) return;
     try {
       await deleteWorkflowMemory(workflowId, memoryId);
       setMemories((prev) => prev.filter((m) => m.id !== memoryId));
@@ -175,7 +176,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Loader2 className="animate-spin text-spotify-green" size={32} />
+        <Loader2 className="animate-spin text-accent-ink" size={32} />
       </div>
     );
   }
@@ -185,21 +186,21 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Brain size={18} className="text-spotify-green" />
-          <span className="text-sm font-semibold text-spotify-white">
+          <Brain size={18} className="text-accent-ink" />
+          <span className="text-sm font-semibold text-ink">
             Workflow Memories
           </span>
           <span
             className={`text-xs px-2 py-0.5 rounded-full font-medium ${
               memories.length >= CONSOLIDATION_THRESHOLD
-                ? 'bg-yellow-500/20 text-yellow-400'
-                : 'bg-spotify-gray text-spotify-silver'
+                ? 'bg-warning-soft text-warning'
+                : 'bg-surface-sunken text-ink-muted'
             }`}
           >
             {memories.length}
           </span>
           {memories.length >= CONSOLIDATION_THRESHOLD && (
-            <span className="text-[10px] text-yellow-400">
+            <span className="text-xs text-warning">
               Approaching consolidation threshold
             </span>
           )}
@@ -210,7 +211,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
             onClick={() =>
               setCreateModal({ open: true, content: '', memoryType: 'lesson', scope: 'workflow', pinned: true })
             }
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-spotify-green text-spotify-black text-xs font-semibold hover:bg-spotify-green/90 transition-colors"
+            className="btn btn-primary btn-sm"
           >
             <Plus size={14} />
             Add Memory
@@ -223,10 +224,10 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
         <button
           type="button"
           onClick={() => setActiveFilter(null)}
-          className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+          className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
             activeFilter === null
-              ? 'bg-spotify-green text-spotify-black'
-              : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white'
+              ? 'bg-accent-soft text-accent-ink'
+              : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
           }`}
         >
           All
@@ -236,10 +237,10 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
             key={type}
             type="button"
             onClick={() => setActiveFilter(activeFilter === type ? null : type)}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
               activeFilter === type
-                ? 'bg-spotify-green text-spotify-black'
-                : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white'
+                ? 'bg-accent-soft text-accent-ink'
+                : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
             }`}
           >
             {TYPE_LABELS[type]}
@@ -250,8 +251,8 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
       {/* Empty state */}
       {sortedItems.length === 0 && (
         <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
-          <Brain size={40} className="text-spotify-gray" />
-          <p className="text-spotify-silver text-sm">
+          <Brain size={40} className="text-line-strong" />
+          <p className="text-ink-muted text-sm">
             {activeFilter
               ? `No ${TYPE_LABELS[activeFilter]?.toLowerCase()} memories found.`
               : 'No memories yet. This workflow will start learning from its runs.'}
@@ -264,7 +265,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
         <div className="overflow-x-auto">
           <table className="table-cards w-full text-sm text-left">
             <thead>
-              <tr className="border-b border-spotify-gray text-spotify-lightgray text-[10px] uppercase tracking-wider">
+              <tr className="border-b border-line text-ink-subtle text-xs">
                 <th className="py-3 px-3 w-8"></th>
                 <SortableHeader
                   label="Type"
@@ -298,8 +299,8 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
               {sortedItems.map((memory) => (
                 <tr
                   key={memory.id}
-                  className={`border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors ${
-                    memory.pinned ? 'bg-spotify-green/5' : ''
+                  className={`border-b border-line hover:bg-surface-sunken/60 transition-colors ${
+                    memory.pinned ? 'bg-accent-soft' : ''
                   }`}
                 >
                   {/* Pin indicator */}
@@ -308,10 +309,10 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                       type="button"
                       onClick={() => handleTogglePin(memory)}
                       disabled={!canBuild}
-                      className={`p-1 rounded transition-colors ${
+                      className={`p-1 rounded-md transition-colors ${
                         memory.pinned
-                          ? 'text-spotify-green hover:text-spotify-green/70'
-                          : 'text-spotify-lightgray hover:text-spotify-silver'
+                          ? 'text-accent-ink hover:text-accent-ink'
+                          : 'text-ink-subtle hover:text-ink-muted'
                       }`}
                       title={memory.pinned ? 'Unpin memory' : 'Pin memory (always injected)'}
                     >
@@ -320,20 +321,20 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                   </td>
                   <td className="py-3 px-4">
                     <span
-                      className={`inline-block text-[10px] px-2 py-0.5 rounded border font-medium whitespace-nowrap ${
-                        TYPE_COLORS[memory.memory_type] ?? 'bg-spotify-gray text-spotify-silver'
+                      className={`inline-block text-xs px-2 py-0.5 rounded border font-medium whitespace-nowrap ${
+                        TYPE_COLORS[memory.memory_type] ?? 'bg-surface-sunken text-ink-muted'
                       }`}
                     >
                       {TYPE_LABELS[memory.memory_type] ?? memory.memory_type}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-silver max-w-md">
+                  <td className="py-3 px-4 text-xs text-ink-muted max-w-md">
                     <p className="line-clamp-3">{memory.content}</p>
                   </td>
                   <td className="py-3 px-4">
                     <span
-                      className={`inline-block text-[10px] px-2 py-0.5 rounded font-medium ${
-                        SCOPE_COLORS[memory.scope] ?? 'bg-spotify-gray text-spotify-silver'
+                      className={`inline-block text-xs px-2 py-0.5 rounded font-medium ${
+                        SCOPE_COLORS[memory.scope] ?? 'bg-surface-sunken text-ink-muted'
                       }`}
                     >
                       {memory.scope}
@@ -341,22 +342,22 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                   </td>
                   <td className="py-3 px-4">
                     <span
-                      className={`inline-block text-[10px] px-2 py-0.5 rounded border font-medium ${
-                        SOURCE_COLORS[memory.source] ?? 'bg-spotify-gray text-spotify-silver'
+                      className={`inline-block text-xs px-2 py-0.5 rounded border font-medium ${
+                        SOURCE_COLORS[memory.source] ?? 'bg-surface-sunken text-ink-muted'
                       }`}
                     >
                       {memory.source === 'human' ? 'Human' : 'Auto'}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-silver text-center">
+                  <td className="py-3 px-4 text-xs text-ink-muted text-center">
                     {memory.access_count}
                   </td>
-                  <td className="py-3 px-4 text-[10px] text-spotify-lightgray font-mono">
+                  <td className="py-3 px-4 text-xs text-ink-subtle font-mono">
                     {memory.source_thread_id
                       ? memory.source_thread_id.slice(0, 8) + '...'
                       : '-'}
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-lightgray whitespace-nowrap">
+                  <td className="py-3 px-4 text-xs text-ink-subtle whitespace-nowrap">
                     {new Date(memory.created_at).toLocaleDateString('en-US', {
                       month: 'short',
                       day: 'numeric',
@@ -369,7 +370,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                         <button
                           type="button"
                           onClick={() => openEditModal(memory)}
-                          className="p-1.5 rounded text-spotify-lightgray hover:text-spotify-green hover:bg-spotify-green/10 transition-colors"
+                          className="p-1.5 rounded-md text-ink-subtle hover:text-accent-ink hover:bg-accent-soft transition-colors"
                           title="Edit memory"
                         >
                           <Pencil size={14} />
@@ -377,7 +378,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                         <button
                           type="button"
                           onClick={() => handleDelete(memory.id)}
-                          className="p-1.5 rounded text-spotify-lightgray hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                          className="p-1.5 rounded-md text-ink-subtle hover:text-danger hover:bg-danger-soft transition-colors"
                           title="Delete memory"
                         >
                           <Trash2 size={14} />
@@ -404,7 +405,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
 
             <div className="space-y-3">
               <div>
-                <label className="block text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1">
+                <label className="block text-xs text-ink-subtle mb-1">
                   Type
                 </label>
                 <select
@@ -415,7 +416,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                       memoryType: e.target.value as WorkflowMemory['memory_type'],
                     }))
                   }
-                  className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none"
+                  className="w-full bg-surface text-ink text-sm rounded-md px-3 py-2 border border-line-strong focus:border-focus outline-none"
                 >
                   {MEMORY_TYPES.map((t) => (
                     <option key={t} value={t}>
@@ -425,7 +426,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                 </select>
               </div>
               <div>
-                <label className="block text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1">
+                <label className="block text-xs text-ink-subtle mb-1">
                   Content
                 </label>
                 <textarea
@@ -435,9 +436,9 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                   }
                   maxLength={500}
                   rows={4}
-                  className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none resize-none"
+                  className="w-full bg-surface text-ink text-sm rounded-md px-3 py-2 border border-line-strong focus:border-focus outline-none resize-none"
                 />
-                <p className="text-[10px] text-spotify-lightgray mt-1 text-right">
+                <p className="text-xs text-ink-subtle mt-1 text-right">
                   {editModal.content.length}/500
                 </p>
               </div>
@@ -447,7 +448,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
               <button
                 type="button"
                 onClick={() => setEditModal({ open: false, memory: null, content: '', memoryType: 'lesson' })}
-                className="px-4 py-2 text-xs text-spotify-silver hover:text-spotify-white transition-colors"
+                className="px-4 py-2 text-xs text-ink-muted hover:text-ink transition-colors"
               >
                 Cancel
               </button>
@@ -455,7 +456,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                 type="button"
                 onClick={handleEditSave}
                 disabled={saving || !editModal.content.trim()}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-spotify-green text-spotify-black text-xs font-semibold hover:bg-spotify-green/90 transition-colors disabled:opacity-50"
+                className="btn btn-primary btn-md"
               >
                 {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
                 Save
@@ -477,7 +478,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
 
             <div className="space-y-3">
               <div>
-                <label className="block text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1">
+                <label className="block text-xs text-ink-subtle mb-1">
                   Type
                 </label>
                 <select
@@ -488,7 +489,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                       memoryType: e.target.value as WorkflowMemory['memory_type'],
                     }))
                   }
-                  className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none"
+                  className="w-full bg-surface text-ink text-sm rounded-md px-3 py-2 border border-line-strong focus:border-focus outline-none"
                 >
                   {MEMORY_TYPES.map((t) => (
                     <option key={t} value={t}>
@@ -498,7 +499,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                 </select>
               </div>
               <div>
-                <label className="block text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1">
+                <label className="block text-xs text-ink-subtle mb-1">
                   Content
                 </label>
                 <textarea
@@ -509,15 +510,15 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                   placeholder="Describe the knowledge or correction this workflow should always remember..."
                   maxLength={500}
                   rows={4}
-                  className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none resize-none placeholder:text-spotify-lightgray"
+                  className="w-full bg-surface text-ink text-sm rounded-md px-3 py-2 border border-line-strong focus:border-focus outline-none resize-none placeholder:text-ink-subtle"
                 />
-                <p className="text-[10px] text-spotify-lightgray mt-1 text-right">
+                <p className="text-xs text-ink-subtle mt-1 text-right">
                   {createModal.content.length}/500
                 </p>
               </div>
               <div className="flex items-center gap-4">
                 <div className="flex-1">
-                  <label className="block text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1">
+                  <label className="block text-xs text-ink-subtle mb-1">
                     Scope
                   </label>
                   <select
@@ -528,7 +529,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                         scope: e.target.value as 'workflow' | 'org',
                       }))
                     }
-                    className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none"
+                    className="w-full bg-surface text-ink text-sm rounded-md px-3 py-2 border border-line-strong focus:border-focus outline-none"
                   >
                     <option value="workflow">Workflow</option>
                     <option value="org">Organization</option>
@@ -544,9 +545,9 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                       }
                       className="sr-only peer"
                     />
-                    <div className="w-9 h-5 bg-spotify-gray rounded-full peer peer-checked:bg-spotify-green transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full" />
+                    <div className="w-9 h-5 bg-surface-sunken rounded-full peer peer-checked:bg-accent transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-surface after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full" />
                   </label>
-                  <span className="text-xs text-spotify-silver">Pinned</span>
+                  <span className="text-xs text-ink-muted">Pinned</span>
                 </div>
               </div>
             </div>
@@ -555,7 +556,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
               <button
                 type="button"
                 onClick={() => setCreateModal({ open: false, content: '', memoryType: 'lesson', scope: 'workflow', pinned: true })}
-                className="px-4 py-2 text-xs text-spotify-silver hover:text-spotify-white transition-colors"
+                className="px-4 py-2 text-xs text-ink-muted hover:text-ink transition-colors"
               >
                 Cancel
               </button>
@@ -563,7 +564,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                 type="button"
                 onClick={handleCreateSave}
                 disabled={saving || !createModal.content.trim()}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-spotify-green text-spotify-black text-xs font-semibold hover:bg-spotify-green/90 transition-colors disabled:opacity-50"
+                className="btn btn-primary btn-md"
               >
                 {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
                 Create

@@ -43,6 +43,7 @@ import {
   Newspaper,
   Search,
 } from 'lucide-react';
+import Pop from './Pop';
 
 export interface IconEntry {
   name: string;
@@ -172,16 +173,14 @@ export default function IconPicker({ value, color, onChange, label }: IconPicker
   return (
     <div ref={ref} className="relative">
       {label && (
-        <label className="block text-sm font-medium text-spotify-silver mb-1.5">
+        <label className="block text-sm font-medium text-ink-muted mb-1.5">
           {label}
         </label>
       )}
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex items-center gap-3 w-full px-3 py-2 rounded-md bg-spotify-darkgray
-          border border-spotify-gray text-spotify-white text-sm
-          hover:border-spotify-green/50 transition-colors"
+        className="btn btn-secondary btn-md w-full"
       >
         <div className={`w-9 h-9 rounded-full ${color} flex items-center justify-center shrink-0`}>
           <SelectedIcon size={18} className="text-white" />
@@ -189,29 +188,26 @@ export default function IconPicker({ value, color, onChange, label }: IconPicker
         <span className="flex-1 text-left">
           {ICON_MAP.get(value)?.label ?? value}
         </span>
-        <Search size={14} className="text-spotify-lightgray" />
+        <Search size={14} className="text-ink-subtle" />
       </button>
 
       {open && (
-        <div className="absolute z-50 mt-1 w-full max-h-[28rem] overflow-y-auto rounded-lg
-          bg-spotify-darkgray border border-spotify-gray shadow-xl">
+        <Pop className="menu absolute mt-1 max-h-[28rem] w-full origin-top overflow-y-auto p-0">
           {/* Search */}
-          <div className="sticky top-0 bg-spotify-darkgray p-2 border-b border-spotify-gray z-10">
+          <div className="sticky top-0 bg-surface-raised p-2 border-b border-line z-10">
             <input
               type="text"
               placeholder="Search icons..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-md bg-spotify-black border border-spotify-gray
-                text-spotify-white text-sm placeholder:text-spotify-lightgray
-                focus:outline-none focus:border-spotify-green/50"
+              className="field w-full text-sm"
               autoFocus
             />
           </div>
 
           {/* Color palette */}
-          <div className="px-3 pt-3 pb-2 border-b border-spotify-gray">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-spotify-lightgray mb-2">
+          <div className="px-3 pt-3 pb-2 border-b border-line">
+            <p className="text-xs font-semibold text-ink-subtle mb-2">
               Color
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -223,8 +219,8 @@ export default function IconPicker({ value, color, onChange, label }: IconPicker
                   onClick={() => onChange(value, c.name)}
                   className={`w-7 h-7 rounded-full ${c.bg} transition-all duration-150 ${
                     color === c.name
-                      ? 'ring-2 ring-offset-1 ring-offset-spotify-darkgray ring-white scale-110'
-                      : 'hover:scale-110 opacity-80 hover:opacity-100'
+                      ? 'ring-2 ring-offset-1 ring-offset-surface-raised ring-ink'
+                      : 'hover:ring-2 hover:ring-line-strong'
                   }`}
                 />
               ))}
@@ -235,7 +231,7 @@ export default function IconPicker({ value, color, onChange, label }: IconPicker
           <div className="p-2">
             {[...grouped.entries()].map(([category, icons]) => (
               <div key={category} className="mb-3 last:mb-0">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-spotify-lightgray px-1 mb-1.5">
+                <p className="text-xs font-semibold text-ink-subtle px-1 mb-1.5">
                   {category}
                 </p>
                 <div className="grid grid-cols-5 gap-1">
@@ -254,8 +250,8 @@ export default function IconPicker({ value, color, onChange, label }: IconPicker
                         }}
                         className={`flex flex-col items-center gap-1 p-2 rounded-lg transition-all duration-150 ${
                           isSelected
-                            ? 'ring-2 ring-spotify-green bg-spotify-lavender scale-105'
-                            : 'hover:bg-spotify-gray/50 border border-transparent hover:scale-105'
+                            ? 'ring-2 ring-focus bg-accent-soft'
+                            : 'hover:bg-surface-sunken/50 border border-transparent hover:scale-105'
                         }`}
                       >
                         <div
@@ -263,8 +259,8 @@ export default function IconPicker({ value, color, onChange, label }: IconPicker
                         >
                           <Icon size={16} className="text-white" />
                         </div>
-                        <span className={`text-[9px] leading-tight truncate w-full text-center ${
-                          isSelected ? 'text-spotify-green font-medium' : 'text-spotify-silver'
+                        <span className={`text-xs leading-tight truncate w-full text-center ${
+                          isSelected ? 'text-accent-ink font-medium' : 'text-ink-muted'
                         }`}>
                           {entry.label}
                         </span>
@@ -276,12 +272,12 @@ export default function IconPicker({ value, color, onChange, label }: IconPicker
             ))}
 
             {filtered.length === 0 && (
-              <p className="text-sm text-spotify-lightgray text-center py-4">
+              <p className="text-sm text-ink-subtle text-center py-4">
                 No icons match your search
               </p>
             )}
           </div>
-        </div>
+        </Pop>
       )}
     </div>
   );

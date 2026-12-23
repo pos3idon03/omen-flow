@@ -35,17 +35,17 @@ function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex items-center gap-1 text-[10px] font-medium text-purple-400 hover:text-purple-300 transition-colors"
+        className="flex items-center gap-1 text-xs font-medium text-accent-ink hover:text-accent-ink transition-colors"
       >
         {expanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
         <Brain size={10} />
         Agent Reasoning {streaming && <Loader2 size={8} className="animate-spin ml-1" />}
       </button>
       {expanded && (
-        <div className="mt-1 pl-2 border-l-2 border-purple-500/40 space-y-1">
+        <div className="mt-1 pl-2 border-l-2 border-accent/40 space-y-1">
           {entries.map((entry, i) => (
             <div key={i}>
-              <p className="text-[11px] text-purple-300/80 whitespace-pre-wrap">{entry.content}</p>
+              <p className="text-xs text-accent-ink whitespace-pre-wrap">{entry.content}</p>
             </div>
           ))}
         </div>
@@ -154,17 +154,17 @@ export default function NodeTestPanel({
 
   return (
     <div className="flex flex-col gap-3 h-full">
-      <p className="text-xs text-spotify-lightgray">
+      <p className="text-xs text-ink-subtle">
         Send a test query to this agent and see its response. The agent runs in isolation with its saved config.
       </p>
 
       {/* Response area */}
       <div
         ref={responseRef}
-        className="flex-1 min-h-[48px] max-h-[240px] overflow-y-auto rounded-lg bg-spotify-gray/50 border border-spotify-gray p-3"
+        className="flex-1 min-h-[48px] max-h-[240px] overflow-y-auto rounded-lg bg-surface-sunken border border-line p-3"
       >
         {!response && !running && !error && (
-          <p className="text-sm text-spotify-lightgray italic">Response will appear here...</p>
+          <p className="text-sm text-ink-subtle italic">Response will appear here...</p>
         )}
 
         {thinking.length > 0 && (
@@ -184,16 +184,16 @@ export default function NodeTestPanel({
         )}
 
         {running && !response && thinking.length === 0 && (
-          <div className="flex items-center gap-2 text-sm text-purple-400">
+          <div className="flex items-center gap-2 text-sm text-accent-ink">
             <Loader2 size={14} className="animate-spin" />
             Reasoning...
           </div>
         )}
 
         {error && (
-          <div className="flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/20">
-            <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" />
-            <p className="text-xs text-red-400">{error}</p>
+          <div className="flex items-start gap-2 p-2 rounded-lg bg-danger-soft border border-danger/40">
+            <AlertCircle size={14} className="text-danger shrink-0 mt-0.5" />
+            <p className="text-xs text-danger">{error}</p>
           </div>
         )}
       </div>
@@ -204,13 +204,13 @@ export default function NodeTestPanel({
           {attachments.map((att) => (
             <span
               key={att.file_url}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] bg-spotify-gray text-spotify-silver border border-spotify-gray"
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-xs bg-surface-sunken text-ink-muted border border-line"
             >
               {fileTypeLabel(att)}: {att.original_name}
               <button
                 type="button"
                 onClick={() => removeAttachment(attachments.indexOf(att))}
-                className="hover:text-spotify-white"
+                className="hover:text-ink"
               >
                 <X size={10} />
               </button>
@@ -228,7 +228,7 @@ export default function NodeTestPanel({
             onKeyDown={handleKeyDown}
             placeholder="Type a test message..."
             rows={2}
-            className="spotify-input w-full resize-none pr-10 text-sm"
+            className="field w-full resize-none pr-10 text-sm"
             disabled={running}
           />
           <input
@@ -243,7 +243,7 @@ export default function NodeTestPanel({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={running || uploading}
-            className="absolute right-2 bottom-2 text-spotify-lightgray hover:text-spotify-white disabled:opacity-40 transition-colors"
+            className="absolute right-2 bottom-2 text-ink-subtle hover:text-ink disabled:opacity-40 transition-colors"
             title="Attach file"
           >
             {uploading ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}

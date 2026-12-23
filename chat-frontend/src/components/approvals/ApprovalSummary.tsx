@@ -20,10 +20,10 @@ interface SectionConfig {
 }
 
 const SECTIONS: SectionConfig[] = [
-  { key: 'toGive', title: 'To Give', emptyText: 'Nothing to approve', showActions: true, headerBg: 'bg-spotify-yellow/10', icon: Send },
-  { key: 'toReceive', title: 'To Receive', emptyText: 'No pending requests', showActions: false, headerBg: 'bg-spotify-yellow/10', icon: Inbox },
-  { key: 'approved', title: 'Approved', emptyText: 'No approved items', showActions: false, headerBg: 'bg-spotify-green/10', icon: CheckCircle2 },
-  { key: 'rejected', title: 'Rejected', emptyText: 'No rejected items', showActions: false, headerBg: 'bg-spotify-red/10', icon: XCircle },
+  { key: 'toGive', title: 'To Give', emptyText: 'Nothing to approve', showActions: true, headerBg: 'bg-warning-soft', icon: Send },
+  { key: 'toReceive', title: 'To Receive', emptyText: 'No pending requests', showActions: false, headerBg: 'bg-warning-soft', icon: Inbox },
+  { key: 'approved', title: 'Approved', emptyText: 'No approved items', showActions: false, headerBg: 'bg-success-soft', icon: CheckCircle2 },
+  { key: 'rejected', title: 'Rejected', emptyText: 'No rejected items', showActions: false, headerBg: 'bg-danger-soft', icon: XCircle },
 ];
 
 export default function ApprovalSummary() {
@@ -84,10 +84,10 @@ export default function ApprovalSummary() {
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-1 mb-4">
-        <h2 className="text-base font-bold text-spotify-white">Approvals</h2>
+        <h2 className="text-base font-semibold text-ink">Approvals</h2>
         <button
           onClick={() => navigate('/approvals')}
-          className="flex items-center gap-1 text-xs text-spotify-green hover:text-spotify-green-light transition-colors"
+          className="flex items-center gap-1 text-xs text-accent-ink hover:text-accent-ink transition-colors"
         >
           View all
           <ArrowRight size={14} />
@@ -104,8 +104,8 @@ export default function ApprovalSummary() {
               <button
                 type="button"
                 onClick={() => toggleSection(key)}
-                className={`w-full flex items-center gap-2 px-3 py-2.5 rounded-lg
-                  ${headerBg} hover:bg-spotify-gray/40 hover:shadow-md transition-all duration-150
+                className={`w-full flex items-center gap-2 px-3 py-2.5 rounded-md
+                  ${headerBg} hover:bg-surface-sunken/60 transition-colors duration-150
                   cursor-pointer select-none`}
                 aria-expanded={isOpen}
                 data-testid={`section-header-${key}`}
@@ -114,11 +114,11 @@ export default function ApprovalSummary() {
                   className="transition-transform duration-200 inline-flex"
                   style={{ transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)' }}
                 >
-                  <ChevronDown size={16} className="text-spotify-silver" />
+                  <ChevronDown size={16} className="text-ink-muted" />
                 </span>
-                <Icon size={14} className="text-spotify-silver shrink-0" />
-                <span className="text-sm font-semibold text-spotify-white">{title}</span>
-                <span className="ml-auto inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded-full text-[11px] font-semibold bg-spotify-gray text-spotify-white">
+                <Icon size={14} className="text-ink-muted shrink-0" />
+                <span className="text-sm font-semibold text-ink">{title}</span>
+                <span className="ml-auto inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded-full text-xs font-semibold bg-surface-sunken text-ink">
                   {items.length}
                 </span>
               </button>

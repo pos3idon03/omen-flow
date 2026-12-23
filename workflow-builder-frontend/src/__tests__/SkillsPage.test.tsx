@@ -9,6 +9,9 @@ import { useUIStore } from '../stores/uiStore';
 import { useToolStore } from '../stores/toolStore';
 import type { SkillResponse, SkillSummary } from '../types/skill';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 vi.mock('../api/skills');
 
@@ -46,7 +49,7 @@ beforeEach(() => {
   vi.mocked(api.listSkills).mockResolvedValue({ skills: [SEARCH, REPORT], total: 2 });
   useSkillStore.setState(useSkillStore.getInitialState(), true);
   useUIStore.setState({ toasts: [], addToast });
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  vi.mocked(askFirst).mockReset().mockResolvedValue(true);
   useToolStore.setState({
     tools: [{
       id: 't1', name: 'Excel', description: '', instructions: '', source_tool: 'excel_toolkit', url: '', transport: 'http',
@@ -214,7 +217,7 @@ describe('changing a skill', () => {
     const user = show();
     await screen.findByText('weekly-report');
     await user.click(screen.getAllByTitle('Delete skill')[1]);
-    expect(window.confirm).toHaveBeenCalled();
+    expect(askFirst).toHaveBeenCalled();
     expect(api.deleteSkill).toHaveBeenCalledWith('s2');
     await waitFor(() => expect(screen.queryByText('weekly-report')).not.toBeInTheDocument());
   });

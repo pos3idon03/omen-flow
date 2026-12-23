@@ -43,7 +43,7 @@ export default function OAuthConnection({ tool, onChanged }: { tool: ToolRespons
   }
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <span className="inline-flex items-center gap-1 text-xs text-spotify-green">
+      <span className="inline-flex items-center gap-1 text-xs text-accent-ink">
         <CheckCircle2 size={12} aria-hidden /> Connected
       </span>
       <Button size="sm" variant="ghost" onClick={disconnect} disabled={busy} aria-label={`Disconnect ${tool.name}`}>

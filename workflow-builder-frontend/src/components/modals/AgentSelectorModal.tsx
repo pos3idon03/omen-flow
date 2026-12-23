@@ -48,13 +48,13 @@ export default function AgentSelectorModal({
   return (
     <Modal open={open} onClose={onClose} title="Add Agent Node">
       <div className="flex flex-col gap-6 flex-1">
-        <p className="text-sm text-spotify-silver">
+        <p className="text-sm text-ink-muted">
           Choose an existing agent to pre-fill the node configuration, or create a new one from scratch.
         </p>
 
         {loading ? (
           <div className="flex items-center justify-center py-8">
-            <Loader2 className="animate-spin text-spotify-green" size={24} />
+            <Loader2 className="animate-spin text-accent-ink" size={24} />
           </div>
         ) : (
           <div className="flex items-end gap-3">
@@ -74,9 +74,9 @@ export default function AgentSelectorModal({
         )}
 
         {selectedAgent && (
-          <div className="rounded-lg border border-spotify-gray bg-spotify-black/30 p-4">
-            <p className="text-xs text-spotify-silver mb-1">Description</p>
-            <p className="text-sm text-spotify-white">
+          <div className="rounded-lg border border-line bg-canvas p-4">
+            <p className="text-xs text-ink-muted mb-1">Description</p>
+            <p className="text-sm text-ink">
               {selectedAgent.description || 'No description'}
             </p>
           </div>
@@ -84,7 +84,7 @@ export default function AgentSelectorModal({
 
         <div className="flex-1" />
 
-        <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray">
+        <div className="flex justify-end gap-3 pt-4 border-t border-line">
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>

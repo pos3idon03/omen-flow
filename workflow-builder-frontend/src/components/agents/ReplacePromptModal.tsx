@@ -11,7 +11,7 @@ export default function ReplacePromptModal({ open, onCancel, onReplace }: Replac
   return (
     <Modal open={open} onClose={onCancel} title="Replace the prompt?">
       <div className="space-y-4">
-        <p className="text-sm text-spotify-silver">
+        <p className="text-sm text-ink-muted">
           The Prompt tab already holds text of your own. This answer takes its place in the form. Nothing is saved yet.
         </p>
         <div className="flex justify-end gap-3 pt-2">

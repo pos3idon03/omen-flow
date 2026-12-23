@@ -32,7 +32,7 @@ export default function LLMVendorsTable({
     <div className="overflow-x-auto">
       <table className="table-cards w-full text-sm text-left">
         <thead>
-          <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+          <tr className="border-b border-line text-ink-subtle text-xs">
             <SortableHeader label="Vendor" sortKey="vendor_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Model" sortKey="model_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Input Cost / 1M Tokens" sortKey="input_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
@@ -45,18 +45,18 @@ export default function LLMVendorsTable({
           {vendors.map((vendor) => (
             <tr
               key={vendor.id}
-              className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
+              className="border-b border-line hover:bg-surface-sunken/60 transition-colors"
             >
-              <td className="py-3 px-4 text-spotify-white font-medium">
+              <td className="py-3 px-4 text-ink font-medium">
                 <span className="flex items-center gap-2">
                   <BrandIcon vendor={vendor.vendor_name} size={16} className="shrink-0 opacity-80" />
                   {vendor.vendor_name}
                 </span>
               </td>
-              <td className="py-3 px-4 text-spotify-silver">{vendor.model_name}</td>
-              <td className="py-3 px-4 text-spotify-silver">{formatCost(vendor.input_cost_per_million_tokens)}</td>
-              <td className="py-3 px-4 text-spotify-silver">{formatCost(vendor.output_cost_per_million_tokens)}</td>
-              <td className="py-3 px-4 text-spotify-silver">
+              <td className="py-3 px-4 text-ink-muted">{vendor.model_name}</td>
+              <td className="py-3 px-4 text-ink-muted">{formatCost(vendor.input_cost_per_million_tokens)}</td>
+              <td className="py-3 px-4 text-ink-muted">{formatCost(vendor.output_cost_per_million_tokens)}</td>
+              <td className="py-3 px-4 text-ink-muted">
                 {vendor.cached_input_cost_per_million_tokens == null
                   ? 'Same as input'
                   : formatCost(vendor.cached_input_cost_per_million_tokens)}
