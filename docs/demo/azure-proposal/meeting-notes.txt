@@ -1,0 +1,7 @@
+Meeting with Meridian Clinics, 18 December 2026
+
+They want a web app where patients book appointments in their 22 clinics. At peak, Monday morning, about 800 people use it at the same time.
+The database will have about 120 GB, scanned letters another 500 GB.
+It must keep running when a whole datacenter fails. Data has to stay in the EU, they asked for North Europe.
+Staff should sign in with the Microsoft accounts they already have.
+Budget: up to 1,500 EUR a month.
