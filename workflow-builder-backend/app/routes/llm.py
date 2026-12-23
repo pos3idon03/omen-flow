@@ -10,6 +10,7 @@ from app.dtos.llm_dto import (
     CreateLLMConfigRequest,
     UpdateLLMConfigRequest,
     LLMConfigResponse,
+    SampleImageResponse,
     TestLLMConnectionResponse,
 )
 from app.dtos.llm_compare_dto import LLMCompareRequest
@@ -17,6 +18,7 @@ from app.features.auth import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.features.decisions.decision_service import test_decision_connection
 from app.features.llm_compare.llm_compare_manager import stream_llm_compare
+from app.features.llm_vendor.model_info import check_type
 from app.features.llm_vendor.vendor_manager import _normalize_vendor_name
 from app.features.workflow.llm_provider import (
     check_model_address,
@@ -28,6 +30,7 @@ from app.features.workflow.llm_provider import (
     test_image_generation_connection,
     test_ocr_connection,
 )
+from app.features.workflow.media_checks import draw_sample, test_without_drawing
 from app.utils.errors import WorkflowBuilderError, LLMConfigNotFoundError
 from app.utils.llm_compat import adapter_for
 from app.utils.logger import get_logger
@@ -91,7 +94,7 @@ async def create_llm_config(request: CreateLLMConfigRequest):
     try:
         vendor_name = _normalize_vendor_name(request.vendor_name)
         model_name = _normalize_text(request.name)
-        await _ensure_catalog_pair_exists(vendor_name, model_name)
+        await check_type(await _entry_of(vendor_name, model_name), request.type.value)
 
         copied_key = await _resolve_copied_credentials(
             request.copy_credentials_from_config_id, vendor_name, request.base_url,
@@ -157,7 +160,11 @@ async def update_llm_config(config_id: str, request: UpdateLLMConfigRequest):
             _ensure_key_stays(existing, next_vendor_name, base_url, updates.get("api_key"))
             updates["api_key"] = (updates.get("api_key", existing.get("api_key")) or "").strip()
         check_model_key(updates["api_key"])
-        await _ensure_catalog_pair_exists(next_vendor_name, next_model_name)
+        entry = await _entry_of(next_vendor_name, next_model_name)
+        kind = updates.get("type") or existing.get("type") or "read_only"
+        # One saved before with another type stays usable, so only a change is checked.
+        if (next_vendor_name, next_model_name, kind) != tuple(existing.get(key) for key in ("vendor_name", "name", "type")):
+            await check_type(entry, kind)
 
         row = await llm_dal.update_llm_config(config_id, updates)
         if not row:
@@ -190,7 +197,9 @@ async def test_llm_connection(config_id: str):
             raise LLMConfigNotFoundError(config_id)
         llm_test_config = _row_to_llm_config(row)
         check_model_address(llm_test_config["model"], row.get("base_url"))
-        if row.get("type") == "decision" or adapter_for(row).answers_decisions:
+        if (checked := await test_without_drawing(row)) is not None:
+            result = checked
+        elif row.get("type") == "decision" or adapter_for(row).answers_decisions:
             result = await test_decision_connection(row)
         elif row.get("type") == "embedding":
             result = await test_embedding_connection(llm_test_config)
@@ -206,6 +215,18 @@ async def test_llm_connection(config_id: str):
             message=result["message"],
             latency_ms=result.get("latency_ms"),
         )
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/configs/{config_id}/sample", response_model=SampleImageResponse, dependencies=_builder)
+async def make_sample_image(config_id: str):
+    """Make one image with an image model, with its cheapest options. It is paid."""
+    try:
+        row = await llm_dal.get_llm_config(config_id)
+        if not row:
+            raise LLMConfigNotFoundError(config_id)
+        return await draw_sample(row)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
@@ -259,13 +280,15 @@ def _row_to_llm_config(row: dict) -> dict:
     return config
 
 
-async def _ensure_catalog_pair_exists(vendor_name: str, model_name: str) -> None:
+async def _entry_of(vendor_name: str, model_name: str) -> dict:
+    """The entry of this model in the LLM vendors. Refused without one."""
     existing_vendor = await llm_vendor_dal.get_llm_vendor_by_name(vendor_name, model_name)
     if not existing_vendor:
         raise WorkflowBuilderError(
             f"LLM vendor/model '{vendor_name} / {model_name}' was not found in LLM Vendors",
             status_code=400,
         )
+    return existing_vendor
 
 
 def _normalize_text(value: str) -> str:

@@ -1,10 +1,12 @@
-import type { LLMConfigResponse } from '../types/llm';
+import type { LLMConfigResponse, LLMType } from '../types/llm';
 import type { InlineLLMConfig } from '../types/node';
 
 interface Model {
   vendor: string;
   name: string;
   address?: string | null;
+  /** Known only for a saved configuration. */
+  type?: LLMType;
 }
 
 /** Whether a model was chosen. Without one the server uses the primary LLM of the system. */
@@ -23,6 +25,6 @@ export function modelOf(
   if (!hasModel(config)) return 'default';
   if (!config.config_id) return { vendor: config.llm?.vendor_name, name: config.llm?.name, address: config.base_url };
   const saved = configs.find((c) => c.id === config.config_id);
-  if (saved) return { vendor: saved.vendor_name, name: saved.name, address: saved.base_url };
+  if (saved) return { vendor: saved.vendor_name, name: saved.name, address: saved.base_url, type: saved.type };
   return loaded ? 'missing' : null;
 }

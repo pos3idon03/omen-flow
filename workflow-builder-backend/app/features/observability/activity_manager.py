@@ -154,6 +154,7 @@ async def extract_usage_details(message: Any, vendor_name: str, configured_model
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_prompt_tokens,
             charge=pricing_manager.charge_of(vendor_name, response_metadata),
+            images=len((getattr(message, "additional_kwargs", None) or {}).get("images") or []),
         )
     except Exception as exc:
         logger.warning("Price of a model call not found out: %s", type(exc).__name__)

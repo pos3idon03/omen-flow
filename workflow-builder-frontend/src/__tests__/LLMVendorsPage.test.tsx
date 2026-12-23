@@ -11,7 +11,7 @@ import { askFirst } from '../components/shared/askFirst';
 vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 vi.mock('../api/llmVendors', () => ({
-  getLLMVendorPrice: () => Promise.resolve({ input_cost_per_million_tokens: null, output_cost_per_million_tokens: null }),
+  getModelInfo: () => Promise.resolve({ found: null, input_cost_per_million_tokens: null, output_cost_per_million_tokens: null, options: [], prices: [] }),
 }));
 
 const mockFetchVendors = vi.fn().mockResolvedValue(undefined);
@@ -24,6 +24,8 @@ const MOCK_VENDOR = {
   id: 'vendor-1',
   vendor_name: 'openai',
   model_name: 'gpt-4o',
+  modality: 'chat' as const,
+  allowed_types: [],
   input_cost_per_million_tokens: 2.5,
   output_cost_per_million_tokens: 10,
   created_at: null,
@@ -90,6 +92,7 @@ describe('LLMVendorsPage', () => {
       expect(mockCreateVendor).toHaveBeenCalledWith({
         vendor_name: 'anthropic',
         model_name: 'claude-3-5-sonnet',
+        modality: 'chat',
         input_cost_per_million_tokens: 3,
         output_cost_per_million_tokens: 15,
         cached_input_cost_per_million_tokens: null,
@@ -112,6 +115,7 @@ describe('LLMVendorsPage', () => {
       expect(mockUpdateVendor).toHaveBeenCalledWith('vendor-1', {
         vendor_name: 'openai',
         model_name: 'gpt-4.1',
+        modality: 'chat',
         input_cost_per_million_tokens: 2.5,
         output_cost_per_million_tokens: 10,
         cached_input_cost_per_million_tokens: null,
@@ -138,6 +142,7 @@ describe('LLMVendorsPage', () => {
       expect(mockCreateVendor).toHaveBeenCalledWith({
         vendor_name: 'openai',
         model_name: 'gpt-4o',
+        modality: 'chat',
         input_cost_per_million_tokens: 2.5,
         output_cost_per_million_tokens: 10,
         cached_input_cost_per_million_tokens: null,
@@ -153,6 +158,8 @@ describe('LLMVendorsPage', () => {
           id: 'vendor-legacy',
           vendor_name: 'google',
           model_name: 'legacy-model',
+          modality: 'chat' as const,
+          allowed_types: [],
           input_cost_per_million_tokens: 1,
           output_cost_per_million_tokens: 2,
         },

@@ -18,7 +18,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-NON_CHAT_TYPES = frozenset({"embedding", "image_generation", "ocr", "audio", "decision"})
+NON_CHAT_TYPES = frozenset({"embedding", "image_generation", "ocr", "audio", "decision", "video"})
 
 
 def _is_chat_compatible(row: dict[str, Any]) -> bool:

@@ -18,9 +18,10 @@ from app.dal import llm_dal, prompt_dal
 from app.features.approvals.without_reviewer import why_not_run
 from app.features.claims.corrections import made_whole
 from app.features.workflow.human_message import image_block
+from app.features.llm_vendor.model_info import media_kind
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.models.prompt import Prompt
-from app.utils.errors import LLMConfigNotFoundError
+from app.utils.errors import LLMConfigNotFoundError, WorkflowBuilderError
 from app.utils.llm_compat import adapter_for, has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.model_calls import calls_outside_runs, stream_counted_as
@@ -201,6 +202,11 @@ async def stream_llm_compare(
         row = await llm_dal.get_llm_config(llm_config_id)
         if not row:
             raise LLMConfigNotFoundError(llm_config_id)
+
+        if makes := await media_kind(row):
+            raise WorkflowBuilderError(
+                f"'{row['name']}' makes {makes}s, so it cannot be compared here. Please choose a chat model.", status_code=422,
+            )
 
         effective_prompt = await _resolve_system_prompt(system_prompt, prompt_id)
 

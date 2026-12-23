@@ -15,6 +15,7 @@ import ThemeToggle from '../components/shared/ThemeToggle';
 import AccountSecurity from '../components/settings/AccountSecurity';
 import { Loader2, Save, Zap, Info, Upload, Trash2, Download, FileText, Star } from 'lucide-react';
 import * as llmApi from '../api/llm';
+import { isChatType } from '../types/llm';
 
 const SOUL_SECTIONS = [
   {
@@ -140,12 +141,10 @@ export default function SettingsPage() {
     }
   }, [settings]);
 
-  const NON_CHAT_TYPES = new Set(['embedding', 'image_generation', 'ocr', 'audio', 'decision']);
-
   const llmOptions = [
     { value: NONE_VALUE, label: '— Not configured —' },
     ...llmConfigs
-      .filter((c) => !NON_CHAT_TYPES.has(c.type))
+      .filter((c) => isChatType(c.type))
       .map((c) => ({
         value: c.id,
         label: (() => {
@@ -194,7 +193,7 @@ export default function SettingsPage() {
   const decisionOptions = [
     { value: NONE_VALUE, label: '— Not configured —' },
     ...llmConfigs
-      .filter((c) => c.type === 'decision' || !NON_CHAT_TYPES.has(c.type))
+      .filter((c) => c.type === 'decision' || isChatType(c.type))
       .map((c) => ({ value: c.id, label: `${c.vendor_name}/${c.name} (${c.type})` })),
   ];
 

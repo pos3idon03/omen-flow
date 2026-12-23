@@ -5,6 +5,7 @@ import Select from '../shared/Select';
 import Button from '../shared/Button';
 import SlackSetup from '../channels/SlackSetup';
 import { useChannelStore } from '../../stores/channelStore';
+import { isChatType } from '../../types/llm';
 import { useLLMStore } from '../../stores/llmStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { TriggerChannel, ChannelType } from '../../types/channel';
@@ -228,7 +229,8 @@ export default function AddChannelModal({
               options={[
                 // The server keeps a stored model when none is sent, so it cannot be cleared.
                 ...(existingChannel?.llm_config_id ? [] : [{ value: '', label: 'Select LLM config...' }]),
-                ...llmConfigs.map((c) => ({
+                // A stored model that cannot chat stays in sight until it is replaced.
+                ...llmConfigs.filter((c) => isChatType(c.type) || c.id === llmConfigId).map((c) => ({
                   value: c.id,
                   label: `${c.vendor_name}/${c.name} (${c.type})`,
                 })),

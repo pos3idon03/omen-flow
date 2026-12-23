@@ -17,7 +17,7 @@ from app.features.evaluation.task_judge import validate_agent_task
 from app.features.workflow.live_status import tell
 from app.graph.nodes.node_utils import normalize_node_name, own_tool_results
 from app.graph.state import WorkflowState
-from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
+from app.utils.image_upload import MARKDOWN_IMAGE_RE, is_paid_already
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import judge_was_not_content, why_not_again
@@ -244,7 +244,7 @@ def _extract_original_query(messages: list) -> str:
 
 
 def _is_image_output(text: str) -> bool:
-    if NOT_STORED in (text or ""):  # another try would pay for the image again
+    if is_paid_already(text or ""):
         return True
     if not text or not MARKDOWN_IMAGE_RE.search(text):
         return False

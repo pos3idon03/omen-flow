@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import LLMVendorsPage from '../pages/LLMVendorsPage';
 import apiClient from '../api/client';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 import { asRole } from './asRole';
+import { CHAT_INFO, IMAGE_INFO, VIDEO_INFO } from './modelInfo';
 import { askFirst } from '../components/shared/askFirst';
 
 vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
@@ -18,12 +19,15 @@ const SAVED = {
   id: 'vendor-1',
   vendor_name: 'openai',
   model_name: 'gpt-4o',
+  modality: 'chat' as const,
+  allowed_types: CHAT_INFO.allowed_types,
   input_cost_per_million_tokens: 2,
   output_cost_per_million_tokens: 8,
 };
 
 const price = (input: number | null, output: number | null, cached: number | null = null) => ({
   data: {
+    ...CHAT_INFO,
     input_cost_per_million_tokens: input,
     output_cost_per_million_tokens: output,
     cached_input_cost_per_million_tokens: cached,
@@ -123,6 +127,7 @@ describe('the price in the LLM vendor form', () => {
       expect(createVendor).toHaveBeenCalledWith({
         vendor_name: 'openai',
         model_name: 'gpt-4-1',
+        modality: 'chat',
         input_cost_per_million_tokens: 7,
         output_cost_per_million_tokens: 9,
         cached_input_cost_per_million_tokens: null,
@@ -194,14 +199,15 @@ describe('the price in the LLM vendor form', () => {
     expect(inputCost()).toHaveValue(2.5);
     expect(outputCost()).toHaveValue(10);
     expect(get).toHaveBeenCalledTimes(1);
-    expect(get).toHaveBeenCalledWith('/llm/vendors/price', {
-      params: { vendor_name: 'openai', model_name: 'gpt-4o' },
+    expect(get).toHaveBeenCalledWith('/llm/vendors/model-info', {
+      params: { vendor_name: 'openai', modality: 'chat', model_name: 'gpt-4o' },
     });
 
     await user.click(screen.getByText('Create'));
     expect(createVendor).toHaveBeenCalledWith({
       vendor_name: 'openai',
       model_name: 'gpt-4o',
+      modality: 'chat',
       input_cost_per_million_tokens: 2.5,
       output_cost_per_million_tokens: 10,
       cached_input_cost_per_million_tokens: null,
@@ -292,6 +298,7 @@ describe('the price in the LLM vendor form', () => {
     expect(createVendor).toHaveBeenCalledWith({
       vendor_name: 'openai',
       model_name: 'gpt-4o-own',
+      modality: 'chat',
       input_cost_per_million_tokens: 0,
       output_cost_per_million_tokens: 0,
       cached_input_cost_per_million_tokens: null,
@@ -313,6 +320,7 @@ describe('the price in the LLM vendor form', () => {
     expect(createVendor).toHaveBeenCalledWith({
       vendor_name: 'openai',
       model_name: 'gpt-4o',
+      modality: 'chat',
       input_cost_per_million_tokens: 0.5,
       output_cost_per_million_tokens: 2,
       cached_input_cost_per_million_tokens: null,
@@ -405,6 +413,7 @@ describe('the price in the LLM vendor form', () => {
     expect(updateVendor).toHaveBeenCalledWith('vendor-1', {
       vendor_name: 'openai',
       model_name: 'gpt-4o-own',
+      modality: 'chat',
       input_cost_per_million_tokens: 2.5,
       output_cost_per_million_tokens: 10,
       cached_input_cost_per_million_tokens: null,
@@ -433,6 +442,7 @@ describe('the price in the LLM vendor form', () => {
     expect(createVendor).toHaveBeenCalledWith({
       vendor_name: 'openai',
       model_name: 'gpt-4o',
+      modality: 'chat',
       input_cost_per_million_tokens: 4,
       output_cost_per_million_tokens: 6,
       cached_input_cost_per_million_tokens: null,
@@ -522,6 +532,157 @@ describe('the price in the LLM vendor form', () => {
       expect(cachedCost()).toHaveValue(0);
       await user.click(screen.getByText('Update'));
       expect(updateVendor).toHaveBeenCalledWith('vendor-1', saved(0));
+    });
+  });
+
+  describe('of a model that is not a chat model', () => {
+    const modality = () => screen.getByLabelText('Modality');
+    const noTokenCosts = () => expect(screen.queryByLabelText(/1M Tokens/)).not.toBeInTheDocument();
+    const answers = (infos: Record<string, object>) => get.mockImplementation(async (_url, config) => ({
+      data: infos[config?.params.modality],
+    }));
+
+    async function openMedia(kind: string, model = 'maker/model') {
+      const user = userEvent.setup();
+      render(<MemoryRouter><LLMVendorsPage /></MemoryRouter>);
+      await user.click(screen.getByText('New Vendor'));
+      await user.selectOptions(modality(), kind);
+      await user.selectOptions(screen.getByLabelText('Vendor'), 'openrouter');
+      await user.type(screen.getByLabelText('Model'), model);
+      return user;
+    }
+
+    it('asks for the modality first', async () => {
+      const user = userEvent.setup();
+      render(<MemoryRouter><LLMVendorsPage /></MemoryRouter>);
+      await user.click(screen.getByText('New Vendor'));
+      expect(screen.getAllByRole('combobox')[0]).toBe(modality());
+      expect(modality()).toHaveValue('chat');
+    });
+
+    it('shows what an image costs and what it offers, and asks for no price', async () => {
+      answers({ image: IMAGE_INFO });
+      const user = await openMedia('image');
+      noTokenCosts();
+      const table = await screen.findByRole('table', { name: /Price per image/ }, { timeout: 2000 });
+      expect(within(table).getByRole('columnheader', { name: 'Quality: low' })).toBeInTheDocument();
+      expect(within(table).getByRole('row', { name: '2K $0.0225' })).toBeInTheDocument();
+      expect(screen.getByText('1K, 2K')).toBeInTheDocument();
+      expect(screen.getByText(/What OpenRouter charges is what gets recorded\./)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Price per/)).not.toBeInTheDocument();
+      expect(get).toHaveBeenLastCalledWith('/llm/vendors/model-info', {
+        params: { vendor_name: 'openrouter', modality: 'image', model_name: 'maker/model' },
+      });
+
+      await user.click(screen.getByText('Create'));
+      expect(createVendor).toHaveBeenCalledWith({
+        vendor_name: 'openrouter', model_name: 'maker/model', modality: 'image', price_per_unit: null,
+      });
+    });
+
+    it('shows the price of a video per second', async () => {
+      answers({ video: VIDEO_INFO });
+      await openMedia('video');
+      const table = await screen.findByRole('table', { name: /Price per second/ }, { timeout: 2000 });
+      expect(within(table).getByRole('row', { name: 'Sound: On $0.10' })).toBeInTheDocument();
+    });
+
+    it('lists the prices in the order of the options', async () => {
+      answers({ image: { ...IMAGE_INFO, prices: [...IMAGE_INFO.prices].reverse() } });
+      await openMedia('image');
+      const table = await screen.findByRole('table', { name: /Price per image/ }, { timeout: 2000 });
+      expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['1K', '2K']);
+    });
+
+    it.each([['image', 'Price per image'], ['video', 'Price per second']])('takes an optional price for an %s when none is known', async (kind, label) => {
+      answers({ [kind]: { ...IMAGE_INFO, found: null, actual_modality: null, options: [], prices: [] } });
+      const user = await openMedia(kind);
+      const field = await screen.findByLabelText(`${label} (optional)`, {}, { timeout: 2000 });
+      expect(screen.getByText('Create')).toBeEnabled();
+      await user.type(field, '0.04');
+      await user.click(screen.getByText('Create'));
+      expect(createVendor).toHaveBeenCalledWith(expect.objectContaining({ modality: kind, price_per_unit: 0.04 }));
+    });
+
+    it('says that the cost is recorded as $0 without a price, for a vendor that publishes none', async () => {
+      answers({ image: { ...IMAGE_INFO, found: null, has_list: false, actual_modality: null, options: [], prices: [] } });
+      const user = await openMedia('image');
+      await user.selectOptions(screen.getByLabelText('Vendor'), 'openai');
+      await hintSays(/Without a price, its cost is recorded as \$0\./);
+      await user.type(screen.getByLabelText('Price per image (optional)'), '0.04');
+      expect(screen.getByRole('status')).not.toHaveTextContent(/recorded as/);
+    });
+
+    it('still saves when the lookup failed', async () => {
+      get.mockRejectedValue(new Error('Bad gateway'));
+      const user = await openMedia('image');
+      await hintSays(/could not be looked up/);
+      await user.click(screen.getByText('Create'));
+      expect(createVendor).toHaveBeenCalledWith(expect.objectContaining({ price_per_unit: null }));
+    });
+
+    it('offers the name that was meant', async () => {
+      answers({ image: { ...IMAGE_INFO, found: false, actual_modality: null, options: [], prices: [], suggested_model: 'maker/model-2' } });
+      const user = await openMedia('image');
+      await hintSays(/does not list this model\. Did you mean maker\/model-2\?/);
+      await user.click(screen.getByRole('button', { name: 'Use name maker/model-2' }));
+      expect(screen.getByLabelText('Model')).toHaveValue('maker/model-2');
+    });
+
+    it('says that a video model is no chat model, and switches', async () => {
+      answers({ chat: { ...VIDEO_INFO, options: [], prices: [] }, video: VIDEO_INFO });
+      const user = await openMedia('chat');
+      await hintSays(/^This is a video model\./);
+      noTokenCosts();
+      expect(screen.getByText('Create')).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: 'Switch to Video' }));
+      expect(modality()).toHaveValue('video');
+      noTokenCosts();
+      expect(screen.getByRole('status')).toHaveFocus();
+      expect(await screen.findByRole('table', { name: /Price per second/ }, { timeout: 2000 })).toBeInTheDocument();
+      expect(screen.getByText('Create')).toBeEnabled();
+    });
+
+    it('lets an OCR entry use a model that the provider lists as chat', async () => {
+      answers({ ocr: { ...CHAT_INFO, input_cost_per_million_tokens: 1, output_cost_per_million_tokens: 2 } });
+      await openMedia('ocr');
+      await hintSays(/^This is a chat model\./);
+      expect(screen.getByRole('button', { name: 'Switch to Chat' })).toBeInTheDocument();
+      expect(screen.getByText('Create')).toBeEnabled();
+    });
+
+    it('asks only for the input cost of an embedding model', async () => {
+      answers({ embedding: { ...CHAT_INFO, actual_modality: 'embedding', input_cost_per_million_tokens: 0.02 } });
+      const user = await openMedia('embedding');
+      await hintSays(/^List price, in USD\. You can change it\.$/);
+      expect(inputCost()).toHaveValue(0.02);
+      expect(screen.queryByLabelText(/Output Cost|Cached/)).not.toBeInTheDocument();
+      await user.click(screen.getByText('Create'));
+      expect(createVendor).toHaveBeenCalledWith({
+        vendor_name: 'openrouter', model_name: 'maker/model', modality: 'embedding',
+        input_cost_per_million_tokens: 0.02, output_cost_per_million_tokens: 0, cached_input_cost_per_million_tokens: null,
+      });
+    });
+
+    it('starts as a decision model for TypeSafe, which cannot chat', async () => {
+      const user = userEvent.setup();
+      render(<MemoryRouter><LLMVendorsPage /></MemoryRouter>);
+      await user.click(screen.getByText('New Vendor'));
+      await user.selectOptions(screen.getByLabelText('Vendor'), 'typesafe');
+      expect(modality()).toHaveValue('decision');
+    });
+
+    it('keeps the modality and the price of a saved image entry', async () => {
+      useLLMVendorsStore.setState({ vendors: [{ ...SAVED, modality: 'image', price_per_unit: 0.04 }] });
+      answers({ image: { ...IMAGE_INFO, found: null, options: [], prices: [] } });
+      const user = await openSaved();
+      expect(modality()).toHaveValue('image');
+      expect(await screen.findByLabelText('Price per image (optional)', {}, { timeout: 2000 })).toHaveValue(0.04);
+      await user.click(screen.getByText('Update'));
+      expect(updateVendor).toHaveBeenCalledWith('vendor-1', {
+        vendor_name: 'openai', model_name: 'gpt-4o', modality: 'image', price_per_unit: 0.04,
+      });
     });
   });
 });

@@ -153,7 +153,10 @@ async def counted_answer[T](model: str, answer: Awaitable[T]) -> T:
     began = datetime.now(UTC)
     response = await answer
     spent = getattr(getattr(response, "usage", None), "model_dump", dict)()
-    await count_call(AIMessage("", response_metadata={"token_usage": spent}), model, began)
+    images = response.data if type(response).__name__ == "ImageResponse" else None
+    await count_call(
+        AIMessage("", response_metadata={"token_usage": spent}, additional_kwargs={"images": images or []}), model, began,
+    )
     return response
 
 

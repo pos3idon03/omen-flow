@@ -4,6 +4,7 @@ import type {
   CreateLLMConfigRequest,
   UpdateLLMConfigRequest,
   TestLLMConnectionResponse,
+  SampleImageResponse,
 } from '../types/llm';
 
 export async function listLLMConfigs(): Promise<LLMConfigResponse[]> {
@@ -34,5 +35,11 @@ export async function testLLMConnection(
   id: string
 ): Promise<TestLLMConnectionResponse> {
   const { data } = await apiClient.post(`/llm/configs/${id}/test`);
+  return data;
+}
+
+/** Makes one image with the cheapest options. It costs money. */
+export async function makeSampleImage(id: string): Promise<SampleImageResponse> {
+  const { data } = await apiClient.post(`/llm/configs/${id}/sample`);
   return data;
 }

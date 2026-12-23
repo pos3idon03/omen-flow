@@ -38,6 +38,7 @@ class VendorAdapter:
     # with the key of this server for it.
     decisions_host: str | None = None
     decisions_key_variable = ""
+    lists_media_models = False  # its public lists say what its image and video models offer (``openrouter_media``)
 
     def build_chat_model(
         self, model: str, *, temperature: float, api_key: str | None = None, api_base: str | None = None,

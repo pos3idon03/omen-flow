@@ -11,7 +11,7 @@ from app.features.claims.check import CHECKED
 from app.features.claims.corrections import made_whole
 from app.features.workflow.agent_text import failed_text, plain, refused_files
 from app.utils.document_context_pruner import build_scratchpad_nudge, prune_document_page_messages
-from app.utils.errors import PIIDetectedError
+from app.utils.errors import IMAGE_UNUSABLE, ImageNotMadeError, PIIDetectedError
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED, extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat import FallbackModel, MalformedFunctionCallError, VendorAdapter, ask_for_text, invoke_model
@@ -477,6 +477,8 @@ async def run_solo(
         )
         response = await extract_and_upload_images(response)
 
+        if getattr(llm_followup, "only_draws", False) is True and not _made_an_image(response):
+            raise ImageNotMadeError(IMAGE_UNUSABLE)  # and not asked again: it is paid each time
         if is_image_model and not _made_an_image(response):
             for _img_retry in range(_MAX_IMAGE_GEN_RETRIES):
                 logger.warning(

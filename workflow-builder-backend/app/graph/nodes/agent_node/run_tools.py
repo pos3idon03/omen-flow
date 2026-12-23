@@ -94,6 +94,8 @@ async def tools_for_run(
         own=own, model=model, bound=bound, tool_map=dict(bound.tool_map),
         max_tool_rounds=settings.max_tool_rounds, prompt=prompt,
     )
+    if settings.only_draws:
+        return run
     node_name = settings.node_name
     _add_knowledge_store(run, rag_runtime, node_name)
     if not _add_ingested_documents(run, state, node_name):

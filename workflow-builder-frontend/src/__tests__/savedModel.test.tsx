@@ -11,6 +11,7 @@ import { useAgentStore } from '../stores/agentStore';
 import { useFlowStore } from '../stores/flowStore';
 import { useLLMStore } from '../stores/llmStore';
 import { asRole } from './asRole';
+import { IMAGE_INFO } from './modelInfo';
 
 const SAVED = { id: 'c', vendor_name: 'ollama', name: 'qwen3', base_url: 'http://new:11434', type: 'read_only', status: 'production', max_tokens: 1, temperature: 0 };
 /** The copy in the agent is from before the saved configuration was changed. */
@@ -18,12 +19,14 @@ const OLD = { llm: { vendor_name: 'openai', name: 'gpt-old' }, base_url: 'http:/
 const nothing = () => {};
 
 let configs: () => Promise<unknown>;
+let modelInfo: () => Promise<unknown>;
 
 beforeEach(() => {
   asRole('Builder');
   configs = () => Promise.resolve({ data: [SAVED] });
+  modelInfo = () => Promise.reject(new Error('offline'));
   vi.restoreAllMocks();
-  vi.spyOn(apiClient, 'get').mockImplementation((url) => (url.includes('llm') ? configs() : Promise.reject(new Error('offline'))));
+  vi.spyOn(apiClient, 'get').mockImplementation((url) => (url.includes('model-info') ? modelInfo() : url === '/llm/vendors' ? Promise.resolve({ data: [] }) : url.includes('llm') ? configs() : Promise.reject(new Error('offline'))));
   useLLMStore.setState({ configs: [], loading: false, loaded: false, error: null });
 });
 
@@ -63,6 +66,23 @@ describe.each(Object.entries(FORMS))('the model in the form of an %s', (_name, f
     configs = () => Promise.resolve({ data: [SAVED] });
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Model: qwen3')).toBeInTheDocument();
+  });
+
+  it('shows the options of an image model in place of tokens and temperature', async () => {
+    configs = () => Promise.resolve({ data: [{ ...SAVED, type: 'image_generation' }] });
+    await show({ ...OLD, media_options: { resolution: '2K', aspect_ratio: '16:9' } });
+    expect(await screen.findByText('Resolution: 2K')).toBeInTheDocument();
+    expect(screen.getByText('Aspect ratio: 16:9')).toBeInTheDocument();
+    expect(screen.queryByText(/Temperature|Max Tokens/)).not.toBeInTheDocument();
+  });
+
+  it('shows the defaults of an image model beside what was chosen, and the price', async () => {
+    configs = () => Promise.resolve({ data: [{ ...SAVED, type: 'image_generation' }] });
+    modelInfo = () => Promise.resolve({ data: IMAGE_INFO });
+    await show({ ...OLD, media_options: { resolution: '2K' } });
+    expect(await screen.findByText('Quality: low', {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(screen.getByText('Resolution: 2K')).toBeInTheDocument();
+    expect(screen.getByText('About $0.0225 per image')).toBeInTheDocument();
   });
 
   it('is its own without a saved configuration', async () => {

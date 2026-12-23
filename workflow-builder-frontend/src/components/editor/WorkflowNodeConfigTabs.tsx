@@ -1165,6 +1165,7 @@ export default function WorkflowNodeConfigTabs({
         onClose={() => setLlmModalOpen(false)}
         current={config.llm_config as InlineLLMConfig | undefined}
         onSelect={(c) => updateConfig('llm_config', c)}
+        chatOnly={nodeType === 'human'}
       />
       {skillApprovalToolId && (
         <SkillApprovalModal

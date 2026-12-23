@@ -17,7 +17,7 @@ from typing import Any, Iterable, NamedTuple
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.utils.actions_begun import CHECK_FIRST
-from app.utils.errors import PIIDetectedError, SandboxNotRunningError
+from app.utils.errors import NO_IMAGE, PIIDetectedError, SandboxNotRunningError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import SENTENCES, sentence_about
@@ -60,6 +60,7 @@ _LIMIT = "limit"  # on the note of a node that may not work any more
 _RETRIEVED = "retrieved"  # on the message with retrieved content: the lengths of the lines before and after it
 WRITTEN = "written"  # on a message that holds more than what the person wrote (files, a channel's line around it): that alone
 APP_NOTE = "app_note"  # on a message in which the app has told the agent something beside the words of the person: that alone
+ASKED_NOW = "\nCurrent task: "  # before the task of a step of a plan, after what the app and the earlier steps say
 REQUEST = "request"  # on the message that begins a request
 ANSWER = "answer"  # on what a person has answered to a question of the workflow
 # For every agent, step and member that is told what the others do.
@@ -78,7 +79,7 @@ def failed_text(exc: BaseException, otherwise: str = FAILED) -> str:
 
 def is_failed_text(text: str) -> bool:
     """Whether this is a sentence of the app about an error, and not what an agent has said."""
-    return text in (FAILED, SandboxNotRunningError.for_channel) or text in SENTENCES.values()
+    return text in (FAILED, SandboxNotRunningError.for_channel) or text in SENTENCES.values() or text.startswith(NO_IMAGE)
 
 
 def what_was_found(parts: Iterable[Any], pii_guard_config: dict[str, Any] | None) -> str:

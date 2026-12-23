@@ -544,6 +544,30 @@ class LLMConnectionError(WorkflowBuilderError):
         super().__init__(f"LLM connection failed: {detail}", status_code=502)
 
 
+class VideoModelError(WorkflowBuilderError):
+    """An agent or a step has a video model."""
+
+    for_channel = "Video models cannot be used by agents yet."
+
+    def __init__(self) -> None:
+        super().__init__(f"{self.for_channel} Please choose another model.", status_code=422)
+
+
+NO_IMAGE = "No image was made. "
+# In each text about an image that may be paid: by it, whoever checks an answer does not order the image again.
+PERHAPS_PAID = "It may have been charged, so it was not asked again."
+IMAGE_LATE = f"The AI provider did not answer in time. {PERHAPS_PAID}"
+IMAGE_UNUSABLE = f"The AI provider answered without an image that can be shown. {PERHAPS_PAID}"
+
+
+class ImageNotMadeError(WorkflowBuilderError):
+    """A model that only draws gave no image. ``reason`` is ours: a provider can repeat a prompt or a key."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(NO_IMAGE + reason, status_code=422)
+        self.for_channel = self.message
+
+
 class DatabaseConnectionError(WorkflowBuilderError):
     for_people = False
 

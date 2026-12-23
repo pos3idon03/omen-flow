@@ -10,14 +10,18 @@ from urllib.parse import urlsplit
 
 import litellm
 from langchain_core.messages import HumanMessage
+from pydantic import ValidationError
 
 from app.features.tracing.tracing_projects import get_llm_ping_project_name, project_scope
+from app.models.llm import MediaOptions
 from app.utils.config import get_model_servers
 from app.utils.errors import (
     AddressNotAllowedError,
     KeyForAnotherAddressError,
     KeyNamesAVariableError,
     LLMConnectionError,
+    VideoModelError,
+    WorkflowBuilderError,
 )
 from app.utils.llm_compat import FallbackModel, adapter_for, is_image_generation_model
 from app.utils.llm_compat.base import Fallbacks
@@ -128,10 +132,21 @@ async def model_in_use(llm_config: dict[str, Any] | None, *, may_make_images: bo
     Without a model, or with one that cannot chat, it is the primary one of the settings. An agent may be
     there to make images (``may_make_images``), and then keeps a model for that. Whatever shape came in,
     the vendor, the name, the address and the key are at the top of what is returned.
+
+    Raises ``VideoModelError`` for a video model: nothing here can use one, and another model could not do its work.
     """
     config = _at_the_top(await resolve_llm_config(llm_config or {}))
     name, kind = (config.get("name") or "").strip(), (config.get("type") or "").strip()
-    if name and (kind not in NON_CHAT_TYPES or (may_make_images and is_image_generation_model(name))):
+    if name:
+        from app.features.llm_vendor.model_info import media_kind
+
+        makes = await media_kind(config)
+        if makes == "video":
+            raise VideoModelError()
+        if makes == "image":
+            kind = "image_generation"
+            config = {**config, "type": kind}
+    if name and (kind not in NON_CHAT_TYPES or (may_make_images and makes_images(config))):
         return config
     if name:
         logger.warning("'%s' (type: %s) is not a chat model; using the system primary LLM", name, kind)
@@ -139,6 +154,11 @@ async def model_in_use(llm_config: dict[str, Any] | None, *, may_make_images: bo
     from app.features.settings.settings_manager import get_system_llm_config
 
     return _at_the_top(await get_system_llm_config("primary"))
+
+
+def makes_images(config: dict[str, Any]) -> bool:
+    """Whether the model of a config from ``model_in_use`` makes images, in its chat or otherwise."""
+    return config.get("type") == "image_generation" or is_image_generation_model(config.get("name") or "")
 
 
 def _at_the_top(config: dict[str, Any]) -> dict[str, Any]:
@@ -211,6 +231,18 @@ def check_keys_of_config(llm_config: dict[str, Any]) -> None:
             check_model_key(place.get("api_key"))
 
 
+def media_options_of(llm_config: dict[str, Any]) -> dict[str, Any]:
+    """The options for images or videos that were chosen in this config. Raises for what is none."""
+    try:
+        return MediaOptions.model_validate(llm_config.get("media_options") or {}).model_dump(exclude_none=True)
+    except ValidationError as exc:
+        wrong = ", ".join(dict.fromkeys(str(error["loc"][0])[:50] for error in exc.errors() if error["loc"]))
+        raise WorkflowBuilderError(
+            f"The image options of the model cannot be read{f' ({wrong})' if wrong else ''}. Please choose them again.",
+            status_code=422,
+        ) from None
+
+
 NO_KEY = "none"
 
 
@@ -231,6 +263,7 @@ async def validate_model_address(config: dict[str, Any]) -> None:
     llm_config = config.get("llm_config")
     if isinstance(llm_config, dict):
         check_keys_of_config(llm_config)
+        media_options_of(llm_config)
         resolved = await resolve_llm_config(llm_config)
         check_model_key(resolved.get("api_key"))
         check_model_address(_extract_model_string(resolved), _extract_base_url(resolved))
@@ -290,6 +323,12 @@ def _extract_model_string(data: dict[str, Any]) -> str:
     return f"{vendor}/{name}" if vendor else name
 
 
+def vendor_and_name(row: dict[str, Any]) -> tuple[str, str]:
+    """The vendor of a config, and its model as the vendor knows it: also when the name was saved as "openai/gpt-4o"."""
+    vendor, slash, name = _extract_model_string(row).partition("/")
+    return (vendor, name) if slash and (row.get("vendor_name") or "") else ("", _extract_model_string(row))
+
+
 def _extract_base_url(data: dict[str, Any]) -> str | None:
     """Extract base_url from either a flat DB row or an inline frontend config."""
     base_url = data.get("base_url")
@@ -307,6 +346,8 @@ def _raise_if_non_chat(row: dict[str, Any]) -> None:
     API endpoints and cannot be routed through ``/chat/completions``.
     """
     model_type = row.get("type") or ""
+    if model_type == "video":
+        raise VideoModelError()
     if model_type in NON_CHAT_TYPES:
         name = row.get("name") or _extract_model_string(row)
         raise ValueError(
@@ -321,6 +362,7 @@ def init_chat_llm_from_db(
     pii_guard_config: dict[str, Any] | None = None,
     *,
     skip_type_check: bool = False,
+    model_kwargs: dict[str, Any] | None = None,
 ) -> Any:
     """Create a chat LLM from a DB row or an inline frontend config.
 
@@ -345,7 +387,7 @@ def init_chat_llm_from_db(
     check_model_address(model_string, base_url)
     llm = adapter_for(row).build_chat_model(
         model_string, temperature=row.get("temperature", 0.0), api_key=key_for(base_url, row.get("api_key")),
-        api_base=base_url, max_tokens=row.get("max_tokens", 16384),
+        api_base=base_url, max_tokens=row.get("max_tokens", 16384), model_kwargs=model_kwargs,
     )
     return guarded(llm, pii_override=pii_guard_config)
 

@@ -8,6 +8,8 @@ const MOCK_VENDOR = {
   id: 'vendor-1',
   vendor_name: 'openai',
   model_name: 'gpt-4o',
+  modality: 'chat' as const,
+  allowed_types: [],
   input_cost_per_million_tokens: 2.5,
   output_cost_per_million_tokens: 10,
   created_at: null,
@@ -68,5 +70,28 @@ describe('LLMVendorsTable', () => {
     );
     expect(screen.getByText('$0.000000')).toBeInTheDocument();
     expect(screen.getAllByText('Same as input')).toHaveLength(1);
+  });
+
+  it('shows what an image or video costs per piece, and no token costs', () => {
+    render(
+      <LLMVendorsTable
+        vendors={[
+          { ...MOCK_VENDOR, modality: 'image', price_per_unit: 0.04 },
+          { ...MOCK_VENDOR, id: 'vendor-2', modality: 'video', price_per_unit: null, free_test: true },
+          { ...MOCK_VENDOR, id: 'vendor-3', modality: 'video', price_per_unit: null },
+        ]}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        sortKey="vendor_name"
+        sortDirection="asc"
+        onSort={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('columnheader', { name: /Modality/ })).toBeInTheDocument();
+    expect(screen.getByText('Image')).toBeInTheDocument();
+    expect(screen.getByText('$0.04 / image')).toBeInTheDocument();
+    expect(screen.getByText('Set by provider')).toBeInTheDocument();
+    expect(screen.getByText('Not known')).toBeInTheDocument();
+    expect(screen.queryByText('$2.500000')).not.toBeInTheDocument();
   });
 });

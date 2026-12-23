@@ -16,7 +16,7 @@ from app.dtos.exchange_dto import (
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.rag.conversation_stores import check_connection
 from app.features.workflow import workflow_manager
-from app.features.workflow.llm_provider import check_keys_of_config, validate_model_address
+from app.features.workflow.llm_provider import check_keys_of_config, media_options_of, validate_model_address
 from app.graph.nodes.router_node import problem_with_shape
 from app.models.prompt import prompt_of
 from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
@@ -95,6 +95,7 @@ async def _check_configs(raw: dict[str, Any]) -> None:
         llm_config = (item.get("config") or {}).get("llm_config")
         if isinstance(llm_config, dict):
             check_keys_of_config(llm_config)
+            media_options_of(llm_config)
 
 
 def _check_nodes(nodes: list[dict[str, Any]]) -> None:

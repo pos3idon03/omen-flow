@@ -26,6 +26,8 @@ SERVER_LINE = (
     r"(?:\[(?:Attachment info: |OCR text extracted from |Voice message transcription from |Excel file content |PowerPoint content |"
     r"PDF |Word document |Text file content |The tools for |The file '|The document '|Beginning of '|The rest of ')|The Excel file ')"
 )
+# The list of several files, up to the end of what it asks the agent for.
+ALL_FILES = re.compile(r"^## Attached Files \(.*?separately in your response\.$", re.MULTILINE | re.DOTALL)
 _SERVER_LINE_RE = re.compile(f"^{SERVER_LINE}", re.MULTILINE)
 _NOT_IN_A_NAME = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")  # with a line break a name could begin such a line
 

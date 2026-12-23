@@ -19,9 +19,10 @@ from .base_prompt import with_section
 from .context import build_scoped_context, strip_orchestration_messages, unanswered
 from .cut_off import with_steps_before
 from .documents import attached_documents, whole_documents
+from .drawing import what_to_draw
 from .modes import works_in_parts
 from .schema_utils import format_generated_files_as_data, format_generated_files_block
-from .settings import AgentSettings
+from .settings import AgentSettings, of_this_agent
 from .triggers import build_trigger_reply_instructions
 
 logger = get_logger(__name__)
@@ -45,6 +46,10 @@ def read_input(
     count = _count_in_this_turn(state, settings)
     messages = strip_orchestration_messages(list(state.get("messages", [])))
     instruction, input_mode = _task_and_input_mode(state, messages, settings)
+    if settings.only_draws:
+        mode = _input_mode(state, settings)
+        own = of_this_agent(state.get("agent_instructions", {}), settings) or settings.task_description
+        return RunInput(count, instruction, [HumanMessage(what_to_draw(state, messages, own, mode, settings))], base_prompt)
     # An image model would draw the other steps too.
     others = "" if settings.is_image_model or input_mode == "prompt_only" else _other_steps(state, settings)
     messages = build_scoped_context(
@@ -86,18 +91,18 @@ def _count_in_this_turn(state: WorkflowState, settings: AgentSettings) -> int:
     return count
 
 
-def _of_this_agent(by_name: dict[str, Any], settings: AgentSettings) -> Any:
-    return by_name.get(settings.graph_name) or by_name.get(settings.node_name)
+def _input_mode(state: WorkflowState, settings: AgentSettings) -> str:
+    """How much of the conversation the agent may see."""
+    if chosen := of_this_agent(state.get("agent_input_mode", {}), settings):
+        return chosen
+    sees_the_source = state.get("include_source_context", {})
+    legacy = sees_the_source.get(settings.graph_name, sees_the_source.get(settings.node_name, None))
+    return "full" if legacy is None or legacy else "scoped"
 
 
 def _task_and_input_mode(state: WorkflowState, messages: list[Any], settings: AgentSettings) -> tuple[str, str]:
-    instruction = _of_this_agent(state.get("agent_instructions", {}), settings) or settings.task_description
-    input_mode = _of_this_agent(state.get("agent_input_mode", {}), settings)
-    if not input_mode:
-        sees_the_source = state.get("include_source_context", {})
-        legacy = sees_the_source.get(settings.graph_name, sees_the_source.get(settings.node_name, None))
-        input_mode = "full" if legacy is None or legacy else "scoped"
-
+    instruction = of_this_agent(state.get("agent_instructions", {}), settings) or settings.task_description
+    input_mode = _input_mode(state, settings)
     if not settings.is_image_model or input_mode != "full":
         return instruction, input_mode
 
@@ -140,7 +145,7 @@ def _other_steps(state: WorkflowState, settings: AgentSettings) -> str:
 
 def _agent_data(state: WorkflowState, settings: AgentSettings) -> dict[str, Any] | None:
     """What the supervisor sends with the task, and the files of earlier agents unless it already names files."""
-    data = _of_this_agent(state.get("agent_data", {}), settings)
+    data = of_this_agent(state.get("agent_data", {}), settings)
     files = state.get("generated_files") or []
     if not files or (data and any(k.startswith("attachment_") for k in data)):
         return data

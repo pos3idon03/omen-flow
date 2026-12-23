@@ -40,6 +40,7 @@ from app.graph.state import IN_APP, WorkflowState
 from app.utils.actions_begun import CHECK_FIRST
 from app.utils.config import get_env_bool
 from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
+from app.utils.image_upload import is_paid_already
 from app.utils.llm_compat import adapter_for
 from app.utils.llm_compat.shared import joined_content
 from app.utils.logger import get_logger
@@ -176,15 +177,22 @@ def _made_of(settings: AgentSettings, model: AgentModel, tools: AgentTools) -> d
 async def _build(config: dict[str, Any]) -> _Agent:
     llm_config = await model_in_use(config.get("llm_config"), may_make_images=True)
     settings = read_settings(config, llm_config)
-    rag_runtime = await load_rag_config(config.get("rag_config"))
-    adapter = adapter_for(llm_config)
-    tools = await load_agent_tools(settings, user_id="")  # nobody yet: each run equips its own per-user tools
     llm = await build_llm(
         llm_config,
         pii_guard_config=settings.pii_guard_config,
         is_image_model=settings.is_image_model,
     )
-    fallback_rows = await resolve_fallback_llm_rows(
+    only_draws = getattr(llm, "only_draws", False) is True
+    if only_draws:  # it reads no answers of tools or colleagues, and each time that it is asked is one more image to pay
+        settings = replace(
+            settings, only_draws=True, execution_mode="solo", skills=[], library_skills=[], template_ids=[], tools_optional=True,
+            task_validation_enabled=False,
+        )
+    rag_runtime = None if only_draws else await load_rag_config(config.get("rag_config"))
+    adapter = adapter_for(llm_config)
+    tools = await load_agent_tools(settings, user_id="")  # nobody yet: each run equips its own per-user tools
+    # A chat model could only say that it cannot draw, in the place of why no image was made.
+    fallback_rows = [] if only_draws else await resolve_fallback_llm_rows(
         node_name=settings.node_name,
         exclude_vendor=settings.vendor_name,
         exclude_name=settings.model_name,
@@ -472,6 +480,8 @@ async def _judge_and_report(
 
     feedback = await feedback_of(said, status, verdict, sorted(work.tool_map), settings)
     feedback.outcome_unknown.extend(earlier)  # by it the chat shows the notices
+    if status.startswith("failure") and is_paid_already(said_by_agent(said[-1])):
+        feedback.outcome_unknown.append("image_generation")  # so that neither an evaluator nor the supervisor orders it again
     result = result_of(said, status, feedback, count, settings)
     await log_the_end(reporter, state, started_at)
     return {"result": result}

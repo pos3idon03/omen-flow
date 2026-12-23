@@ -30,7 +30,7 @@ from langchain_core.messages import AIMessage
 
 from app.dal import storage_dal
 from app.features.shared_files import names
-from app.utils.errors import FileStorageError
+from app.utils.errors import PERHAPS_PAID, FileStorageError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
@@ -66,6 +66,13 @@ _EXT_TO_MIME: dict[str, str] = {v: k for k, v in _MIME_TO_EXT.items()}
 # What stands in the answer instead of such an image. Who reads it must not have the image made again: it would
 # be paid for once more.
 NOT_STORED = "The image was generated, but it could not be stored."
+
+
+def is_paid_already(text: str) -> bool:
+    """Whether this answer tells of an image that is paid, or may be, although nobody can see it. Another try would pay again."""
+    return NOT_STORED in text or PERHAPS_PAID in text
+
+
 _UPLOAD_FOLDER = "agent-outputs/image"
 _FILE_UPLOAD_FOLDER = "agent-outputs/file"
 _DOWNLOAD_TIMEOUT = 30.0

@@ -1,8 +1,9 @@
 import apiClient from './client';
 import type {
   CreateLLMVendorRequest,
-  LLMVendorPrice,
   LLMVendorResponse,
+  Modality,
+  ModelInfo,
   UpdateLLMVendorRequest,
 } from '../types/llmVendors';
 
@@ -16,9 +17,9 @@ export async function getLLMVendor(id: string): Promise<LLMVendorResponse> {
   return data;
 }
 
-export async function getLLMVendorPrice(vendorName: string, modelName: string): Promise<LLMVendorPrice> {
-  const { data } = await apiClient.get('/llm/vendors/price', {
-    params: { vendor_name: vendorName, model_name: modelName },
+export async function getModelInfo(vendorName: string, modality: Modality, modelName: string): Promise<ModelInfo> {
+  const { data } = await apiClient.get('/llm/vendors/model-info', {
+    params: { vendor_name: vendorName, modality, model_name: modelName },
   });
   return data;
 }
