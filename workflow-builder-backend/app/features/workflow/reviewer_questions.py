@@ -205,6 +205,7 @@ async def dispatch_approval(
     )
     from app.features.channels.slack_approval import (
         fits_in_section,
+        from_to_block,
         send_approval_message,
         slack_prompt,
         why_not_approved,
@@ -278,10 +279,12 @@ async def dispatch_approval(
         return approval
     try:
         refusal = why_not_approved(interrupt, metadata)
+        sender, role = await approval_manager.names_of(approval)
         await send_approval_message(
             approval_id=approval["id"],
             slack_bot_id=interrupt.get("slack_bot_id") or "",
             slack_channel_id=interrupt.get("slack_channel_id") or "",
+            from_to=from_to_block(sender, role, bool(approval.get("operational_role_id"))),
             prompt=slack_prompt(interrupt, metadata),
             content=slack_content(interrupt).text,
             no_approval=refusal.message if refusal else "",

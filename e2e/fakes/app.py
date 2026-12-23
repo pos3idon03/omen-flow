@@ -51,6 +51,7 @@ app = Starlette(lifespan=lifespan, routes=[
     Route("/control/release/{name}", model.release, methods=["POST"]),
     Route("/control/people/{user_id}", rights.add_person, methods=["PUT"]),
     Route("/internal/users/{user_id}/rights", rights.rights),
+    Route("/internal/users/contacts", rights.contacts, methods=["POST"]),
     Route("/v1/models", model.models),
     Route("/v1/chat/completions", model.chat, methods=["POST"]),
     Route("/v1/embeddings", model.embeddings, methods=["POST"]),

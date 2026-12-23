@@ -29,6 +29,7 @@ describe('fields that an older server does not send', () => {
     const { container } = inPage(<ApprovalsPage />);
     await userEvent.click(await screen.findByRole('button', { name: /^Open/ }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Send the memo');
+    expect(screen.getByRole('dialog')).toHaveTextContent('FromUnknown senderToAnyone with the Builder role');
     expect(container).not.toHaveTextContent(/undefined|null|Invalid Date|NaN/);
     await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
     expect(resolveApproval).toHaveBeenCalledWith('a1', 'rejected', undefined);

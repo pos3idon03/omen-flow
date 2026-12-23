@@ -68,6 +68,7 @@ def _to_response(row: dict) -> ApprovalResponse:
         operational_role_name=row.get("operational_role_name"),
         requested_by=row.get("requested_by"),
         requested_by_name=row.get("requested_by_name"),
+        requested_by_email=row.get("requested_by_email"),
         resolved_by=row.get("resolved_by"),
         resolved_at=row.get("resolved_at"),
         created_at=row.get("created_at"),

@@ -422,17 +422,17 @@ async def test_outside_text_is_escaped_and_not_parsed(dispatch, slack):
     await dispatch(interrupt_prompt="<!channel> & <@U1>", interrupt_content="<https://evil|ok>\n``` *Approved* @here")
     [message] = slack.sent
     assert message.text == "&lt;!channel&gt; &amp; &lt;@U1&gt;"
-    prompt, content = sections(message.blocks)
+    _, prompt, content = sections(message.blocks)
     assert "<" not in prompt + content
     assert content.count("```") == 2  # the text cannot close the code block early
-    assert all(b["text"]["verbatim"] is True for b in message.blocks if b["type"] == "section")
+    assert all(b["text"]["verbatim"] is True for b in message.blocks[2:] if b["type"] == "section")
 
 
 @pytest.mark.parametrize("char", ["x", "&", "<"])
 async def test_long_text_is_shortened_and_says_so(dispatch, slack, char):
     await dispatch(interrupt_prompt=char * 9000, interrupt_content=char * 9000)
     [message] = slack.sent  # one message, not one per part
-    *shown, why = sections(message.blocks)
+    _, *shown, why = sections(message.blocks)
     assert len(shown) == 2 and "too long for Slack" in why
     for text in shown:
         assert 2500 < len(text) <= 3000

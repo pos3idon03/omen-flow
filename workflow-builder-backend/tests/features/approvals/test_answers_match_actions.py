@@ -367,7 +367,7 @@ async def test_a_full_queue_opens_the_request_again(run, rows, slack, slack_chan
 
 async def guard_text(run, slack, args: dict) -> str:
     await run.start(("call_api", args))
-    return next(b["text"]["text"] for b in slack.sent[0].blocks[2:] if b["type"] == "section")
+    return next(b["text"]["text"] for b in slack.sent[0].blocks[3:] if b["type"] == "section")
 
 
 async def test_secrets_are_masked_in_slack(run, slack, rows):

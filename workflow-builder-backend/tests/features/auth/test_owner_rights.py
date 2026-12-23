@@ -5,7 +5,7 @@ import logging
 import httpx
 import pytest
 
-from app.features.auth import owner_rights
+from app.features.auth import gateway_client, owner_rights
 from app.utils.errors import RightsNotCheckedError
 
 ANN = "00000000-0000-0000-0000-00000000000a"
@@ -102,5 +102,5 @@ async def test_the_address_comes_from_the_environment(gateway, monkeypatch):
 
 
 def test_the_real_client_follows_no_redirect():
-    client = owner_rights._client()
+    client = gateway_client._client()
     assert not client.follow_redirects and client.timeout.read <= 10

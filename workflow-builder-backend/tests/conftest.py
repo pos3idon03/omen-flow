@@ -243,13 +243,14 @@ def reader(monkeypatch: pytest.MonkeyPatch) -> FakeReader:
 class FakeGateway:
     """The auth-gateway. ``users`` holds the role and the access of each, by id; others are not found.
 
-    ``trouble`` is answered or raised instead.
+    ``contacts`` holds the name and the address of each, by id. ``trouble`` is answered or raised instead.
     """
 
     key = "made-up-service-key"
 
     def __init__(self) -> None:
         self.users: dict[str, tuple[str | None, dict[str, str]]] = {}
+        self.contacts: dict[str, tuple[str, str]] = {}
         self.trouble: httpx.Response | Exception | None = None
         self.requests: list[httpx.Request] = []
         self.asked: list[str] = []  # the ids of the users
@@ -262,6 +263,8 @@ class FakeGateway:
             raise self.trouble
         if self.trouble is not None:
             return self.trouble
+        if request.url.path == "/internal/users/contacts":
+            return self._contacts(request)
         nothing, internal, users, user, rights = request.url.raw_path.decode().split("/")
         assert (request.method, nothing, internal, users, rights) == ("GET", "", "internal", "users", "rights")
         if request.headers.get("X-Service-Key") != self.key:
@@ -275,17 +278,31 @@ class FakeGateway:
             "workflow_access": [{"workflow_id": wf, "access_level": level} for wf, level in access.items()],
         })
 
+    def _contacts(self, request: httpx.Request) -> httpx.Response:
+        import json
+
+        assert request.method == "POST"
+        if request.headers.get("X-Service-Key") != self.key:
+            return httpx.Response(403, json={"detail": "Not allowed"})
+        user_ids = json.loads(request.content)["user_ids"]
+        if len(user_ids) > 200:
+            return httpx.Response(422, json={"detail": "too long"})
+        return httpx.Response(200, json={"users": [
+            {"id": user_id, "username": self.contacts[user_id][0], "email": self.contacts[user_id][1]}
+            for user_id in user_ids if user_id in self.contacts
+        ]})
+
 
 @pytest.fixture
 def gateway(monkeypatch: pytest.MonkeyPatch) -> FakeGateway:
     """Sign-in is enforced, and the gateway, which knows nobody yet, can be asked."""
-    from app.features.auth import owner_rights
+    from app.features.auth import gateway_client
 
     fake = FakeGateway()
     monkeypatch.setenv("ENFORCE_AUTH", "true")
     monkeypatch.setenv("AUTH_SERVICE_KEY", fake.key)
     monkeypatch.setattr(
-        owner_rights, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake.handle)),
+        gateway_client, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake.handle)),
     )
     return fake
 

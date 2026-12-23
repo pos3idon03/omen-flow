@@ -6,8 +6,9 @@ from typing import Optional
 from croniter import croniter
 from dateutil.relativedelta import relativedelta
 
-from app.dal import approval_dal, schedule_dal, tool_oauth_dal
+from app.dal import schedule_dal, tool_oauth_dal
 from app.dtos.schedule_dto import ScheduleResponse, UpsertScheduleRequest, as_utc
+from app.features.auth import user_contacts
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -119,7 +120,7 @@ async def _runs_as(row: dict[str, object]) -> str | None:
     user_id = str(row.get("created_by") or "")
     if not tool_oauth_dal.is_account_id(user_id):  # the dev user and mock users have no row to look up
         return None
-    return (await approval_dal.get_usernames_for_user_ids([user_id])).get(user_id)
+    return (await user_contacts.contacts_of([user_id])).get(user_id, ("", ""))[0] or None
 
 
 async def _response(row: dict[str, object]) -> ScheduleResponse:

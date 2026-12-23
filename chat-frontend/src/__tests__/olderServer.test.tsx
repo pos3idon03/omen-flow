@@ -39,6 +39,7 @@ describe('fields that an older server does not send', () => {
     render(<MemoryRouter><ApprovalColumn title="To give" approvals={[row as never]} showActions maxPageSize={4} /></MemoryRouter>);
     await userEvent.click(screen.getByRole('button', { name: /open|review/i }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Send the memo');
+    expect(screen.getByRole('dialog')).toHaveTextContent('FromUnknown senderToAnyone with the Builder role');
     expect(screen.getByRole('dialog')).not.toHaveTextContent(/undefined|null|Invalid Date|NaN/);
     await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
     expect(resolveApproval).toHaveBeenCalledWith('a1', 'rejected', undefined);

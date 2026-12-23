@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Bot, Clock, MessageSquare, Paperclip, User, Users, Workflow, type LucideIcon } from 'lucide-react';
+import { Bot, Clock, MessageSquare, Paperclip, Workflow, type LucideIcon } from 'lucide-react';
 import { isToolFailure } from '../../utils/actionReview';
 import { descriptionOf, whoAnswers } from '../../utils/approvalText';
 import { closedReason } from '../../utils/closedQuestion';
@@ -8,6 +8,7 @@ import { VisibleText } from '../shared/ActionArguments';
 import ActionReview from '../shared/ActionReview';
 import Modal from '../shared/Modal';
 import RequestText from '../shared/RequestText';
+import FromTo from './FromTo';
 
 function Fact({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
   return (
@@ -76,11 +77,10 @@ export default function ApprovalDetailModal({ approval, refusal, onClose, onAnsw
   return (
     <Modal open onClose={onClose} title={approval.title} wide>
       <div className="space-y-4">
+        <FromTo approval={approval} />
         <div className="flex flex-wrap items-center gap-2">
           {agentName && <Fact icon={Bot} label="Agent">{agentName}</Fact>}
           {!isAgent && <Fact icon={Workflow} label="Workflow">{approval.workflow_name}</Fact>}
-          {approval.requested_by_name && <Fact icon={User} label="Asked by">{approval.requested_by_name}</Fact>}
-          {approval.operational_role_name && <Fact icon={Users} label="Reviewer">{approval.operational_role_name}</Fact>}
           {approval.created_at && <Fact icon={Clock} label="Asked">{new Date(approval.created_at).toLocaleString()}</Fact>}
         </div>
 
