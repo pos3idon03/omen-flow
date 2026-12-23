@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.features.approvals.approval_expiry import PERIOD_KEY
 from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.observability import activity_manager
@@ -48,17 +49,17 @@ _FORMAT_SYSTEM_PROMPT = (
 )
 
 _CHANNEL_FIELDS: dict[str, list[str]] = {
-    "slack": ["slack_channel_id", "slack_bot_id", "operational_role_id"],
-    "approvals_page": ["operational_role_id"],
+    "slack": ["slack_channel_id", "slack_bot_id", "operational_role_id", PERIOD_KEY],
+    "approvals_page": ["operational_role_id", PERIOD_KEY],
 }
 
 
 def _resolve_static_channel(
     notification_channel: str,
     config: dict[str, Any],
-) -> tuple[str, dict[str, str]]:
+) -> tuple[str, dict[str, Any]]:
     """Resolve channel config from static node configuration."""
-    channel_config: dict[str, str] = {}
+    channel_config: dict[str, Any] = {}
     for key in _CHANNEL_FIELDS.get(notification_channel, []):
         val = config.get(key)
         if val:
@@ -223,7 +224,7 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         )
 
     static_notification_channel: str | None = None
-    static_channel_config: dict[str, str] | None = None
+    static_channel_config: dict[str, Any] | None = None
     if configured_channel != "trigger":
         static_notification_channel, static_channel_config = _resolve_static_channel(
             configured_channel, config,

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { listApprovals, resolveApproval as apiResolve } from '../api/approvals';
 import type { Approval } from '../types/approval';
+import { isExpired } from '../utils/closedQuestion';
 import { onSignOut } from './session';
 
 interface ApprovalStore {
@@ -78,7 +79,7 @@ export const useApprovalStore = create<ApprovalStore>((set, get) => ({
   },
 
   getRejected: (limit) => {
-    const items = get().done.filter((a) => a.status === 'rejected');
+    const items = get().done.filter((a) => a.status === 'rejected' && !isExpired(a));
     return limit ? items.slice(0, limit) : items;
   },
 

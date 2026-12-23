@@ -12,6 +12,18 @@ function reviewerOf(approval: Approval): { to: string; answers: string } {
 export const whoAnswers = (approval: Approval): string => reviewerOf(approval).answers;
 export const recipientOf = (approval: Approval): string => reviewerOf(approval).to;
 
+/** When an open request expires, or an empty text. It stays open for a moment after its deadline. */
+export function deadlineOf({ status, expires_at }: Approval): string {
+  if (status !== 'pending' || !expires_at) return '';
+  const end = new Date(expires_at);
+  const now = new Date();
+  const when = end.toLocaleString('en-US', {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    ...(end.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
+  return `${end > now ? 'Expires' : 'Time to answer ended'} ${when}`;
+}
+
 export const UNKNOWN_SENDER = 'Unknown sender';
 
 /** Without a name when that is the address, which would be there twice. */

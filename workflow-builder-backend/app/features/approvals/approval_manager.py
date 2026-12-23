@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.dal import approval_dal, operational_role_dal
-from app.features.approvals import approval_resume
+from app.features.approvals import approval_expiry, approval_resume
 from app.features.approvals.approval_formatter import is_too_long
 from app.features.auth import user_contacts
 from app.features.auth.context import AuthContext
@@ -86,6 +86,8 @@ def _pause_of(approval: dict[str, Any]) -> str | None:
 def _not_pending(approval: dict[str, Any]) -> WorkflowBuilderError:
     if approval["status"] == "superseded":
         return ApprovalOutOfDateError((approval.get("metadata") or {}).get("closed_reason") or OUT_OF_DATE_MESSAGE)
+    if approval_expiry.is_expired(approval):
+        return ApprovalOutOfDateError(approval_expiry.EXPIRED_MESSAGE)
     return ApprovalAlreadyResolvedError(approval)
 
 
@@ -108,7 +110,9 @@ async def create_approval(
     ``interrupt_data`` names the pause. Its own open row is returned instead,
     with ``reused`` set: an answered one first, whose answer is still on its way
     to the run. The run's other pending rows are closed, because the run no
-    longer waits for them. The caller holds the thread.
+    longer waits for them. The caller holds the thread. A new row gets the
+    deadline that ``interrupt_data`` asks for, unless nobody was there for the
+    last ones of its node in this run. A reused one keeps its own.
     """
     rows = await approval_dal.list_for_thread(workflow_id, thread_id)
     still_open = [
@@ -130,6 +134,7 @@ async def create_approval(
     if requested_by and not requester:
         logger.warning("Approval created without its requester, not a UUID: thread=%s", thread_id)
 
+    now, graph_run = datetime.now(timezone.utc), await _graph_run(thread_id)
     data: dict[str, Any] = {
         "id": str(uuid.uuid4()),
         "workflow_id": workflow_id,
@@ -140,9 +145,16 @@ async def create_approval(
         "description": description,
         "status": "pending",
         "interrupt_data": interrupt_data,
-        "metadata": {**(metadata or {}), **await _graph_run(thread_id)},
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": {**(metadata or {}), **graph_run},
+        "created_at": now.isoformat(),
     }
+    expires_at = approval_expiry.deadline(interrupt_data.get(approval_expiry.PERIOD_KEY), now)
+    if expires_at and approval_expiry.is_unattended([
+        row for row in rows if row["node_name"] == node_name and _may_be_of_run(row, graph_run)
+    ]):
+        logger.warning("Nobody answers, so the next approval has no deadline: thread=%s", thread_id)
+    elif expires_at:
+        data["expires_at"] = expires_at
     if operational_role_id:
         data["operational_role_id"] = operational_role_id
     if requester:
@@ -204,6 +216,12 @@ async def _graph_run(thread_id: str) -> dict[str, str]:
         logger.warning("Run of an approval not read: thread=%s error=%s", thread_id, type(exc).__name__)
         return {}
     return {_GRAPH_RUN: run_id} if run_id else {}
+
+
+def _may_be_of_run(approval: dict[str, Any], graph_run: dict[str, str]) -> bool:
+    """Whether this run made it. Yes when either of the two is not recorded."""
+    recorded = (approval.get("metadata") or {}).get(_GRAPH_RUN)
+    return not recorded or not graph_run or recorded == graph_run[_GRAPH_RUN]
 
 
 async def _is_run_over(approval: dict[str, Any]) -> bool:
@@ -452,10 +470,12 @@ async def resolve_approval(
     Callers check first who may answer. The first answer wins, wherever it is
     given: later ones get ``ApprovalAlreadyResolvedError`` and queue nothing.
     ``ApprovalOutOfDateError`` means that the run no longer waits for this
-    approval, or that another approval of the same pause was answered.
+    approval, that another approval of the same pause was answered, or that it
+    has expired: from its deadline on a person can only reject.
     ``ActionTooLongError`` means that it can only be rejected (there), and
     ``CodeNotApprovedError`` that it cannot be answered yet.
-    ``resolved_via`` and the Slack user who clicked are kept in the metadata.
+    ``resolved_via`` ("app", "slack", or "expired" when nobody answered) and
+    the Slack user who clicked are kept in the metadata.
     If the resume was certainly not queued, the approval is opened again and
     ``ApprovalNotQueuedError`` is raised. If that is uncertain the decision
     stands, and the scheduler queues the same job again.
@@ -469,6 +489,8 @@ async def resolve_approval(
     pause = await _current_pause(row)
     await _ensure_not_stopped(row)
     await _ensure_nothing_cut_off(row)
+    if decision == "approved" and approval_expiry.is_late(row):
+        raise ApprovalOutOfDateError(approval_expiry.EXPIRED_MESSAGE)  # the scheduler closes it
     await _ensure_code_approved(row)
     if decision == "approved":
         _ensure_shown_whole(row, resolved_via)

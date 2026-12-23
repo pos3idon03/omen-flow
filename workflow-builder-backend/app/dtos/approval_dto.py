@@ -96,6 +96,10 @@ class ApprovalResponse(BaseModel):
         None,
         description="Creation timestamp (ISO 8601)",
     )
+    expires_at: Optional[str] = Field(
+        None,
+        description="When a pending request is rejected by the system (ISO 8601). None when it never expires",
+    )
     metadata: Optional[dict[str, Any]] = Field(
         None,
         description="Extra context attached by the node (e.g. draft content, diff preview, cost estimate)",

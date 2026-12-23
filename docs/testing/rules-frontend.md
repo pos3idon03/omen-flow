@@ -27,7 +27,13 @@ Run the tests of an app with `npm test` in its folder.
 | A tool that keeps failing: "Try again" or "Go on without it", never "Approved" | `chatReviewer`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `executeModalWaiting` |
 | A question that was left or closed stays closed after a reload and on another device; the server is told until it has heard it | `chatReviewer` | - |
 | A closed question says why, and is not called stopped or answered | `chatReviewer`, `approvalText` | `ApprovalsPage`, `executeModalWaiting`, `approvalText` |
-| A question that was answered so long ago that the rest has expired can be left | `chatReviewer` | `executeModalWaiting`; the test chat shows what is saved: `agentChatReviewer` |
+| A question that was closed or answered so long ago that the events of its run are gone can be left | `chatReviewer` | `executeModalWaiting`; the test chat shows what is saved: `agentChatReviewer` |
+| A request that nobody answered in time is under Expired with the closed ones, says "No answer in time." and is never called rejected | `components/approvals/__tests__/ApprovalGrid`, `components/approvals/__tests__/ApprovalSummary`, `components/approvals/__tests__/ApprovalCard`, `components/approvals/__tests__/ApprovalDetailModal`, `approvalRowDialog` | `ApprovalsPage` |
+| Whoever waits is told that nobody answered in time, not that a reviewer did | `chatReviewer`, `waitForReviewer` | `executeModalWaiting`, `waitForReviewer` |
+| An open request says when it expires, with the year when it is another one, and after that time that it has ended | `components/approvals/__tests__/ApprovalCard`, `components/approvals/__tests__/ApprovalDetailModal` | `approvalText`, `ApprovalsPage` |
+| The period of an Approval is stored in minutes, empty is never, and an invalid one is never sent to the server | - | `approvalExpiryField` |
+| Only an Approval that asks a reviewer has a period, not the approval of a tool | - | `approvalExpiryField` |
+| A period with an arrow for every answer warns that the next step still runs, and can be saved | - | `approvalExpiryField`, `WorkflowNodeEditorPage` |
 | A waiting page asks for the state once a minute, not while it is hidden, and stops with the first event | `waitForReviewer` | `waitForReviewer` |
 | A list stays on its page when it is read again | `components/approvals/__tests__/ApprovalColumn` | `ApprovalsPage` |
 

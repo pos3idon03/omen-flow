@@ -1,6 +1,7 @@
 """Approval messages with Approve and Reject buttons, sent by a shared Slack bot."""
 
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from app.features.approvals.approval_formatter import BLANK, TOOL_FAILURE, is_too_long, slack_content
@@ -116,6 +117,13 @@ def from_to_block(sender: str | None, role: str | None, has_role: bool) -> dict[
     return {"type": "section", "text": {"type": "plain_text", "text": text, "emoji": False}}
 
 
+def _deadline_section(expires_at: str) -> dict[str, Any]:
+    """Until when it can be answered, in the time zone of each reader."""
+    at = datetime.fromisoformat(expires_at).astimezone(timezone.utc)
+    shown = f"<!date^{int(at.timestamp())}^{{date_short}} at {{time}}|{at:%Y-%m-%d %H:%M} UTC>"
+    return section(f"Expires {shown}. Without an answer it counts as rejected.")
+
+
 def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[str, Any]:
     return {
         "type": "button",
@@ -128,6 +136,7 @@ def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[st
 
 def _build_blocks(
     from_to: dict[str, Any], prompt: str, content: str | None, approval_id: str, no_approval: str = "",
+    expires_at: str | None = None,
 ) -> list[dict[str, Any]]:
     """``from_to`` is a block; ``prompt`` is already escaped and shortened; ``content`` is raw. ``no_approval`` takes the place of Approve."""
     blocks: list[dict[str, Any]] = [
@@ -137,6 +146,8 @@ def _build_blocks(
     ]
     if content and content.strip():
         blocks.append(content_section(content)[0])
+    if expires_at:  # a block of its own, so it takes no room from what is approved
+        blocks.append(_deadline_section(expires_at))
     buttons = [_button("Reject", "danger", "workflow_reject", approval_id)]
     if no_approval:
         blocks.append(section(no_approval))
@@ -156,6 +167,7 @@ async def send_approval_message(
     prompt: str,
     content: str | None,
     no_approval: str = "",
+    expires_at: str | None = None,
 ) -> bool:
     """Ask for an approval in a Slack channel. False (logged) when it was not sent.
 
@@ -180,7 +192,8 @@ async def send_approval_message(
     text = shorten(prompt if prompt.strip() else _DEFAULT_PROMPT, MAX_SECTION_LENGTH)
     try:
         await slack_client.post_message(
-            token, slack_channel_id, text, blocks=_build_blocks(from_to, text, content, approval_id, no_approval),
+            token, slack_channel_id, text,
+            blocks=_build_blocks(from_to, text, content, approval_id, no_approval, expires_at),
         )
     except slack_client.SlackError as exc:
         logger.error(

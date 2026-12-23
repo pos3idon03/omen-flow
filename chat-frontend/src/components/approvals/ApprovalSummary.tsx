@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, ChevronDown, Send, Inbox, CheckCircle2, XCircle } from 'lucide-react';
+import { ArrowRight, ChevronDown, Send, Inbox, CheckCircle2, TimerOff, XCircle } from 'lucide-react';
 import type { ElementType } from 'react';
 import { useApprovalStore } from '../../stores/approvalStore';
+import { isExpired } from '../../utils/closedQuestion';
 import { filterLast7Days } from '../../utils/dateFilters';
 import ApprovalColumn from './ApprovalColumn';
 
 const REFRESH_INTERVAL_MS = 30_000;
 
-type SectionKey = 'toGive' | 'toReceive' | 'approved' | 'rejected';
+type SectionKey = 'toGive' | 'toReceive' | 'approved' | 'rejected' | 'expired';
 
 interface SectionConfig {
   key: SectionKey;
@@ -24,6 +25,7 @@ const SECTIONS: SectionConfig[] = [
   { key: 'toReceive', title: 'To Receive', emptyText: 'No pending requests', showActions: false, headerBg: 'bg-warning-soft', icon: Inbox },
   { key: 'approved', title: 'Approved', emptyText: 'No approved items', showActions: false, headerBg: 'bg-success-soft', icon: CheckCircle2 },
   { key: 'rejected', title: 'Rejected', emptyText: 'No rejected items', showActions: false, headerBg: 'bg-danger-soft', icon: XCircle },
+  { key: 'expired', title: 'Expired', emptyText: 'No expired items', showActions: false, headerBg: 'bg-surface-sunken/50', icon: TimerOff },
 ];
 
 export default function ApprovalSummary() {
@@ -66,15 +68,17 @@ export default function ApprovalSummary() {
     [done],
   );
   const rejected = useMemo(
-    () => filterLast7Days(done.filter((a) => a.status === 'rejected')),
+    () => filterLast7Days(done.filter((a) => a.status === 'rejected' && !isExpired(a))),
     [done],
   );
+  const expired = useMemo(() => filterLast7Days(done.filter(isExpired)), [done]);
 
   const approvalsMap: Record<SectionKey, import('../../types/approval').Approval[]> = {
     toGive,
     toReceive,
     approved,
     rejected,
+    expired,
   };
 
   const toggleSection = (key: SectionKey) => {

@@ -1,8 +1,8 @@
-import { Ban, Clock, CheckCircle, XCircle, Inbox, Eye, Bot, Wrench } from 'lucide-react';
+import { Clock, CheckCircle, TimerOff, XCircle, Inbox, Eye, Bot, Wrench } from 'lucide-react';
 import type { Approval } from '../../types/approval';
 import { isToolFailure } from '../../utils/actionReview';
-import { recipientOf, senderOf, UNKNOWN_SENDER } from '../../utils/approvalText';
-import { closedReason } from '../../utils/closedQuestion';
+import { deadlineOf, recipientOf, senderOf, UNKNOWN_SENDER } from '../../utils/approvalText';
+import { closedReason, isExpired } from '../../utils/closedQuestion';
 import { VisibleText } from '../shared/ActionArguments';
 
 const statusConfig = {
@@ -22,8 +22,8 @@ const statusConfig = {
     badgeClass: 'bg-danger-soft text-danger',
   },
   superseded: {
-    icon: Ban,
-    badge: 'Closed',
+    icon: TimerOff,
+    badge: 'Expired',
     badgeClass: 'bg-surface-sunken text-ink-muted',
   },
 } as const;
@@ -42,8 +42,9 @@ interface ApprovalCardProps {
 export default function ApprovalCard({ approval, compact = false, showActions = false, onOpen, onView }: ApprovalCardProps) {
   const meta = approval.metadata;
   const isAdvice = isToolFailure(meta ?? null);
-  const answered = approval.status === 'approved' || approval.status === 'rejected';
-  const config = { ...statusConfig[approval.status], ...(isAdvice && answered ? ANSWERED : {}) };
+  const expired = isExpired(approval);
+  const answered = !expired && approval.status !== 'pending';
+  const config = { ...statusConfig[expired ? 'superseded' : approval.status], ...(isAdvice && answered ? ANSWERED : {}) };
   const Icon = config.icon;
   const sender = senderOf(approval);
   const isAgent = meta?.target_type === 'agent';
@@ -52,6 +53,7 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
   const tool = meta?.tool_display_name || meta?.tool_name;
   const actionLabel = isAdvice && tool ? `${tool} keeps failing` : tool;
 
+  const deadline = deadlineOf(approval);
   const date = approval.created_at
     ? new Date(approval.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     : '';
@@ -110,7 +112,8 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
               <p>To: <VisibleText text={recipientOf(approval)} /></p>
             </div>
           )}
-          {approval.status === 'superseded' && (
+          {deadline && <p className="mt-1 text-xs text-ink-muted break-words">{deadline}</p>}
+          {expired && (
             <p className="mt-1 text-xs text-ink-muted break-words">{closedReason(approval)}</p>
           )}
 

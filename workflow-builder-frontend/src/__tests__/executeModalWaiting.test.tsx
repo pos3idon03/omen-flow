@@ -8,7 +8,7 @@ import apiClient from '../api/client';
 import { listApprovals } from '../api/approvals';
 import {
   approvalRow, failureEvent, guardEvent, NOT_IN_FULL, notShownError, notShownEvent, openQuestion, PARTLY_DONE, REVIEW,
-  reviewerWaitsError, reviewerWaitsEvent, RUN_OF_ROW, TOO_LONG,
+  reviewerWaitsError, reviewerWaitsEvent, RUN_OF_ROW, TIMED_OUT, TOO_LONG,
 } from './approvalRow';
 import { terminateThread } from '../api/execution';
 import { followRun, getRunStatus, resumeRun, startRun, terminateRun, withdrawRequest } from '../api/runs';
@@ -178,6 +178,16 @@ describe('ExecuteModal', () => {
     expect(screen.queryByText(sentence)).not.toBeInTheDocument();
   });
 
+  it('says that nobody answered in time, not that a reviewer did', async () => {
+    vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'running' });
+    vi.mocked(listApprovals).mockResolvedValue({ to_give: [], to_receive: [], done: [approvalRow(TIMED_OUT)] });
+    await start();
+    await tell({ type: 'interrupt', notification_channel: 'slack', resume_run_id: RUN_OF_ROW });
+    const card = await screen.findByRole('group', { name: 'No answer in time' });
+    expect(card).toHaveTextContent('This counts as rejected. The rest appears here soon.');
+    expect(card).not.toHaveTextContent('has answered');
+  });
+
   it('says that the rest is gone when it was answered long ago, and starts anew after it was left', async () => {
     vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'pending' });
     vi.mocked(listApprovals).mockResolvedValue({
@@ -185,11 +195,11 @@ describe('ExecuteModal', () => {
     });
     const user = await start();
     await tell({ type: 'interrupt', notification_channel: 'slack', resume_run_id: RUN_OF_ROW });
-    expect(await screen.findByRole('group', { name: 'A reviewer has answered' })).toHaveTextContent('cannot be shown here any more');
+    expect(await screen.findByRole('group', { name: 'No longer waiting for a reviewer' })).toHaveTextContent('cannot be shown here any more');
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Leave' }));
     expect(screen.getByText(
-      'A reviewer has answered this. What came of it cannot be shown here any more. The next Run starts a new conversation.',
+      'This no longer waits for a reviewer. What came of it cannot be shown here any more. The next Run starts a new conversation.',
     )).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Message'), ' again');

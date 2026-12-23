@@ -1,7 +1,7 @@
 import { listApprovals } from './approvals';
 import { followRun, getRunStatus, type RunEvent } from './runs';
 import type { Connection } from './sse';
-import { closedReason } from '../utils/closedQuestion';
+import { closedReason, isTimedOut } from '../utils/closedQuestion';
 import type { Approval } from '../types/approval';
 
 const CHECK_MS = 60_000;
@@ -18,10 +18,10 @@ export function isStillQueued(askedAt?: number): boolean {
 }
 
 /**
- * What the list of approvals says: still open, answered, or not in it.
- * `expired`: answered, but the events of the run that went on are gone.
+ * What the list of approvals says: still open, answered, rejected because nobody answered in time, or not in it.
+ * `expired`: no longer open, and the events of the run that went on are gone.
  */
-export type ReviewState = 'waiting' | 'answered' | 'expired' | 'missing';
+export type ReviewState = 'waiting' | 'answered' | 'timed_out' | 'expired' | 'missing';
 
 interface ReviewerWatch {
   onEvent: (event: RunEvent) => void;
@@ -44,7 +44,8 @@ export function waitForReviewer(runId: string, watch: ReviewerWatch): AbortContr
     if (!row) return 'missing';
     if (row.status === 'pending') return 'waiting';
     const run = await getRunStatus(runId).catch(() => null);
-    return run?.status === 'pending' && !isStillQueued(Date.parse(row.resolved_at ?? '')) ? 'expired' : 'answered';
+    if (run?.status === 'pending' && !isStillQueued(Date.parse(row.resolved_at ?? ''))) return 'expired';
+    return isTimedOut(row) ? 'timed_out' : 'answered';
   };
 
   const check = async () => {

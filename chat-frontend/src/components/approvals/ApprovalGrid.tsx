@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useApprovalStore } from '../../stores/approvalStore';
 import { useUIStore } from '../../stores/uiStore';
+import { isExpired } from '../../utils/closedQuestion';
 import Button from '../shared/Button';
 import ApprovalColumn from './ApprovalColumn';
 
@@ -54,8 +55,8 @@ export default function ApprovalGrid() {
   }, [fetchApprovals]);
 
   const approved = done.filter((a) => a.status === 'approved');
-  const rejected = done.filter((a) => a.status === 'rejected');
-  const closed = done.filter((a) => a.status === 'superseded');
+  const rejected = done.filter((a) => a.status === 'rejected' && !isExpired(a));
+  const expired = done.filter(isExpired);
   const isEmpty = toGive.length + toReceive.length + done.length === 0;
 
   if (loading && isEmpty) {
@@ -82,7 +83,7 @@ export default function ApprovalGrid() {
     { title: 'To Receive', approvals: toReceive, showActions: false },
     { title: 'Approved', approvals: approved, showActions: false },
     { title: 'Rejected', approvals: rejected, showActions: false },
-    { title: 'Closed', approvals: closed, showActions: false },
+    { title: 'Expired', approvals: expired, showActions: false },
   ];
 
   if (isMobile) {

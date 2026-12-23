@@ -84,14 +84,14 @@ const WHEN_TO_USE: Partial<Record<NodeType, string>> = {
   router:
     'Choose it when the next step depends on the result. By rule: the first rule that fits wins, for example "status is ok". By decision model: for a question that no simple rule answers, such as what a message is about.',
   human:
-    'Choose it when a person must agree before the workflow goes on. The reviewer sees what the steps before produced. A comment on a rejection goes along to the next step.',
+    'Choose it when a person must agree before the workflow goes on. The reviewer sees what the steps before produced. A comment on a rejection goes along to the next step. You can set after how long a request expires. After 3 in a row in one run, the next request waits without a limit.',
 };
 
 const ARROWS = [
   { name: 'Plain arrow', color: EDGE_COLOR_NORMAL, description: 'The next step always follows. Agents, Code steps and Start have one arrow out.' },
   { name: 'Arrows of a Decision', color: EDGE_COLOR_NORMAL, description: 'Draw one to each step it can choose. The rule that takes an arrow is written on it.' },
   { name: 'Approved', color: EDGE_COLOR_APPROVED, description: 'Followed when the reviewer approves. Without it the run ends there.' },
-  { name: 'Rejected', color: EDGE_COLOR_REJECTED, description: 'Followed when the reviewer rejects. It may lead back to an earlier step, which then gets the comment. Without it the run ends there.' },
+  { name: 'Rejected', color: EDGE_COLOR_REJECTED, description: 'Followed when the reviewer rejects, or does not answer in time. It may lead back to an earlier step, which then gets the comment. Without it the run ends there.' },
 ];
 
 const STRATEGY_DETAILS: Record<ReasoningStrategy, string> = {

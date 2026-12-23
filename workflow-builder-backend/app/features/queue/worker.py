@@ -681,7 +681,9 @@ async def run_user_resume(
     if target_type == "agent" and approval_id:
         await after_answer(workflow_id, thread_id, run_id, approval_id, result)
     elif approval_id:  # what a typed answer leads to stays in the app
-        await run_origin.deliver_resumed_result(thread_id=thread_id, human_input=human_input, result=result)
+        await run_origin.deliver_resumed_result(
+            thread_id=thread_id, human_input=human_input, result=result, approval_id=approval_id,
+        )
     return result
 
 

@@ -23,7 +23,7 @@ import { useStop } from '../../hooks/useStop';
 import { sendStop, stopAsked } from '../../stores/unsentStops';
 import { useWaitsForPlace, WAITS_FOR_PLACE } from '../../hooks/useWaitsForPlace';
 import {
-  afterRefusal, ANSWERED_LONG_AGO, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question,
+  afterRefusal, CLOSED_LONG_AGO, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
 import { plansAfter, type AgentPlan } from '../../utils/runProgress';
 import { filesAfter } from '../../utils/filesAfter';
@@ -899,7 +899,7 @@ export default function AgentChatPanel({
             onStop={handleStop}
             onLeave={() => {
               clearQuestion();
-              setNotice(question?.state === 'expired' ? ANSWERED_LONG_AGO : LEFT_QUESTION);
+              setNotice(question?.state === 'expired' ? CLOSED_LONG_AGO : LEFT_QUESTION);
             }}
           >
             <ActionReview

@@ -157,6 +157,22 @@ describe('WorkflowNodeEditorPage', () => {
     expect(screen.getByText(/Test Workflow/)).toBeInTheDocument();
   });
 
+  it.each([
+    ['for every answer', 'node-1', null, true],
+    ['for one answer', 'node-1', 'approved', false],
+    ['to the end', 'end', null, false],
+  ])('tells an Approval that may expire of an arrow that is followed anyway: %s', async (_which, target_id, condition, warns) => {
+    const ask = { ...MOCK_AGENT_NODE, id: 'ask', node_type: 'human' as const, config: { expires_after_minutes: 60 } };
+    seedStores([MOCK_AGENT_NODE, ask, { ...MOCK_AGENT_NODE, id: 'end', node_type: 'end' }]);
+    const { currentWorkflow } = useWorkflowStore.getState();
+    useWorkflowStore.setState({
+      currentWorkflow: { ...currentWorkflow!, edges: [{ id: 'e', workflow_id: 'wf-1', source_id: 'ask', target_id, condition }] },
+    });
+    renderPage('ask');
+    await userEvent.click(screen.getByRole('button', { name: 'Config' }));
+    expect(screen.queryAllByText(/the next step still runs/)).toHaveLength(warns ? 1 : 0);
+  });
+
   it('renders the Back to Workflow button', () => {
     renderPage('node-1');
     expect(screen.getByRole('button', { name: /Back to Workflow/ })).toBeInTheDocument();

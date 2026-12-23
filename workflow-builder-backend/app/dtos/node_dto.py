@@ -38,7 +38,9 @@ class CreateNodeRequest(BaseModel):
             "transformer: transform_type is 'code'. "
             "router: router_type is 'rule' (conditions: an ordered list of {field, operator, value, target}, where operator is "
             "contains, equals, greater_than or less_than and target is a node id, and otherwise_route) or 'decision' "
-            "(decision_instructions, decision_threshold, low_confidence_route)."
+            "(decision_instructions, decision_threshold, low_confidence_route). "
+            "human: expires_after_minutes is how long a reviewer may take before the request is rejected, "
+            "from 1 to 525600. Without it the request never expires."
         ),
     )
     department_id: Optional[str] = Field(

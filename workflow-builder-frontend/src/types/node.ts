@@ -172,6 +172,8 @@ export interface HumanConfig {
   slack_channel_id?: string;
   slack_bot_id?: string;
   operational_role_id?: string;
+  /** Without it the request never expires. */
+  expires_after_minutes?: number;
   llm_config?: InlineLLMConfig;
 }
 

@@ -8,6 +8,7 @@ afterwards, or the question is ended when nobody can be.
 from typing import Any
 
 from app.dal import agent_dal, approval_dal, workflow_dal
+from app.features.approvals.approval_expiry import PERIOD_KEY
 from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.agent_text import last_request
 from app.features.workflow.run_event_stream import was_thread_stopped
@@ -37,7 +38,7 @@ def note_of(question: dict[str, Any]) -> str:
 
 
 _PAUSE_KEYS = (
-    "slack_channel_id", "slack_bot_id", "operational_role_id",
+    "slack_channel_id", "slack_bot_id", "operational_role_id", PERIOD_KEY,
     "tool_name", "tool_args", "slack_tool_args", "hidden_args", "tool_call_id", "args_digest", "error_category",
     "agent_name", "tool_display_name", "approval_metadata",
 )
@@ -288,6 +289,7 @@ async def dispatch_approval(
             prompt=slack_prompt(interrupt, metadata),
             content=slack_content(interrupt).text,
             no_approval=refusal.message if refusal else "",
+            expires_at=approval.get("expires_at"),
         )
     except Exception as exc:
         logger.error(
