@@ -42,6 +42,7 @@ MARKITDOWN_MCP_URL = os.environ.get("MARKITDOWN_MCP_URL", "http://mcp-markitdown
 WORD_MCP_URL = os.environ.get("WORD_MCP_URL", "http://mcp-word:8025")
 POWERPOINT_MCP_URL = os.environ.get("POWERPOINT_MCP_URL", "http://mcp-powerpoint:8026")
 PDF_MCP_URL = os.environ.get("PDF_MCP_URL", "http://mcp-pdf:8027")
+YAHOO_FINANCE_MCP_URL = os.environ.get("YAHOO_FINANCE_MCP_URL", "http://mcp-yahoo-finance:8019")
 
 REMOTE_MCP_SERVERS: dict[str, str] = {
     "drawio": f"{DRAWIO_MCP_URL}/mcp",
@@ -50,7 +51,9 @@ REMOTE_MCP_SERVERS: dict[str, str] = {
     "word": f"{WORD_MCP_URL}/mcp",
     "powerpoint": f"{POWERPOINT_MCP_URL}/mcp",
     "pdf": f"{PDF_MCP_URL}/mcp",
+    "yahoo_finance": f"{YAHOO_FINANCE_MCP_URL}/mcp",
 }
+WITHOUT_FILES = frozenset({"drawio", "yahoo_finance"})  # the others read and write files of the shared folder, by name
 
 
 def internal_mcp_headers() -> dict[str, str]:
@@ -188,7 +191,7 @@ def _internal_toolkit_loader(key: str, label: str) -> Any:
 
             loaded = await load_mcp_tools_with_retry(key, _connect)
             namespace_tool_list(loaded, key)
-            if key != "drawio":  # the others read and write files of the shared folder, by name
+            if key not in WITHOUT_FILES:
                 look_at = _look_at(conn) if key == "powerpoint" else None
                 for tool in loaded:
                     names.keep_to_own_files(tool)
@@ -212,6 +215,7 @@ load_markitdown_toolkit = _internal_toolkit_loader("markitdown", "MarkItDown")
 load_word_toolkit = _internal_toolkit_loader("word", "Word")
 load_powerpoint_toolkit = _internal_toolkit_loader("powerpoint", "PowerPoint")
 load_pdf_toolkit = _internal_toolkit_loader("pdf", "PDF")
+load_yahoo_finance_toolkit = _internal_toolkit_loader("yahoo_finance", "Yahoo Finance")
 
 
 def build_mcp_url(base_url: str, api_key: str = "") -> str:

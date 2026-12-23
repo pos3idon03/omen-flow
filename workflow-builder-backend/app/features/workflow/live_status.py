@@ -59,6 +59,7 @@ _TOOLKITS = {  # how the names of their tools begin
     "markitdown_": "Reading the document",
     "sandbox_": "Working with files",
     "google_maps_": "Looking at the map",
+    "yahoo_finance_": "Looking at market data",
 }
 
 

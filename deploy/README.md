@@ -500,6 +500,10 @@ optional: run them once more with `omen-mcp-runner` in place of `omen-crawl`, an
 managed identity or IAM role, as above. An MCP server that must reach your own network needs an
 exception above them. The backend stays reachable for the runner, and asks for a login.
 
+The service for Yahoo Finance (profile `mcp`) also needs the internet: it runs packages that others wrote
+(yfinance and what that needs) and reads what Yahoo sends. It shares a network only with the backend and the
+worker. Run the same rules with `omen-yahoo`, so that a flaw there does not reach your own network.
+
 ### 6. Redis services
 
 Keep the Redis that comes with the stack, or use a single Redis. The app runs a

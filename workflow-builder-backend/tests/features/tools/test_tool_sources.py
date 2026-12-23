@@ -15,6 +15,7 @@ KEPT = {
     "crawl4ai", "google_maps_toolkit",
     "word_toolkit", "excel_toolkit", "powerpoint_toolkit", "pdf_toolkit",
     "drawio_toolkit", "markitdown_toolkit", "file_download_toolkit", "sandbox_toolkit",
+    "yahoo_finance_toolkit",
 }
 
 
@@ -48,6 +49,7 @@ FIRST_TEXTS = {
     "d5003e6e3af9fe870a5bd7ba44658c51", "be055a86ba97e1af47b72bcc1d3ad904",  # file_download_toolkit
     "42bde837f8aa83d8f396b48ba47c03ea", "4428d85b79bf1a2d26a61ecdcc91cf34",  # google_maps_toolkit
     "19efa83e5a1071516c36949ecb64b4e9", "7457bbbdf42ce5e4be4fe32ad0239b39",  # markitdown_toolkit
+    "0f05598a349b58609dcbe1dac1ff5917", "a9a7b0e300f12807f72c049ae1a840b2",  # yahoo_finance_toolkit
 }
 
 

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / "docs/testing/rules-backend.md"
 FOLDERS = {
     "": "workflow-builder-backend", "gateway": "auth-gateway", "reader": "documents-reader", "sandbox": "sandbox-service",
-    "mcp": "mcp-markitdown", "excel": "excel-mcp",
+    "mcp": "mcp-markitdown", "excel": "excel-mcp", "yahoo": "mcp-yahoo-finance",
 }
 
 

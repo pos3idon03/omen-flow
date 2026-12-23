@@ -36,7 +36,9 @@ if "--releases" in sys.argv:
         (commit, *texts(git("show", f"{commit}:./{FOLDER}/{name}")))
         # what main held after each change of a text; -m lists the merges
         for commit in git("log", "--first-parent", "-m", "--format=%h", "origin/main", "--", FOLDER).split()
-        for name in git("ls-tree", "--full-tree", "--name-only", f"{commit}:./{FOLDER}").split() if name in now
+        for name in git("ls-tree", "--full-tree", "--name-only", f"{commit}:./{FOLDER}").split()
+        # 078 deletes the first Yahoo tool, before the one of today is added: no database has its texts
+        if name in now and not (commit.startswith("6ad3242") and name == "yahoo_finance_toolkit.json")
     ]
     print("CREATE TABLE public.texts_now (source_tool text, tool_type text, description text, instructions text);")
     print("INSERT INTO public.texts_now VALUES", ",\n".join(row(*t) for t in now.values()) + ";")

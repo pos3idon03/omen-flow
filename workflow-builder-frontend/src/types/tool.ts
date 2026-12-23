@@ -148,6 +148,7 @@ export const TOOL_CATEGORIES: ToolCategory[] = [
       'file_download_toolkit',
     ],
   },
+  { key: 'finance', label: 'Finance', tools: ['yahoo_finance_toolkit'] },
 ];
 
 export const ALL_CATEGORIZED_TOOLS = new Set(TOOL_CATEGORIES.flatMap((c) => c.tools));

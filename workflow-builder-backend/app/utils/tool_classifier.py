@@ -33,7 +33,8 @@ WRITE_KEYWORDS = (
 # that does the work: leave one out when in doubt, then it asks. The file services'
 # tools here open a file and report on it. No sandbox tool is here: the sandbox
 # builds a shell command from the path that it is told to read. Nor is the
-# reader of web pages, nor Google Maps: an address or a question can carry data out.
+# reader of web pages, nor Google Maps, nor the search of Yahoo Finance: an address
+# or a question can carry data out.
 READ_ONLY_TOOLS: dict[str, frozenset[str]] = {
     "searxng_search": frozenset({"searxng_search"}),
     "searxng_academic_search": frozenset({"searxng_academic_search"}),
@@ -49,6 +50,10 @@ READ_ONLY_TOOLS: dict[str, frozenset[str]] = {
     "pdf_toolkit": frozenset({"pdf_read_pdf_plan"}),
     "powerpoint_toolkit": frozenset({
         "powerpoint_inspect_presentation", "powerpoint_validate_presentation_integrity", "powerpoint_read_presentation_plan",
+    }),
+    "yahoo_finance_toolkit": frozenset({
+        "yahoo_finance_get_quote", "yahoo_finance_get_price_history", "yahoo_finance_get_financial_statements",
+        "yahoo_finance_get_company_news",
     }),
 }
 

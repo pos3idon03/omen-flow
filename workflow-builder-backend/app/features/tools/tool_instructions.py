@@ -15,6 +15,7 @@ from app.features.shared_files import names
 from app.features.tools.loaders import google_maps
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
+    WITHOUT_FILES,
     get_custom_tools,
     internal_mcp_headers,
 )
@@ -66,7 +67,7 @@ async def _get_mcp_tools(cfg: dict[str, Any], *, user_id: str) -> list[Any]:
         tools = await MultiServerMCPClient({name: {
             "url": REMOTE_MCP_SERVERS[service], "transport": "streamable_http", "headers": internal_mcp_headers(),
         }}).get_tools()
-        if service != "drawio":  # as in the loader for agents: the others read and write files of the shared folder
+        if service not in WITHOUT_FILES:  # as in the loader for agents
             for tool in tools:
                 names.keep_to_own_files(tool)
         return tools
@@ -109,9 +110,9 @@ MAX_DESCRIBED_TOOLS = 60  # the others are named only
 MAX_SCHEMA_CHARS = 2000
 
 
-async def notes_from_the_tools(tool_id: str) -> str:
+async def notes_from_the_tools(tool_id: str, *, user_id: str) -> str:
     """Notes for a draft of the instructions, written from what the MCP server of *tool_id* says of its tools."""
-    tools = await _get_mcp_tools(await _get_tool_config(tool_id))
+    tools = await _get_mcp_tools(await _get_tool_config(tool_id), user_id=user_id)
     if not tools:
         raise WorkflowBuilderError("The server offers no tools, so there is nothing to write instructions about.", 400)
     parts = []

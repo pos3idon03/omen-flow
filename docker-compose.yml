@@ -137,6 +137,7 @@ services:
       - sandbox-internal
       - crawl
       - mcp-runner
+      - yahoo-finance
     deploy:
       resources:
         limits:
@@ -173,6 +174,7 @@ services:
       - sandbox-internal
       - crawl
       - mcp-runner
+      - yahoo-finance
     deploy:
       resources:
         limits:
@@ -466,6 +468,33 @@ services:
       resources:
         limits:
           memory: 2g
+    restart: unless-stopped
+
+  # Market data from Yahoo Finance. It reads the internet with packages of others, so it shares no
+  # network with the databases and the other tool servers. The backend and worker are on its network,
+  # and it can reach what this computer reaches. On a server, see "Firewall" in deploy/README.md.
+  mcp-yahoo-finance:
+    build:
+      context: ./mcp-yahoo-finance
+    container_name: mcp-yahoo-finance
+    profiles: [mcp, all]
+    expose:
+      - "8019"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    read_only: true
+    tmpfs:
+      - /tmp  # yfinance keeps its cookie and time zones there
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - yahoo-finance
+    deploy:
+      resources:
+        limits:
+          memory: 512m
     restart: unless-stopped
 
   mcp-word:
@@ -871,6 +900,8 @@ networks:
   crawl:
     driver: bridge
   mcp-runner:
+    driver: bridge
+  yahoo-finance:
     driver: bridge
 
 volumes:

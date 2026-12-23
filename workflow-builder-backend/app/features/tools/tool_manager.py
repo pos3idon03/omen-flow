@@ -30,6 +30,7 @@ def _register_builtin_loaders() -> None:
     BUILTIN_LOADERS["word_toolkit"] = mcp.load_word_toolkit
     BUILTIN_LOADERS["powerpoint_toolkit"] = mcp.load_powerpoint_toolkit
     BUILTIN_LOADERS["pdf_toolkit"] = mcp.load_pdf_toolkit
+    BUILTIN_LOADERS["yahoo_finance_toolkit"] = mcp.load_yahoo_finance_toolkit
     BUILTIN_LOADERS["sandbox_toolkit"] = sandbox.load_sandbox_toolkit
     BUILTIN_LOADERS["file_download_toolkit"] = files.load_file_download_toolkit
     BUILTIN_LOADERS["searxng_search"] = searxng.load_searxng_search

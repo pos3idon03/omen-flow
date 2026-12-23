@@ -23,7 +23,8 @@ def server(fake_db, as_role, monkeypatch):
     fake_db.seed("tools", {"id": TOOL, "name": "Tavily", "source_tool": "", "tool_type": "mcp", "url": "https://mcp.example"})
     offered = [SEARCH]
 
-    async def tools(cfg):
+    async def tools(cfg, *, user_id):
+        assert user_id == "role-user"  # who asks, see ``as_role``
         return offered
 
     monkeypatch.setattr(tool_instructions, "_get_mcp_tools", tools)
@@ -68,7 +69,7 @@ async def test_a_server_without_tools_gives_nothing_to_draft(client, fake_db, se
 
 
 async def test_a_server_that_cannot_be_reached_is_told(client, fake_db, server, monkeypatch):
-    async def fails(cfg):
+    async def fails(cfg, *, user_id):
         raise ConnectionError("refused")
 
     monkeypatch.setattr(tool_instructions, "_get_mcp_tools", fails)

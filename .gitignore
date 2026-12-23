@@ -21,6 +21,7 @@ tests
 !/excel-mcp/tests/
 !/pdf-mcp/tests/
 !/mcp-runner/tests/
+!/mcp-yahoo-finance/tests/
 .env
 .env.*example
 .env.production

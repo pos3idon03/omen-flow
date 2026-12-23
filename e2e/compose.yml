@@ -103,6 +103,7 @@ services:
   mcp-word: {container_name: !reset null}
   mcp-powerpoint: {container_name: !reset null}
   mcp-pdf: {container_name: !reset null}
+  mcp-yahoo-finance: {container_name: !reset null}
   gotenberg: {container_name: !reset null}
 
 networks:

@@ -28,6 +28,9 @@ _CATEGORY_PATTERNS: dict[str, list[str]] = {
     "design": [
         "drawio_toolkit",
     ],
+    "finance": [
+        "yahoo_finance_toolkit",
+    ],
 }
 
 _SOURCE_TO_CATEGORY: dict[str, str] = {}

@@ -3,6 +3,7 @@
 A name is that of a test file without `test_`, then of its tests without `test_`. Backend tests are in
 `workflow-builder-backend/tests/`, in the folder of their area. The others say so: `gateway` is `auth-gateway/tests/`,
 `reader` is `documents-reader/tests/`, `sandbox` is `sandbox-service/tests/`, `mcp` is `mcp-markitdown/tests/`,
+`yahoo` is `mcp-yahoo-finance/tests/`,
 `excel` is `excel-mcp/tests/`. What a person sees on a screen is in [rules-frontend.md](rules-frontend.md), and what only
 the real stack can show is in [rules-e2e.md](rules-e2e.md).
 
@@ -19,7 +20,7 @@ test `the_list_of_rules` fails when a name in this list does not exist.
 | Only four words approve where the person who asked may answer by typing: approved, approve, yes, true | `answer_words`: `no_other_word_approves`; `words_and_secrets`: `only_the_four_words_alone_approve` |
 | Approved by the shared Slack bot that asked, in its channel, and by no other bot or channel | `slack_approvals`: `personal_bot_cannot_approve`, `another_shared_bot_cannot_approve`, `a_click_from_another_slack_channel_is_refused`, `an_unsigned_click_is_refused` |
 | A guard or a step with a channel that nobody knows waits for a reviewer | `unknown_channels`: `a_stored_question_waits_for_a_reviewer`, `a_typed_yes_does_not_pass_it` |
-| The address of a page to read and a question to Google Maps leave for somebody else, so they wait behind a guard | `waiting_question_decides`: `an_address_waits_for_the_reviewer`; `google_maps`: `a_guarded_one_waits_because_the_question_leaves_for_google` |
+| The address of a page to read and a question to Google Maps leave for somebody else, so they wait behind a guard. So does a search at Yahoo Finance, which asks nobody without one | `waiting_question_decides`: `an_address_waits_for_the_reviewer`, `a_search_at_yahoo_waits_only_behind_a_guard`; `google_maps`: `a_guarded_one_waits_because_the_question_leaves_for_google` |
 | An answer belongs to one question: an old message, an old id or an old job answers nothing newer | `answers_match_actions`: `an_old_message_cannot_approve_a_newer_action`, `the_graph_itself_refuses_a_pause_that_ended`; `the_question_that_was_shown`: `a_text_never_answers_another_question` |
 | One answer lets one call through, with the arguments that were shown | `each_call_is_asked`: `the_same_call_again_in_one_run_is_asked_again`, `arguments_that_differ_from_the_question_do_not_run`, `two_calls_in_one_turn_are_answered_one_by_one` |
 | A tool name that a model gets wrong is never corrected: nothing else runs in its place, however alike it is spelled | `unknown_tools`: `a_name_that_is_spelled_like_another_tool_does_not_run_that_tool`, `nor_in_the_playground` |
@@ -144,6 +145,8 @@ app really has, so a new route without a decision fails there.
 | A tool of an agent that is written wrongly does not break it | `tools_the_app_runs`: `a_tool_that_is_written_wrongly_does_not_break_the_agent` |
 | An agent whose Google Maps has no key, or one that cannot be sent, works without it. It begins by saying so, gives nothing from memory as if it was looked up, and does not get the manual of the tool | `google_maps`: `an_agent_without_the_key_works_and_can_say_why`, `with_the_key_it_reads_the_manual`, `a_key_that_no_header_can_hold_is_not_quoted` |
 | The comparison of models says which chosen tool was not used because it is not configured | `areas_without_a_reviewer`: `the_comparison_says_which_tool_was_not_used` |
+| A new built-in tool is added to an installation that exists at its next start, once, and the tools that are there stay as they are | `yahoo_finance`: `an_installation_that_exists_gets_it_at_the_next_start` |
+| Yahoo Finance only reads. Behind a guard only its search asks, and what it is asked is never taken for the name of a file. When its service does not run, the tool counts as missing | `yahoo_finance`: `it_only_reads`, `behind_a_guard_only_the_search_asks_as_its_words_leave_for_yahoo`, `what_it_is_asked_is_never_taken_for_a_file`, `an_agent_is_told_when_the_service_does_not_run` |
 | What somebody writes about a built-in tool is what its agents read, and an emptied text is sent to none | `edited_instructions`: `an_edited_text_reaches_the_agent`, `an_emptied_text_sends_none`, `the_shipped_text_is_used_until_somebody_edits_it` |
 | The shipped governance policy names the real tools of the sandbox, and its rule lets an agent with the capability use them. Nothing hands the calls of agents to the policy yet | `the_shipped_policy`: `code_runs_only_with_the_capability` |
 | A long text that was made to keep the worker busy is read at once | `patterns`: `a_long_text_is_read_at_once`; `unfinished_runs`: `a_long_message_is_read_at_once` |
@@ -429,8 +432,13 @@ app really has, so a new route without a decision fails there.
 | At its start the service removes the sandboxes that it left, and never those of another installation or other containers | sandbox `what_a_sandbox_may`: `at_the_start_only_its_own_are_removed`, `without_a_name_none_is_removed`; `what_the_server_setup_promises`: `the_sandboxes_carry_the_name_that_compose_knows_this_installation_by` |
 | There are never more containers than allowed | sandbox `session_limit`: `many_at_the_same_moment_stay_within_the_limit` |
 | Files are written and read in the workspace only | sandbox `paths`: `path_outside_the_workspace_is_refused` |
-| A bundled MCP server asks for the key. All five have the same check | mcp `key`: `every_server_has_the_same_check_and_uses_it`, `without_the_key_nothing_comes_through`, `the_host_header_cannot_pretend_to_be_the_health_check` |
+| A bundled MCP server asks for the key. All six have the same check | mcp `key`: `every_server_has_the_same_check_and_uses_it`, `without_the_key_nothing_comes_through`, `the_host_header_cannot_pretend_to_be_the_health_check` |
 | It starts at once, and ends when its program does not answer | mcp `start`: `a_server_that_answers_is_used`, `a_server_that_never_answers_ends_the_proxy` |
+| Yahoo Finance answers nobody without the key, and each of its tools only reads. What is no symbol is never sent on | yahoo `server`: `without_the_key_nothing_is_answered`, `every_tool_only_reads`, `what_is_no_symbol_never_reaches_yahoo` |
+| A failure of Yahoo is told as a sentence, is not kept, and does not look like an empty result or an unknown symbol | yahoo `server`: `failures_become_sentences_and_are_not_kept`, `a_search_that_failed_is_not_an_empty_one`, `a_search_page_that_is_missing_is_no_unknown_symbol` |
+| A slow Yahoo is asked the same question once, and too many waiting questions are refused at once | yahoo `server`: `the_same_question_is_asked_once_and_outlives_who_asked_first`, `an_answer_that_comes_too_late_is_there_for_the_next_question`, `when_too_many_wait_a_new_question_is_refused_at_once` |
+| Its answers are kept for a short time and in a limited number. A long one says that it was shortened | yahoo `server`: `answers_are_kept_for_a_minute`, `no_tool_uses_an_answer_that_yfinance_kept`, `the_kept_answers_are_bounded`, `a_long_history_is_shortened_to_the_newest_and_says_so` |
+| A price in pence is not taken for one in pounds, and news has only links to the web | yahoo `server`: `a_price_in_pence_has_a_market_value_in_pounds`, `news_is_cut_and_only_links_to_the_web` |
 | A tool call is repeated only when the runner of MCP servers says that it reached no server. Nothing else is, as a tool can place an order | `mcp_by_a_command`: `a_call_after_a_restart_is_made_once_more`, `no_other_failure_is_tried_again`, `a_restart_after_the_order_places_no_second_one` |
 | An MCP server that never answers holds up nobody | `mcp_by_a_command`: `an_answer_that_ends_without_a_word_holds_up_nobody_and_is_not_asked_for_again`, `neither_does_a_list_of_tools_that_never_comes` |
 | No MCP server is started by a command while anybody can sign a token of the app, nor for a workflow that brings the command along | `mcp_by_a_command`: `no_command_runs_while_anybody_can_sign_a_token`, `a_workflow_cannot_bring_a_command_or_secrets_of_its_own` |

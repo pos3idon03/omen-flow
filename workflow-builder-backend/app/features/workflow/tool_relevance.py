@@ -34,6 +34,10 @@ _KEYWORD_TO_SOURCES: list[tuple[re.Pattern[str], list[str]]] = [
      ["crawl4ai"]),
     (re.compile(r"\b(?:maps?|locations?|directions|routes?|places?|nearby|opening\s+hours|weather|geocod\w*)\b", re.I),
      ["google_maps_toolkit"]),
+    (re.compile(r"\b(?:stocks?|share\s+prices?|tickers?|dividends?|financial\s+statements?|balance\s+sheets?|income\s+statements?|"
+                r"cash\s+flows?|market\s+cap\w*|yahoo\s+finance|μετοχ\w+|μ[εέ]ρ[ιί]σμα\w*|χρηματιστ[ηή]ρι\w+|ισολογισμ\w+|"
+                r"οικονομικ\w+\s+καταστ[αά]σε\w+)\b", re.I),
+     ["yahoo_finance_toolkit"]),
 
     # Documents -- Word
     (re.compile(r"\b(?:word|docx|document\s+creat|create\s+(?:a\s+)?document|report\s+creat|write\s+(?:a\s+)?report|letters?|proposals?|"
