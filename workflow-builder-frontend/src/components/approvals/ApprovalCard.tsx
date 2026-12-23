@@ -1,8 +1,8 @@
 import { Ban, Bot, CheckCircle, Clock, Eye, Inbox, Wrench, XCircle } from 'lucide-react';
 import { isToolFailure } from '../../utils/actionReview';
-import { recipientOf, senderOf, UNKNOWN_SENDER } from '../../utils/approvalText';
-import { closedReason } from '../../utils/closedQuestion';
-import type { Approval } from '../../types/approval';
+import { deadlineOf, recipientOf, senderOf, UNKNOWN_SENDER } from '../../utils/approvalText';
+import { closedReason, isExpired } from '../../utils/closedQuestion';
+import type { Approval, ApprovalStatus } from '../../types/approval';
 import { VisibleText } from '../shared/ActionArguments';
 
 const STATUS = {
@@ -15,8 +15,8 @@ const STATUS = {
   rejected: {
     icon: XCircle, badge: 'Rejected', color: 'text-danger', fill: 'bg-danger-soft',
   },
-  superseded: {
-    icon: Ban, badge: 'Closed', color: 'text-ink-muted', fill: 'bg-surface-sunken',
+  expired: {
+    icon: Ban, badge: 'Expired', color: 'text-ink-muted', fill: 'bg-surface-sunken',
   },
 } as const;
 
@@ -33,11 +33,13 @@ interface ApprovalCardProps {
 export default function ApprovalCard({ approval, canAnswer, onOpen }: ApprovalCardProps) {
   const { metadata } = approval;
   const isAdvice = isToolFailure(metadata);
-  const isAnswered = approval.status === 'approved' || approval.status === 'rejected';
+  const state = isExpired(approval) ? 'expired' : (approval.status as Exclude<ApprovalStatus, 'superseded'>);
+  const isAnswered = state === 'approved' || state === 'rejected';
   const { icon: Icon, badge, color, fill } = {
-    ...STATUS[approval.status], ...(isAdvice && isAnswered ? ANSWERED : {}),
+    ...STATUS[state], ...(isAdvice && isAnswered ? ANSWERED : {}),
   };
   const sender = senderOf(approval);
+  const deadline = deadlineOf(approval);
   const isAgent = metadata?.target_type === 'agent';
   const agentName = (isAgent ? approval.workflow_name : metadata?.agent_name || approval.node_name) || 'Agent';
   const tool = metadata?.tool_display_name || metadata?.tool_name;
@@ -78,9 +80,10 @@ export default function ApprovalCard({ approval, canAnswer, onOpen }: ApprovalCa
           <p>From: <VisibleText text={sender.name || sender.email || UNKNOWN_SENDER} /></p>
           <p>To: <VisibleText text={recipientOf(approval)} /></p>
         </div>
-        {approval.status === 'superseded' && (
+        {state === 'expired' && (
           <p className="mt-1 break-words text-xs text-ink-muted">{closedReason(approval)}</p>
         )}
+        {deadline && <p className="mt-1 text-xs text-ink-muted">{deadline}</p>}
 
         <button
           type="button"

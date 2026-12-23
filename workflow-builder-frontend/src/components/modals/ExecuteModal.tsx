@@ -25,7 +25,7 @@ import {
 } from '../../api/runs';
 import { isConversationGone, LOST_REQUEST, mayHaveBegun } from '../../utils/failedRequest';
 import {
-  afterRefusal, ANSWERED_LONG_AGO, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question,
+  afterRefusal, CLOSED_LONG_AGO, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
 import { isAboutTool, type ToolQuestion } from '../../utils/actionReview';
 import type { ApprovalDecision } from '../../types/approval';
@@ -136,7 +136,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     clearQuestion();
     // The old conversation still waits for the answer, or went on where nobody can see it.
     setThreadId('');
-    setNotice(`${question?.state === 'expired' ? ANSWERED_LONG_AGO : LEFT_QUESTION} ${NEXT_IS_NEW}`);
+    setNotice(`${question?.state === 'expired' ? CLOSED_LONG_AGO : LEFT_QUESTION} ${NEXT_IS_NEW}`);
   };
 
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');

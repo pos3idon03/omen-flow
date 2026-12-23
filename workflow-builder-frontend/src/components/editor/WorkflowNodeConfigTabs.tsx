@@ -14,6 +14,7 @@ import ToolsRequiringApproval from '../shared/ToolsRequiringApproval';
 import { useCanBuild } from '../../hooks/useRole';
 import SkillApprovalModal from '../modals/SkillApprovalModal';
 import ApprovalChannelConfig from '../shared/ApprovalChannelConfig';
+import ApprovalExpiryField from './ApprovalExpiryField';
 import CodeStepEditor from './CodeStepEditor';
 import type {
   NodeType,
@@ -37,7 +38,9 @@ import {
   STRATEGY_LABELS,
 } from '../../types/node';
 import { isFieldVisible } from '../../utils/executionModeFields';
+import { expiryProblem } from '../../utils/approvalExpiry';
 import { rulesOf, valueProblem } from '../../utils/flowHelpers';
+import { isForReviewer } from '../../utils/runQuestions';
 import { hasModel } from '../../utils/savedModel';
 import { useToolStore } from '../../stores/toolStore';
 import { usePromptStore } from '../../stores/promptStore';
@@ -56,6 +59,10 @@ import BrandIcon from '../shared/BrandIcon';
 import DecisionRouterFields from './DecisionRouterFields';
 import RuleRouterFields from './RuleRouterFields';
 
+const RUNS_ON = 'Without an answer in time the next step still runs';
+const USE_ANSWER_ARROWS =
+  ', because the arrow after this approval has no condition. Use Approved and Rejected arrows to stop it.';
+
 type TabKey = 'general' | 'llm' | 'prompt' | 'skills' | 'knowledge' | 'templates' | 'config';
 
 export interface WorkflowNodeConfigTabsProps {
@@ -69,6 +76,8 @@ export interface WorkflowNodeConfigTabsProps {
   workflowNodes?: NodeResponse[];
   /** The ids of the steps this one has an arrow to; without it this step is not on the canvas yet. */
   connectedIds?: string[];
+  /** An arrow that is followed after every answer leads from this Approval to another step. */
+  hasPlainArrow?: boolean;
   onNameChange: (name: string) => void;
   onDescriptionChange: (desc: string) => void;
   onConfigChange: (config: Record<string, unknown>) => void;
@@ -88,6 +97,7 @@ export default function WorkflowNodeConfigTabs({
   config,
   workflowNodes = [],
   connectedIds,
+  hasPlainArrow = false,
   onNameChange,
   onDescriptionChange,
   onConfigChange,
@@ -213,6 +223,14 @@ export default function WorkflowNodeConfigTabs({
   };
 
   const hasRuleProblem = nodeType === 'router' && config.router_type !== 'decision' && rulesOf(config).some(valueProblem);
+  const asksReviewer = nodeType === 'human' && isForReviewer(config.notification_channel || 'approvals_page');
+  const hasExpiryProblem = nodeType === 'human' && !!expiryProblem(config.expires_after_minutes);
+  // The server refuses such a period for every channel, and here nobody could see or correct it.
+  useEffect(() => {
+    if (hasExpiryProblem && !asksReviewer) onConfigChange({ ...config, expires_after_minutes: undefined });
+  }, [hasExpiryProblem, asksReviewer, config, onConfigChange]);
+  // An older kind of workflow, in which an Approval cannot have arrows for its answers.
+  const hasSupervisor = workflowNodes.some((n) => (n.node_type as string) === 'supervisor');
   const isTrigger = nodeType === 'trigger';
   const hasLLM = NODE_TYPES_WITH_LLM.includes(nodeType);
   const hasPrompt = nodeType === 'agent';
@@ -1112,6 +1130,13 @@ export default function WorkflowNodeConfigTabs({
                     }}
                     onChange={(updates) => onConfigChange({ ...config, ...updates })}
                   />
+                  {asksReviewer && (
+                    <ApprovalExpiryField
+                      value={config.expires_after_minutes}
+                      onChange={(minutes) => updateConfig('expires_after_minutes', minutes)}
+                      warning={hasPlainArrow ? `${RUNS_ON}${hasSupervisor ? '.' : USE_ANSWER_ARROWS}` : ''}
+                    />
+                  )}
                 </div>
               )}
               {nodeType === 'transformer' && (
@@ -1149,7 +1174,7 @@ export default function WorkflowNodeConfigTabs({
             <Button variant="secondary" onClick={onCancel}>Cancel</Button>
           )}
           {canBuild ? (
-            <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || hasRuleProblem || saving}>
+            <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || hasRuleProblem || hasExpiryProblem || saving}>
               <Save size={14} />
               {saving ? 'Saving...' : mode === 'create' ? 'Add Node' : 'Save Changes'}
             </Button>

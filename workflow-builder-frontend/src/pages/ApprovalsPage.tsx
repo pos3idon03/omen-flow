@@ -7,6 +7,7 @@ import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import { useUIStore } from '../stores/uiStore';
 import { isToolFailure } from '../utils/actionReview';
+import { isExpired } from '../utils/closedQuestion';
 import type { Approval, ApprovalDecision, ApprovalLists } from '../types/approval';
 
 const REFRESH_MS = 15_000;
@@ -89,7 +90,7 @@ export default function ApprovalsPage() {
   // Somebody else can answer or close it while it is open: then it is in another list.
   const shown = selected && (all.find((a) => a.id === selected.id) ?? selected);
   const isAsked = !!shown && !!lists?.to_receive.some((a) => a.id === shown.id);
-  const done = (status: Approval['status']) => lists?.done.filter((a) => a.status === status) ?? [];
+  const done = (status: ApprovalDecision) => lists?.done.filter((a) => a.status === status && !isExpired(a)) ?? [];
 
   return (
     <>
@@ -142,7 +143,7 @@ export default function ApprovalsPage() {
             />
             <ApprovalColumn title="Approved" approvals={done('approved')} empty="Nothing approved yet." onOpen={select} />
             <ApprovalColumn title="Rejected" approvals={done('rejected')} empty="Nothing rejected yet." onOpen={select} />
-            <ApprovalColumn title="Closed" approvals={done('superseded')} empty="Nothing closed without an answer." onOpen={select} />
+            <ApprovalColumn title="Expired" approvals={lists.done.filter(isExpired)} empty="Nothing expired yet." onOpen={select} />
           </div>
         )}
       </div>

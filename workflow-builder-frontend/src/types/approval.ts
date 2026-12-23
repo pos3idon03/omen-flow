@@ -23,6 +23,8 @@ export interface ApprovalMetadata {
   /** 'tool_failure' when the agent asks what to do about a tool that keeps failing; `failure` then says it all. */
   question?: string;
   failure?: string;
+  /** 'expired' when nobody answered in time: the status is then `rejected`. */
+  resolved_via?: string;
   /** Why it was closed without an answer. `closed_reason` is a sentence, when there is one. */
   closed_by?: string;
   closed_reason?: string;
@@ -49,6 +51,8 @@ export interface Approval {
   resolved_by: string | null;
   resolved_at: string | null;
   created_at: string | null;
+  /** Null when it never expires. An older server does not send it. */
+  expires_at?: string | null;
   metadata: ApprovalMetadata | null;
   run_id: string | null;
 }

@@ -20,9 +20,15 @@ interface WaitingForReviewerProps {
   onLeave: () => void;
 }
 
+function titleOf(state?: ReviewState): string {
+  if (state === 'timed_out') return 'No answer in time';
+  return state === 'expired' ? 'No longer waiting for a reviewer' : 'Waiting for a reviewer';
+}
+
 function whatNow(goesOnHere: boolean, state?: ReviewState): string {
   if (!goesOnHere) return 'The rest cannot be shown here. Ask again after the answer.';
   if (state === 'answered') return 'The reviewer has answered. The rest appears here soon.';
+  if (state === 'timed_out') return 'This counts as rejected. The rest appears here soon.';
   if (state === 'expired') return 'The rest cannot be shown here any more. Leave this to go on.';
   if (state === 'missing') {
     return 'This question is not in your list of approvals. You can keep waiting, or leave it and go on here.';
@@ -47,7 +53,7 @@ export default function WaitingForReviewer({
     >
       <p role="status" className="flex items-center gap-2 text-sm font-medium text-ink">
         <Clock size={14} className="shrink-0 text-warning" />
-        <span id={titleId}>{isExpired ? 'A reviewer has answered' : 'Waiting for a reviewer'}</span>
+        <span id={titleId}>{titleOf(state)}</span>
       </p>
       {children}
       <p role="status" className="text-xs text-ink-muted">{whatNow(goesOnHere, state)}</p>

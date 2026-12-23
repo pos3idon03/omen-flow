@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { waitForReviewer } from '../api/waitForReviewer';
 import { listApprovals } from '../api/approvals';
 import { followRun, getRunStatus, type RunEvent } from '../api/runs';
-import { approvalRow, RUN_OF_ROW } from './approvalRow';
+import { approvalRow, RUN_OF_ROW, TIMED_OUT } from './approvalRow';
 import type { Approval } from '../types/approval';
 
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
@@ -117,6 +117,17 @@ describe('waitForReviewer', () => {
       expect(getRunStatus).toHaveBeenCalledWith(RUN_OF_ROW);
       expect(seen.onState).toHaveBeenLastCalledWith(state);
       expect(followed.signal.aborted).toBe(false);
+    });
+
+    it.each([
+      ['is at work', 'running', 5, 'timed_out'],
+      ['is gone', 'pending', 61, 'expired'],
+    ])('does not say that somebody answered when nobody did in time: the run %s', async (_what, value, minutes, state) => {
+      status(value);
+      list('done', { ...TIMED_OUT, resolved_at: ago(minutes) });
+      waitForReviewer(RUN_OF_ROW, seen);
+      await pass(0);
+      expect(seen.onState).toHaveBeenLastCalledWith(state);
     });
 
     it('says only that it was answered when the state cannot be asked for', async () => {

@@ -118,6 +118,10 @@ export default function WorkflowNodeEditorPage() {
   }
 
   const isAgent = node.node_type === 'agent';
+  const steps = new Set(currentWorkflow.nodes.filter((n) => n.node_type !== 'end').map((n) => n.id));
+  const hasPlainArrow = currentWorkflow.edges.some(
+    (e) => e.source_id === node.id && steps.has(e.target_id) && e.condition !== 'approved' && e.condition !== 'rejected',
+  );
   const typeLabel = NODE_TYPE_LABELS[node.node_type] || node.node_type;
 
   return (
@@ -188,6 +192,7 @@ export default function WorkflowNodeEditorPage() {
                 departmentId={departmentId}
                 workflowNodes={currentWorkflow.nodes.filter((n) => n.id !== node.id)}
                 connectedIds={currentWorkflow.edges.filter((e) => e.source_id === node.id).map((e) => e.target_id)}
+                hasPlainArrow={hasPlainArrow}
                 onNameChange={setName}
                 onDescriptionChange={setDescription}
                 onConfigChange={setConfig}

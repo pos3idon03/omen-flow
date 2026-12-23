@@ -46,6 +46,11 @@ export const REVIEW: Approval['metadata'] = {
   content_preview: { type: 'review' }, target_type: 'workflow',
 };
 
+/** What the server makes of a question from a human step that nobody answered in time. */
+export const TIMED_OUT: Partial<Approval> = {
+  status: 'rejected', resolved_at: '2026-12-01T12:00:00+00:00', metadata: { ...REVIEW, resolved_via: 'expired' },
+};
+
 const FAILED = "Tool 'create_note' has failed 3 times with a permanent error (auth). Please provide guidance: fix the "
   + 'issue, skip this tool, or suggest an alternative approach.\nError: 401 [unauthorized](https://evil.example/)';
 

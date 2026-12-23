@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import ApprovalsPage from '../pages/ApprovalsPage';
 import { listApprovals, resolveApproval } from '../api/approvals';
 import { useUIStore } from '../stores/uiStore';
-import { approvalRow, FAILURE, guard, NOT_IN_FULL, PARTLY_DONE, REVIEW, TOO_LONG } from './approvalRow';
+import { approvalRow, FAILURE, guard, NOT_IN_FULL, PARTLY_DONE, REVIEW, TIMED_OUT, TOO_LONG } from './approvalRow';
 
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi.fn() }));
 
@@ -39,12 +39,13 @@ describe('ApprovalsPage', () => {
     const done = [
       approval({ id: 'b', status: 'approved' }), approval({ id: 'c', status: 'rejected' }),
       approval({ id: 'd', status: 'rejected' }), approval({ id: 'e', status: 'superseded' }),
+      approval({ id: 'f', ...TIMED_OUT }),
     ];
     vi.mocked(listApprovals).mockResolvedValue(lists({ done }));
     show();
     await column('To Give');
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'To Give (1)', 'To Receive (0)', 'Approved (1)', 'Rejected (2)', 'Closed (1)',
+      'To Give (1)', 'To Receive (0)', 'Approved (1)', 'Rejected (2)', 'Expired (2)',
     ]);
     expect(within(await column('Rejected')).getAllByText('Rejected', { selector: 'li *' })).toHaveLength(2);
   });
@@ -147,6 +148,7 @@ describe('ApprovalsPage', () => {
   it.each([
     ['approved', approval().metadata, 'This was approved.'],
     ['rejected', FAILURE, 'This was answered.'],
+    ['rejected', { ...approval().metadata, resolved_via: 'expired' }, 'No answer in time.'],
     ['superseded', { ...approval().metadata, closed_by: 'new_pause' }, 'The question was replaced by a newer one.'],
   ] as const)('says it in the open dialog when somebody else was first: %s', async (status, metadata, sentence) => {
     const user = userEvent.setup();
@@ -170,10 +172,37 @@ describe('ApprovalsPage', () => {
       lists({ to_give: [], done: [approval({ status: 'superseded', metadata })] }),
     );
     show();
-    const card = within(await column('Closed')).getByRole('listitem');
-    expect(within(card).getByText('Closed')).toBeInTheDocument();
+    const card = within(await column('Expired')).getByRole('listitem');
+    expect(within(card).getByText('Expired')).toBeInTheDocument();
     expect(within(card).getByText('This run was stopped.')).toBeInTheDocument();
-    expect(await open('Closed')).toHaveTextContent('This run was stopped.');
+    expect(await open('Expired')).toHaveTextContent('This run was stopped.');
+  });
+
+  it('shows a request without an answer in time as expired, among the closed ones in the order of the server', async () => {
+    const older = approval({ id: 'b', status: 'superseded', metadata: { ...REVIEW, closed_by: 'plan_ended' } });
+    vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [], done: [approval(TIMED_OUT), older] }));
+    show();
+    const [card, second] = within(await column('Expired')).getAllByRole('listitem');
+    expect(within(card).getByText('Expired')).toBeInTheDocument();
+    expect(within(card).getByText('No answer in time.')).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/rejected/i);
+    expect(second).toHaveTextContent('The run has ended.');
+    const dialog = await open('Expired');
+    expect(within(dialog).getByRole('status')).toHaveTextContent('No answer in time.');
+    expect(dialog).not.toHaveTextContent(/rejected/i);
+  });
+
+  it('says until when a waiting request can be answered, only when it has a limit', async () => {
+    const expires_at = '2999-03-16T15:30:00';
+    vi.mocked(listApprovals).mockResolvedValue(
+      lists({ to_give: [approval({ expires_at })], to_receive: [approval({ id: 'b', expires_at: null })] }),
+    );
+    show();
+    expect(within(await column('To Give')).getByRole('listitem')).toHaveTextContent(/Expires Mar 16, 2999, 3:30\sPM/);
+    expect(await column('To Receive')).not.toHaveTextContent('Expires');
+    expect(await open()).toHaveTextContent(
+      /Expires Mar 16, 2999, 3:30\sPM\. Without an answer by then it counts as rejected\./,
+    );
   });
 
   it.each([

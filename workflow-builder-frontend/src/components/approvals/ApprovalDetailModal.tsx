@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Bot, Clock, MessageSquare, Paperclip, Workflow, type LucideIcon } from 'lucide-react';
 import { isToolFailure } from '../../utils/actionReview';
-import { descriptionOf, whoAnswers } from '../../utils/approvalText';
-import { closedReason } from '../../utils/closedQuestion';
+import { deadlineOf, descriptionOf, whoAnswers } from '../../utils/approvalText';
+import { closedReason, isExpired } from '../../utils/closedQuestion';
 import type { Approval, ApprovalDecision, OriginalInput } from '../../types/approval';
 import { VisibleText } from '../shared/ActionArguments';
 import ActionReview from '../shared/ActionReview';
@@ -22,7 +22,7 @@ function Fact({ icon: Icon, label, children }: { icon: LucideIcon; label: string
 /** What became of it. Somebody else can answer or close it while the dialog is open. */
 function outcomeOf(approval: Approval): string {
   if (approval.status === 'pending') return '';
-  if (approval.status === 'superseded') return closedReason(approval);
+  if (isExpired(approval)) return closedReason(approval);
   return `This was ${isToolFailure(approval.metadata) ? 'answered' : approval.status}.`;
 }
 
@@ -68,6 +68,7 @@ export default function ApprovalDetailModal({ approval, refusal, onClose, onAnsw
   const agentName = isAgent ? approval.workflow_name : metadata?.agent_name || approval.node_name;
   const description = descriptionOf(approval);
   const isPending = approval.status === 'pending';
+  const deadline = deadlineOf(approval);
 
   // The buttons can be gone now, and the focus with them.
   useEffect(() => {
@@ -83,6 +84,10 @@ export default function ApprovalDetailModal({ approval, refusal, onClose, onAnsw
           {!isAgent && <Fact icon={Workflow} label="Workflow">{approval.workflow_name}</Fact>}
           {approval.created_at && <Fact icon={Clock} label="Asked">{new Date(approval.created_at).toLocaleString()}</Fact>}
         </div>
+
+        {deadline && (
+          <p className="text-sm text-ink">{deadline}. Without an answer by then it counts as rejected.</p>
+        )}
 
         {/* Always there, so that a change is read out while the dialog is open. */}
         <p role="status" className="text-sm text-ink empty:sr-only">
