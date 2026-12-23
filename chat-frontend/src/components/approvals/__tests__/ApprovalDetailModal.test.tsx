@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -86,8 +86,9 @@ describe('ApprovalDetailModal', () => {
   it('shows the arguments of a tool as they are, with hidden characters, and no Markdown', () => {
     const value = '[10 EUR](https://pay.example/?amount=99999)\u202E';
     show(approvalRow({ metadata: { ...guard({ body: value }), tool_args: { body: 'something else' } } }));
-    expect(screen.getByRole('definition').textContent).toBe('[10 EUR](https://pay.example/?amount=99999)[U+202E]');
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    const shown = screen.getAllByRole('definition').at(-1)!;
+    expect(shown.textContent).toBe('[10 EUR](https://pay.example/?amount=99999)[U+202E]');
+    expect(within(shown).queryByRole('link')).not.toBeInTheDocument();
     expect(screen.queryByText('something else')).not.toBeInTheDocument();
   });
 
@@ -125,6 +126,13 @@ describe('ApprovalDetailModal', () => {
     show(approvalRow({ workflow_name: 'Memo writer', metadata: { ...approvalRow().metadata, target_type: 'agent' } }));
     expect(screen.getByText('Memo writer').textContent).toBe('Agent: Memo writer');
     expect(screen.queryByText('Workflow:')).not.toBeInTheDocument();
+  });
+
+  it('says once from whom it comes and to whom it goes', () => {
+    show(approvalRow());
+    expect(screen.getAllByRole('definition').slice(0, 2).map((line) => line.textContent)).toEqual(['ana · ana@example.com', 'Finance']);
+    expect(screen.getByRole('link', { name: 'ana@example.com' })).toHaveAttribute('href', 'mailto:ana@example.com');
+    expect(screen.getAllByText('Finance')).toHaveLength(1);
   });
 
   it('says who answers what this person asked for', () => {

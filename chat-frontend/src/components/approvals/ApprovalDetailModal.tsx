@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bot, Clock, MessageSquare, Paperclip, Users, Workflow } from 'lucide-react';
+import { Bot, Clock, MessageSquare, Paperclip, Workflow } from 'lucide-react';
 import type { Approval, ApprovalDecision, OriginalInput } from '../../types/approval';
 import { useApprovalStore } from '../../stores/approvalStore';
 import { useChatStore } from '../../stores/chatStore';
@@ -11,6 +11,7 @@ import { VisibleText } from '../shared/ActionArguments';
 import ActionReview from '../shared/ActionReview';
 import Modal from '../shared/Modal';
 import RequestText from '../shared/RequestText';
+import FromTo from './FromTo';
 
 const FACT = 'flex min-w-0 items-center gap-1.5 rounded-md bg-spotify-gray/50 px-2.5 py-1 text-xs text-spotify-silver';
 
@@ -69,12 +70,10 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
 
   return (
     <div className="space-y-4">
+      <FromTo approval={approval} />
       <div className="flex flex-wrap items-center gap-2">
         {agentName && <span className={FACT}><Bot size={12} className="shrink-0" aria-hidden /><span className="sr-only">Agent: </span>{agentName}</span>}
         {!isAgent && <span className={FACT}><Workflow size={12} className="shrink-0" aria-hidden /><span className="sr-only">Workflow: </span>{approval.workflow_name}</span>}
-        {approval.operational_role_name && (
-          <span className={FACT}><Users size={12} className="shrink-0" aria-hidden /><span className="sr-only">Reviewer: </span>{approval.operational_role_name}</span>
-        )}
         {date && <span className={FACT}><Clock size={12} className="shrink-0" aria-hidden />{date}</span>}
       </div>
 

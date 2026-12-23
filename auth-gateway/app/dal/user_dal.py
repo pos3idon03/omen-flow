@@ -23,6 +23,18 @@ async def get_user_by_id(conn: asyncpg.Connection, user_id: UUID) -> User | None
     return _row_to_user(row) if row else None
 
 
+async def list_contacts(conn: asyncpg.Connection, user_ids: list[UUID]) -> list[asyncpg.Record]:
+    """The id, username and email of these users. Unknown ones are left out."""
+    return await conn.fetch(
+        """
+        SELECT id, COALESCE(raw_user_meta_data->>'username', split_part(email, '@', 1)) AS username, email
+        FROM auth.users
+        WHERE id = ANY($1::uuid[])
+        """,
+        user_ids,
+    )
+
+
 async def get_user_by_email(conn: asyncpg.Connection, email: str) -> User | None:
     row = await conn.fetchrow(f"{_USER_SELECT} WHERE email = $1", _normal(email))
     return _row_to_user(row) if row else None

@@ -46,6 +46,8 @@ def transfers(note: str) -> list[dict[str, Any]]:
 
 
 def has_rights(person: Any) -> None:
-    """What the gateway tells the worker about somebody who was made up here."""
-    known = {"platform_role": person.role, "workflow_access": person.access}
+    """What the gateway tells the backend about somebody who was made up here."""
+    known = {
+        "platform_role": person.role, "workflow_access": person.access, "username": person.name, "email": person.email,
+    }
     _http.put(f"/control/people/{person.id}", json=known).raise_for_status()

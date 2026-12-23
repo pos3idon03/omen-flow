@@ -82,6 +82,16 @@ def test_rejected_on_screen_it_does_not_run(payment, as_user, reviewer, screen):
     assert any("Far too much" in m["text"] for r in records("model", "agent", payment.note) for m in r["messages"])
 
 
+@pytest.mark.parametrize("site", [CHAT, BUILDER])
+def test_the_reviewer_sees_who_sent_it_and_how_to_reach_them(payment, as_user, user, screen, site):
+    payment.ask(as_user)
+    page = screen(payment.reviewer, site, "/approvals")
+    expect(page.get_by_text(f"From: {user.name}", exact=True)).to_be_visible()
+    request = open_request(page, payment)
+    expect(request.get_by_role("definition").filter(has_text=user.name)).to_contain_text(user.email)
+    expect(request.get_by_role("link", name=user.email)).to_have_attribute("href", f"mailto:{user.email}")
+
+
 def test_approved_in_two_tabs_it_runs_once(payment, as_user, screen):
     run = payment.ask(as_user)
     tabs = [open_request(screen(payment.reviewer, CHAT, "/approvals"), payment) for _ in range(2)]

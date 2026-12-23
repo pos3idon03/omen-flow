@@ -326,14 +326,14 @@ async def test_slack_never_cuts_the_warning(dispatch, rows, slack):  # noqa: F81
     room = slack_approval.MAX_SECTION_LENGTH - len(slack_approval.SHORTENED_NOTE)
     await dispatch(interrupt_prompt="x" * room, may_be_partly_done=True)
     [message] = slack.sent
-    assert sections(message)[0].startswith(PARTLY_DONE) and buttons(message) == ["workflow_reject"]
+    assert sections(message)[1].startswith(PARTLY_DONE) and buttons(message) == ["workflow_reject"]
     with pytest.raises(TooLongForSlackError):
         approval_manager._ensure_shown_whole(rows()[0], "slack")
 
 
 async def test_a_warning_above_a_short_action_leaves_both_buttons(dispatch, slack):  # noqa: F811
     await dispatch(may_be_partly_done=True)
-    assert sections(slack.sent[0])[0].startswith(PARTLY_DONE)
+    assert sections(slack.sent[0])[1].startswith(PARTLY_DONE)
     assert buttons(slack.sent[0]) == ["workflow_approve", "workflow_reject"]
 
 
@@ -372,7 +372,7 @@ async def test_slack_says_what_the_buttons_do_for_a_failing_tool(dispatch, slack
         interrupt_type="tool_failure", tool_name="create_note", interrupt_prompt=FAILING, interrupt_content=None,
         may_be_partly_done=True,
     )
-    [text] = sections(slack.sent[0])
+    _, text = sections(slack.sent[0])
     assert text.startswith(PARTLY_DONE) and FAILING in text and buttons(slack.sent[0]) == ["workflow_approve", "workflow_reject"]
     assert text.endswith(
         "Approve: the agent is told to try this tool again. Reject: the agent is told to go on without it."

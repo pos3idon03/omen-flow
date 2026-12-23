@@ -51,6 +51,8 @@ class _OneDatabase(sqlite3.Connection):
 def _plain(value):
     if isinstance(value, datetime):
         return value.astimezone(UTC).isoformat(timespec="microseconds")
+    if isinstance(value, list):
+        return json.dumps([_plain(item) for item in value])
     return str(value) if isinstance(value, uuid.UUID) else value
 
 
@@ -79,6 +81,7 @@ class FakePostgres:
         return None
 
     def _run(self, sql: str, args: tuple) -> sqlite3.Cursor:
+        sql = re.sub(r"= ANY\((\$\d+)::uuid\[\]\)", r"IN (SELECT value FROM json_each(\1))", sql)
         sql = re.sub(r"::[\w.]+", "", sql).replace("ILIKE $1", "LIKE $1 ESCAPE '\\'")
         sql = re.sub(r"raw_user_meta_data \|\| (\$\d+)", r"json_patch(raw_user_meta_data, \1)", sql)  # jsonb ||, but drops keys set to null
         sql = re.sub(r"\$(\d+)", r"?\1", sql)

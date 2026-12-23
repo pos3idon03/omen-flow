@@ -13,6 +13,7 @@ from typing import Any
 from app.dal import approval_dal, operational_role_dal
 from app.features.approvals import approval_resume
 from app.features.approvals.approval_formatter import is_too_long
+from app.features.auth import user_contacts
 from app.features.auth.context import AuthContext
 from app.features.queue.queue_manager import QueueReplyLostError
 from app.features.workflow import agent_history, pause_gate, thread_lock
@@ -543,10 +544,7 @@ async def get_approvals_for_user(ctx: AuthContext) -> dict[str, list[dict[str, A
         )
     to_receive = await approval_dal.list_requested_by(user_id) if user_id else []
     done = await approval_dal.list_done_for_user(user_id, role_ids)
-    requester_names = await _get_requester_names(to_give, to_receive, done)
-    to_give = _attach_requester_names(to_give, requester_names)
-    to_receive = _attach_requester_names(to_receive, requester_names)
-    done = _attach_requester_names(done, requester_names)
+    await _name_requesters(to_give + to_receive + done)
     await _name_roles(to_give + to_receive + done)
 
     logger.debug(
@@ -576,36 +574,20 @@ async def _name_roles(approvals: list[dict[str, Any]]) -> None:
         row["operational_role_name"] = names.get(str(row.get("operational_role_id")))
 
 
-async def _get_requester_names(*approval_lists: list[dict[str, Any]]) -> dict[str, str]:
-    requester_ids: set[str] = set()
-    for approvals in approval_lists:
-        for approval in approvals:
-            requested_by = approval.get("requested_by")
-            if requested_by:
-                requester_ids.add(str(requested_by))
-
-    if not requester_ids:
-        return {}
-
-    return await approval_dal.get_usernames_for_user_ids(list(requester_ids))
+async def _name_requesters(approvals: list[dict[str, Any]]) -> None:
+    """Add the name and the email address of who sent each. It checks no rights: only for rows that the reader may see."""
+    user_ids = {str(row["requested_by"]) for row in approvals if row.get("requested_by")}
+    if not user_ids:
+        return
+    contacts = await user_contacts.contacts_of(sorted(user_ids))
+    for row in approvals:
+        name, email = contacts.get(str(row.get("requested_by")), ("", ""))
+        row["requested_by_name"], row["requested_by_email"] = name or None, email or None
 
 
-def _attach_requester_names(
-    approvals: list[dict[str, Any]],
-    requester_names: dict[str, str],
-) -> list[dict[str, Any]]:
-    if not approvals:
-        return approvals
-    if not requester_names:
-        return approvals
-
-    enriched: list[dict[str, Any]] = []
-    for approval in approvals:
-        requested_by = approval.get("requested_by")
-        if requested_by:
-            approval = {
-                **approval,
-                "requested_by_name": requester_names.get(str(requested_by)),
-            }
-        enriched.append(approval)
-    return enriched
+async def names_of(approval: dict[str, Any]) -> tuple[str | None, str | None]:
+    """The names of who sent it and of the role that may answer, each None when not known. No email address."""
+    row = dict(approval)
+    await _name_requesters([row])
+    await _name_roles([row])
+    return row.get("requested_by_name"), row.get("operational_role_name")

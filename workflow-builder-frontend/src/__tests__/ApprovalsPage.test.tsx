@@ -52,16 +52,17 @@ describe('ApprovalsPage', () => {
   it('shows on a card who asks for what, and the rest in the dialog', async () => {
     show();
     const card = within(await column('To Give')).getByRole('listitem');
-    for (const text of ['Writer', 'Pending', 'Send Memo', 'Board memo', 'Triggered by: ana']) {
+    for (const text of ['Writer', 'Pending', 'Send Memo', 'Board memo', 'From: ana', 'To: Finance']) {
       expect(within(card).getByText(text)).toBeInTheDocument();
     }
     const dialog = await open();
     expect(dialog).toHaveAccessibleName('Board memo requires approval');
     expect(dialog).toHaveFocus();
     expect(within(dialog).getByText('board')).toBeInTheDocument();
-    for (const fact of ['Agent: Writer', 'Workflow: Board memo', 'Asked by: ana', 'Reviewer: Finance']) {
+    for (const fact of ['Agent: Writer', 'Workflow: Board memo', 'Fromana · ana@example.com', 'ToFinance']) {
       expect(dialog).toHaveTextContent(fact);
     }
+    expect(within(dialog).getAllByText('Finance')).toHaveLength(1);
     expect(within(dialog).getByText('Write the memo')).toBeInTheDocument();
   });
 
@@ -186,7 +187,7 @@ describe('ApprovalsPage', () => {
     const dialog = await open();
     expect(within(dialog).getByText(value)).toBeInTheDocument();
     expect(within(dialog).getByText('send_memo')).toBeInTheDocument();
-    expect(dialog.querySelector('a, img, del, em')).toBeNull();
+    expect(dialog.querySelector('a:not([href^="mailto:"]), img, del, em')).toBeNull();
   });
 
   it('shows the plain description when a guarded tool has no arguments in its row', async () => {
@@ -292,7 +293,7 @@ describe('ApprovalsPage', () => {
       expect(button).toHaveAccessibleDescription(means);
       expect(screen.queryByRole('button', { name: /^(approve|reject)/i })).not.toBeInTheDocument();
       expect(dialog).toHaveTextContent('401 [unauthorized](https://evil.example/)');
-      expect(dialog.querySelector('a')).toBeNull();
+      expect(dialog.querySelector('a:not([href^="mailto:"])')).toBeNull();
       await user.click(button);
       expect(resolveApproval).toHaveBeenCalledWith(approval().id, decision, undefined);
       isTold('Answered');

@@ -260,7 +260,11 @@ moment. For this the backend and the worker ask the gateway, at `AUTH_GATEWAY_UR
 does not answer, personal bots start nothing and say so. Shared bots and schedules do
 not ask.
 
-With `ENFORCE_AUTH=false` nothing is asked and a personal bot may start everything, as
+With the same key the backend asks for the name and the email address of who sent an
+approval, to show them to the reviewer. If that fails, the approval is listed all the same,
+and only senders who have a reviewer role themselves are named.
+
+With `ENFORCE_AUTH=false` no rights are asked for and a personal bot may start everything, as
 everybody may in the app.
 
 ### Models and MCP servers in your own network

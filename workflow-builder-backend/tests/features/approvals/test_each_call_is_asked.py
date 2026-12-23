@@ -313,7 +313,7 @@ async def test_the_warning_is_in_slack_and_stays(flow, team, rows, answer, work,
     assert [r["description"].count(WARNING) for r in rows()] == [0, 1, 1]
     texts = [m.text for m in slack.sent]
     assert [t.startswith(WARNING) for t in texts] == [False, True, True] and texts[2].count(WARNING) == 1
-    assert slack.sent[1].blocks[1]["text"]["text"].startswith(WARNING)
+    assert slack.sent[1].blocks[2]["text"]["text"].startswith(WARNING)
 
 
 async def test_no_warning_when_nothing_had_started(flow, team, rows):

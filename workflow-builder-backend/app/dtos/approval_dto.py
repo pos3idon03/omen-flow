@@ -80,6 +80,10 @@ class ApprovalResponse(BaseModel):
         None,
         description="Display name of the requester",
     )
+    requested_by_email: Optional[str] = Field(
+        None,
+        description="Email address of the requester, when known. Only in the lists of approvals",
+    )
     resolved_by: Optional[uuid.UUID] = Field(
         None,
         description="User ID of the reviewer who resolved the approval",
