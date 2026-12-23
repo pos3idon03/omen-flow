@@ -19,6 +19,7 @@ from app.features.channels import channel_replier
 from app.features.queue.redis_pool import redis_manager
 from app.features.shared_files import whose
 from app.features.workflow.agent_text import NOTHING_TO_SHOW
+from app.utils.image_upload import IMAGE_FOLDER, VIDEO_FOLDER
 from app.utils.logger import get_logger
 from app.utils.run_thread import path_part
 
@@ -50,6 +51,7 @@ _RANDOM = re.compile(r"(?=([0-9a-f]{32}))")  # the part of a stored path that no
 _INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]")
 _NUMBER = re.compile(r"&#([0-9]+)")
 _NOT_SENT = "(not sent)"
+_OF_ITS_OWN = {folder.rpartition("/")[2] for folder in (IMAGE_FOLDER, VIDEO_FOLDER)}  # the folders whose files share one name
 
 
 async def send_answer(
@@ -95,10 +97,10 @@ def is_of(path: str, thread_id: str) -> bool:
 def key_of(path: str) -> str:
     """The same for each link to one file. A run finds its files by name, so one that was linked again has a new path only.
 
-    The images that a model makes all have one name, so each is a file of its own.
+    The images and videos that a model makes all have one name, so each is a file of its own.
     """
     folder = path.rpartition("/")[0]
-    return path if folder.rpartition("/")[2] == "image" else f"{folder}/{_name_in(path)}"
+    return path if folder.rpartition("/")[2] in _OF_ITS_OWN else f"{folder}/{_name_in(path)}"
 
 
 def marks_of(path: str) -> set[str]:

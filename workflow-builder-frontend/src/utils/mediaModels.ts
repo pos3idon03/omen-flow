@@ -1,4 +1,5 @@
-import type { LLMType } from '../types/llm';
+import type { LLMConfigResponse, LLMType } from '../types/llm';
+import type { InlineLLMConfig } from '../types/node';
 import type { MediaOptions, MediaValue, ModelInfo, ModelOption } from '../types/llmVendors';
 
 export type MediaModality = 'image' | 'video';
@@ -12,12 +13,18 @@ export const MEDIA_OPTION_LABELS: Record<keyof MediaOptions, string> = {
   generate_audio: 'Sound',
 };
 
-export const VIDEO_NOT_YET = 'Video models cannot be used by agents yet.';
-
 /** What a config of this type makes. Null: it makes no image or video, so it is paid per token. */
 export function mediaOf(type?: LLMType): MediaModality | null {
   if (type === 'image_generation') return 'image';
   return type === 'video' ? 'video' : null;
+}
+
+/** Whether an agent or a step makes images or videos. Without a `config_id` the server finds the saved one by its name. */
+export function makesMedia(config: InlineLLMConfig | undefined, configs: LLMConfigResponse[]): boolean {
+  if (!config) return false;
+  const { config_id, llm, media_options } = config;
+  return !!media_options || configs.some((c) => mediaOf(c.type)
+    && (config_id ? c.id === config_id : c.vendor_name === llm?.vendor_name && c.name === llm?.name));
 }
 
 export const valueText = (value: MediaValue) => (typeof value === 'boolean' ? (value ? 'On' : 'Off') : String(value));

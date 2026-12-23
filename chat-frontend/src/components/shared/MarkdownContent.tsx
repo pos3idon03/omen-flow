@@ -5,6 +5,7 @@ import { isDocumentUrl, suggestedDownloadFilename } from '../../utils/markdownLi
 import { isSignedAddress } from '../../api/storedFile';
 import { openStoredFile } from '../../utils/openStoredFile';
 import ModelImage, { ImageLink, keepInlineImages } from './ModelImage';
+import { linkOr, type LinkProps } from './ModelVideo';
 import ShownLink from './ShownLink';
 import { markHidden } from '../../utils/untrustedMarkdown';
 
@@ -24,40 +25,42 @@ function handleSignedLinkClick(href: string, e: React.MouseEvent<HTMLAnchorEleme
   void openStoredFile(href).finally(() => { anchor.style.opacity = ''; });
 }
 
-// Outside the component: a new function at each render would load each image again.
-const markdownComponents = {
-  a: ({ href, children }: { href?: string; children?: ReactNode }) => {
-    const doc = isDocumentUrl(href);
-    const signed = isSignedAddress(href);
-    const downloadName = doc && href ? suggestedDownloadFilename(href) : undefined;
+function PlainLink({ href, children }: LinkProps) {
+  const doc = isDocumentUrl(href);
+  const signed = isSignedAddress(href);
+  const downloadName = doc && href ? suggestedDownloadFilename(href) : undefined;
 
-    if (signed && href) {
-      return (
-        <a
-          href={href}
-          onClick={(e) => handleSignedLinkClick(href, e)}
-          {...(downloadName ? { download: downloadName } : {})}
-          {...(doc ? { title: 'Download file' } : {})}
-          className="text-accent-ink underline hover:bg-accent-hover transition-opacity"
-        >
-          {children}
-        </a>
-      );
-    }
-
+  if (signed && href) {
     return (
       <a
         href={href}
-        target="_blank"
-        rel="noopener noreferrer"
+        onClick={(e) => handleSignedLinkClick(href, e)}
         {...(downloadName ? { download: downloadName } : {})}
         {...(doc ? { title: 'Download file' } : {})}
-        className="text-accent-ink underline hover:bg-accent-hover"
+        className="text-accent-ink underline hover:bg-accent-hover transition-opacity"
       >
         {children}
       </a>
     );
-  },
+  }
+
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      {...(downloadName ? { download: downloadName } : {})}
+      {...(doc ? { title: 'Download file' } : {})}
+      className="text-accent-ink underline hover:bg-accent-hover"
+    >
+      {children}
+    </a>
+  );
+}
+
+// Outside the component: a new function at each render would load each image again.
+const markdownComponents = {
+  a: linkOr(PlainLink),
   h1: ({ children }: { children?: ReactNode }) => (
     <h1 className="text-xl font-semibold mb-3 mt-4 first:mt-0 text-ink">{children}</h1>
   ),
@@ -151,7 +154,7 @@ const markdownComponents = {
   img: ModelImage,
 };
 
-const untrustedComponents = { ...markdownComponents, a: ShownLink, img: ImageLink };
+const untrustedComponents = { ...markdownComponents, a: linkOr(ShownLink), img: ImageLink };
 
 export default function MarkdownContent({
   content,

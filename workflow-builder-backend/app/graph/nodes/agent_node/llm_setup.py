@@ -13,9 +13,12 @@ from app.features.workflow.llm_provider import (
     guarded,
     init_chat_llm_from_db,
     key_for,
+    makes_videos,
     media_options_of,
     vendor_and_name,
 )
+from app.features.workflow.video_jobs import OpenRouterVideoModel
+from app.utils.errors import VideoModelError
 from app.utils.llm_compat import adapter_for
 from app.utils.llm_compat.openai_image import OpenAIImageChatWrapper
 from app.utils.llm_compat.openrouter_image import OpenRouterImageModel
@@ -28,7 +31,7 @@ async def build_llm(
     llm_config: dict[str, Any],
     *,
     pii_guard_config: dict[str, Any] | None = None,
-    is_image_model: bool = False,
+    makes_media: bool = False,
     cheapest: bool = False,
 ) -> Any:
     """The model of a config that comes from ``model_in_use``.
@@ -36,11 +39,21 @@ async def build_llm(
     A model that only draws has ``only_draws``, and is given to nobody who would ask it twice. ``cheapest`` is for a
     sample: the least costly image that the model can make.
     """
-    if not is_image_model:
+    if not makes_media:
         return init_chat_llm_from_db(llm_config, pii_guard_config=pii_guard_config)
     name, api_base = llm_config.get("name") or "", (llm_config.get("base_url") or "").rstrip("/") or None
     # By the vendor alone: without one, OpenAI is asked to draw, whatever the name begins with.
     adapter, chosen = adapter_for({"vendor_name": llm_config.get("vendor_name")}), media_options_of(llm_config)
+    if makes_videos(llm_config):
+        if not adapter.lists_media_models:  # the only vendor whose way to make videos is known here
+            raise VideoModelError()
+        name = vendor_and_name(llm_config)[1]
+        check_model_address(llm_config["vendor_name"], api_base)
+        return guarded(OpenRouterVideoModel(
+            name, api_key=key_for(api_base, llm_config.get("api_key")), api_base=api_base,
+            config_id=str(llm_config.get("config_id") or ""),
+            options=functools.partial(openrouter_media.video_options_to_send, name, chosen),
+        ), pii_guard_config)
     if adapter.lists_media_models:
         name = vendor_and_name(llm_config)[1]
         listed = (await openrouter_media.image_models()).get(name.lower())

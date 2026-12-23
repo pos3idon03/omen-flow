@@ -30,7 +30,8 @@ from langchain_core.messages import AIMessage
 
 from app.dal import storage_dal
 from app.features.shared_files import names
-from app.utils.errors import PERHAPS_PAID, FileStorageError
+from app.utils.errors import IMAGE_NOT_STORED as NOT_STORED
+from app.utils.errors import MAY_BE_PAID, FileStorageError, VideoNotReadyError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
@@ -49,6 +50,8 @@ _HTTP_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 # a limit for the text before it, a long text made of beginnings of images is read at once.
 MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]{0,500}\]\((https?://[^\s()]+)\)")
 
+_VIDEO_RE = re.compile(r"\[Generated video\]\(https?://[^\s()]+/storage/v1/object/sign/[^\s()]+\)")
+
 _KNOWN_EPHEMERAL_HOSTS = frozenset({
     "oaidalleapiprodscus.blob.core.windows.net",
     "dalleprodsec.blob.core.windows.net",
@@ -63,17 +66,24 @@ _MIME_TO_EXT: dict[str, str] = {
 
 _EXT_TO_MIME: dict[str, str] = {v: k for k, v in _MIME_TO_EXT.items()}
 
-# What stands in the answer instead of such an image. Who reads it must not have the image made again: it would
-# be paid for once more.
-NOT_STORED = "The image was generated, but it could not be stored."
-
 
 def is_paid_already(text: str) -> bool:
-    """Whether this answer tells of an image that is paid, or may be, although nobody can see it. Another try would pay again."""
-    return NOT_STORED in text or PERHAPS_PAID in text
+    """Whether another try at this answer would pay again: it is a video, or tells of an image or a video that is paid, or
+    may be, although nobody can see it."""
+    return is_video(text) or any(words in text for words in MAY_BE_PAID)
 
 
-_UPLOAD_FOLDER = "agent-outputs/image"
+def video_link(signed_url: str) -> str:
+    """The whole answer of a video model."""
+    return f"[Generated video]({signed_url})"
+
+
+def is_video(text: str) -> bool:
+    return bool(_VIDEO_RE.fullmatch(text.strip()))
+
+
+IMAGE_FOLDER = f"{storage_dal.MADE_BY_RUNS}/image"
+VIDEO_FOLDER = f"{storage_dal.MADE_BY_RUNS}/video"
 _FILE_UPLOAD_FOLDER = "agent-outputs/file"
 _DOWNLOAD_TIMEOUT = 30.0
 
@@ -108,9 +118,25 @@ async def extract_and_upload_images(msg: AIMessage) -> AIMessage:
     skipped (the agent still returns whatever text it produced). For an image
     the text says ``NOT_STORED``.
     """
+    msg = await _link_video(msg)
     msg = await _upload_image_blocks(msg)
     msg = await _rehost_content_image_urls(msg)
     msg = await _rehost_hallucinated_file_urls(msg)
+    return msg
+
+
+async def _link_video(msg: AIMessage) -> AIMessage:
+    """The link to the stored video in ``additional_kwargs["video"]``. Made here, as the guard could change its address."""
+    if not (path := msg.additional_kwargs.pop("video", None)):
+        return msg
+    try:
+        link = await storage_dal.get_signed_url(path)
+    except Exception as exc:
+        logger.error("A stored video got no link: %s", type(exc).__name__)
+        link = ""
+    if not link:  # it is there, and whoever finishes the job tries again
+        raise VideoNotReadyError()
+    msg.content = video_link(link)
     return msg
 
 
@@ -263,7 +289,7 @@ async def _do_upload(file_bytes: bytes, mime: str, label: Any) -> str:
 
     try:
         result = await storage_dal.upload_file(
-            file_bytes, filename, mime, folder=_UPLOAD_FOLDER,
+            file_bytes, filename, mime, folder=IMAGE_FOLDER,
         )
         signed_url = result.get("signed_url", "")
     except Exception as exc:

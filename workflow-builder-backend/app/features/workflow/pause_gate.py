@@ -23,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, TypedDict
 
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.config import get_config
 from langgraph.errors import UnknownInterruptError
@@ -573,6 +574,25 @@ async def end_questions(thread_id: str, note: str = "") -> None:
     await _write_state(thread_id, WorkflowState, None, END)
     if note:
         await _write_state(thread_id, WorkflowState, {"messages": [agent_text.note(note, **{_CUT_OFF: True})]}, "nothing")
+
+
+async def has_steps_left(thread_id: str) -> bool:
+    """Whether the run of the thread has steps to do. When nobody runs it, and it waits for no answer, it was cut off."""
+    checkpointer = await get_async_postgres_saver()
+    if not checkpointer or not (saved := await _saved(checkpointer, thread_id)):
+        return False
+    checkpoint = saved.checkpoint
+    values, versions, seen = (checkpoint[key] for key in ("channel_values", "channel_versions", "versions_seen"))
+    return bool(values.get(_SENT_STEPS)) or any(
+        channel in values and version != seen.get(channel.removeprefix(_STEP_TRIGGER), {}).get(channel)
+        for channel, version in versions.items() if channel.startswith(_STEP_TRIGGER)
+    )
+
+
+async def add_answer(thread_id: str, text: str, message_id: str) -> None:
+    """Add what became ready after the last run to what its agents have said. Only for the holder of a thread that waits
+    for nothing."""
+    await _write_state(thread_id, WorkflowState, {"messages": [AIMessage(text, id=message_id)]}, "nothing")
 
 
 async def last_note(thread_id: str) -> str:

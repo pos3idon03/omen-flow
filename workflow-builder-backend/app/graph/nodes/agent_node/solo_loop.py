@@ -12,7 +12,7 @@ from app.features.claims.corrections import made_whole
 from app.features.workflow.agent_text import failed_text, plain, refused_files
 from app.utils.document_context_pruner import build_scratchpad_nudge, prune_document_page_messages
 from app.utils.errors import IMAGE_UNUSABLE, ImageNotMadeError, PIIDetectedError
-from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED, extract_and_upload_images
+from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED, extract_and_upload_images, is_video
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat import FallbackModel, MalformedFunctionCallError, VendorAdapter, ask_for_text, invoke_model
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
@@ -121,7 +121,8 @@ def _is_empty_response(response: AIMessage) -> bool:
 
 def _made_an_image(response: AIMessage) -> bool:
     """Whether the model did its part, also when the image could not be stored: asking again would pay for it twice."""
-    return _has_real_uploaded_image(response) or NOT_STORED in extract_text_content(response.content)
+    text = extract_text_content(response.content)
+    return _has_real_uploaded_image(response) or is_video(text) or NOT_STORED in text
 
 
 def _has_real_uploaded_image(response: AIMessage) -> bool:
@@ -359,7 +360,7 @@ async def run_solo(
     max_llm_retries: int = DEFAULT_ATTEMPTS_TO_GO_ON,
     max_recovery_attempts: int = _MAX_RECOVERY_ATTEMPTS,
     fallbacks: list[FallbackModel] | None = None,
-    is_image_model: bool = False,
+    makes_media: bool = False,
     tool_name_to_skill_id: dict[str, str] | None = None,
     manuals: Manuals | None = None,
     transcript: list[Any] | None = None,
@@ -479,7 +480,7 @@ async def run_solo(
 
         if getattr(llm_followup, "only_draws", False) is True and not _made_an_image(response):
             raise ImageNotMadeError(IMAGE_UNUSABLE)  # and not asked again: it is paid each time
-        if is_image_model and not _made_an_image(response):
+        if makes_media and not _made_an_image(response):
             for _img_retry in range(_MAX_IMAGE_GEN_RETRIES):
                 logger.warning(
                     "Agent '%s' image-generation model produced no image "
@@ -506,7 +507,7 @@ async def run_solo(
                     )
                     status = "failure:image_generation_failed"
 
-        if not is_image_model and tool_map and _is_empty_response(response):
+        if not makes_media and tool_map and _is_empty_response(response):
             for _empty_retry in range(_MAX_INITIAL_EMPTY_RETRIES):
                 logger.warning(
                     "Agent '%s' initial LLM call returned an empty response "

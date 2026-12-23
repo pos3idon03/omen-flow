@@ -145,6 +145,7 @@ async def extract_usage_details(message: Any, vendor_name: str, configured_model
     )
     vendor_name = vendor_name or vendor_of(str(runtime_model_name or ""))  # without one no price is found
     pricing: dict[str, Any] = {}
+    made = getattr(message, "additional_kwargs", None) or {}
     try:
         pricing = await pricing_manager.calculate_usage_cost(
             vendor_name=vendor_name,
@@ -154,7 +155,7 @@ async def extract_usage_details(message: Any, vendor_name: str, configured_model
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_prompt_tokens,
             charge=pricing_manager.charge_of(vendor_name, response_metadata),
-            images=len((getattr(message, "additional_kwargs", None) or {}).get("images") or []),
+            units=made.get("seconds") or len(made.get("images") or []),
         )
     except Exception as exc:
         logger.warning("Price of a model call not found out: %s", type(exc).__name__)

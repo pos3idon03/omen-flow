@@ -105,7 +105,7 @@ async def test_a_picture_is_not_made_with_such_a_key(sent):
     for llm_config in ({"api_key": REFERENCE}, {"llm": {"name": "databricks_agent/gpt-image-1", "api_key": REFERENCE}}):
         with pytest.raises(WorkflowBuilderError) as refused:
             model = {"name": "databricks_agent/gpt-image-1", "base_url": SERVER} | llm_config
-            await build_llm(await llm_provider.model_in_use(model, may_make_images=True), is_image_model=True)
+            await build_llm(await llm_provider.model_in_use(model, may_make_media=True), makes_media=True)
         assert_refused(refused.value)
 
 

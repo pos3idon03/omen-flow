@@ -6,6 +6,11 @@ import { useAgentStore } from '../stores/agentStore';
 import { useSimulatorV2Store } from '../stores/simulatorV2Store';
 import { useUIStore } from '../stores/uiStore';
 import type { EvaluatorRule, SimulatorScenario } from '../api/simulator';
+import { getAgent } from '../api/agents';
+import { listLLMConfigs } from '../api/llm';
+import { getWorkflow } from '../api/workflows';
+import type { InlineLLMConfig } from '../types/node';
+import { makesMedia } from '../utils/mediaModels';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import {
@@ -418,8 +423,26 @@ function SuiteBuilderTab() {
 // Run Tab
 // ---------------------------------------------------------------------------
 
+/** Whether a test makes real images or videos. Also true when that could not be looked up. */
+function useMakesMedia(type: 'workflow' | 'agent', id: string | null) {
+  const [makes, setMakes] = useState(false);
+  useEffect(() => {
+    if (!id) return;
+    let gone = false;
+    setMakes(false);
+    const steps = type === 'workflow' ? getWorkflow(id).then((w) => w.nodes) : getAgent(id).then((a) => [a]);
+    Promise.all([steps, listLLMConfigs()])
+      .then(([all, configs]) => all.some((s) => makesMedia(s.config?.llm_config as InlineLLMConfig | undefined, configs)))
+      .catch(() => true)
+      .then((found) => { if (!gone) setMakes(found); });
+    return () => { gone = true; };
+  }, [type, id]);
+  return makes;
+}
+
 function RunTab() {
   const store = useSimulatorV2Store();
+  const isCharged = useMakesMedia(store.entityType, store.entityId);
   const addToast = useUIStore((s) => s.addToast);
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -447,18 +470,29 @@ function RunTab() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <Button onClick={handleRun} disabled={store.running || !store.currentSuite}>
-          {store.running ? (
-            <><Loader2 size={16} className="animate-spin" /> Running...</>
-          ) : (
-            <><Zap size={16} /> Run Test Suite</>
+      <div className="space-y-2">
+        <div className="flex items-center gap-4">
+          <Button
+            onClick={handleRun}
+            disabled={store.running || !store.currentSuite}
+            aria-describedby={isCharged ? 'run-cost-note' : undefined}
+          >
+            {store.running ? (
+              <><Loader2 size={16} className="animate-spin" /> Running...</>
+            ) : (
+              <><Zap size={16} /> Run Test Suite</>
+            )}
+          </Button>
+          {store.currentSuite && (
+            <span className="text-sm text-ink-muted">
+              {store.currentSuite.scenarios.length} scenario(s) · {store.currentSuite.evaluators.length} evaluator(s)
+            </span>
           )}
-        </Button>
-        {store.currentSuite && (
-          <span className="text-sm text-ink-muted">
-            {store.currentSuite.scenarios.length} scenario(s) · {store.currentSuite.evaluators.length} evaluator(s)
-          </span>
+        </div>
+        {isCharged && (
+          <p id="run-cost-note" className="text-sm text-ink">
+            Tests make real images and videos, and each one is charged.
+          </p>
         )}
       </div>
 

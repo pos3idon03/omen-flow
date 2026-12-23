@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ExecuteModal from '../components/modals/ExecuteModal';
+import apiClient from '../api/client';
 import { listApprovals } from '../api/approvals';
 import {
   approvalRow, failureEvent, guardEvent, NOT_IN_FULL, notShownError, notShownEvent, openQuestion, PARTLY_DONE, REVIEW,
@@ -57,6 +58,26 @@ describe('ExecuteModal', () => {
     await tell({ type: 'done', response: 'Finished.' });
     expect(screen.getByText('Finished.')).toBeInTheDocument();
     expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+  });
+
+  it('says what the workflow does now, so that a step of minutes does not look stuck', async () => {
+    await start();
+    await tell({ type: 'status', phase: 'thinking', label: 'Making the video' });
+    const line = screen.getByText('Making the video').parentElement!;
+    const before = line.parentElement!.childElementCount;
+    await tell({ type: 'status', phase: 'making_video', label: 'Making the video (1:20)' });
+    expect(screen.getByText('Making the video (1:20)')).toHaveAttribute('role', 'status');
+    expect(line.parentElement!.childElementCount).toBe(before); // no empty line for each
+    await tell({ type: 'done', response: 'Finished.' });
+    expect(screen.queryByText(/Making the video/)).not.toBeInTheDocument();
+  });
+
+  it('shows a video of the answer in a player', async () => {
+    const address = '/api/storage/v1/object/sign/attachments/agent-outputs/video/1_generated_video.mp4';
+    vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { signed_url: `${address}?token=new` } });
+    await start();
+    await tell({ type: 'done', response: `[Generated video](https://app.example${address}?token=old)` });
+    await waitFor(() => expect(document.querySelector('video')).toHaveAttribute('src', `${address}?token=new`));
   });
 
   it('says which file is read and which one is done', async () => {

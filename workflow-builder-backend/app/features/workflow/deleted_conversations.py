@@ -10,7 +10,7 @@ From the moment of the deletion no run writes to the history of the chat.
 from app.dal import agent_chat_dal
 from app.features.agents import waiting_steps
 from app.features.auth import ownership
-from app.features.workflow import pause_gate, stop, thread_lock, workflow_executor
+from app.features.workflow import pause_gate, stop, thread_lock, video_jobs, workflow_executor
 from app.features.workflow.run_event_stream import is_deleted, mark_deleted, queued_for, request_cancellation
 from app.utils.errors import ThreadBusyError
 from app.utils.logger import get_logger
@@ -62,6 +62,7 @@ async def finish(thread_id: str | None) -> None:
 async def _delete(thread_id: str) -> None:
     try:
         await agent_chat_dal.delete_on_thread(thread_id)
+        await video_jobs.forget(thread_id)
         async with thread_lock.hold(thread_id):
             if await pause_gate.waits(thread_id):
                 logger.info("State of a deleted conversation kept, it waits: thread=%s", thread_id)

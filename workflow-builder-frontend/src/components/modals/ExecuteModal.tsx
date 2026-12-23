@@ -3,6 +3,7 @@ import Modal from '../shared/Modal';
 import Input from '../shared/Input';
 import Button from '../shared/Button';
 import AttachmentBar from '../shared/AttachmentBar';
+import ChatMarkdown from '../shared/ChatMarkdown';
 import VoiceRecorder from '../shared/VoiceRecorder';
 import { terminateThread, uploadAttachment } from '../../api/execution';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
@@ -48,6 +49,8 @@ interface StreamChunk extends ToolQuestion {
   response?: string;
   thread_id?: string;
   message?: string;
+  /** Of 'status': what an agent does now. */
+  label?: string;
   /** Set here: the run only waited, so it was its question that ended. */
   closed?: boolean;
 }
@@ -80,6 +83,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   const [running, setRunning] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const [chunks, setChunks] = useState<StreamChunk[]>([]);
+  const [status, setStatus] = useState('');
   const [finalResponse, setFinalResponse] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -275,6 +279,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         setQuestion(null);
         setNotice('');
         setRunning(!isLastEvent(e.type));
+        if (e.type === 'status') setStatus(e.label ?? '');
         if (e.type === 'thread_id' && e.thread_id) setThreadId(e.thread_id);
         if (e.type === 'done' && e.response) setFinalResponse(e.response);
         if (e.type === 'error') {
@@ -291,7 +296,8 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
             setPendingFiles((prev) => prev.filter((p) => !files.includes(p.file)));
           }
         }
-        setChunks((prev) => [...prev, e]);
+        // It has its own line, and comes again and again while a video is made.
+        if (e.type !== 'status') setChunks((prev) => [...prev, e]);
       },
       onError: (err: Error) => {
         clearQuestion();
@@ -309,6 +315,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       },
     };
     setConnection('open');
+    setStatus('');
     setStage(afterReview ? 'begun' : 'queued');
     const controller = afterReview
       ? waitForReviewer(runId, watch)
@@ -615,7 +622,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
           {running && (
             <div className="flex items-center gap-2 text-accent-ink mt-2">
               <Loader2 size={12} aria-hidden className="animate-spin motion-reduce:animate-none" />
-              <span role="status">{waitsForPlace ? WAITS_FOR_PLACE : 'Running...'}</span>
+              <span role="status">{waitsForPlace ? WAITS_FOR_PLACE : status || 'Running...'}</span>
             </div>
           )}
           {running && <LostConnection connection={connection} goesOn="The workflow keeps running on the server." />}
@@ -626,7 +633,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         {finalResponse && (
           <div className="bg-surface-sunken rounded-lg p-4">
             <p className="text-xs text-ink-subtle mb-2">Final Response</p>
-            <p className="text-sm text-ink whitespace-pre-wrap">{finalResponse}</p>
+            <ChatMarkdown content={finalResponse} className="max-w-none break-words text-sm text-ink" />
           </div>
         )}
       </div>

@@ -127,3 +127,33 @@ describe('an image in the text of a model', () => {
     expect(container.innerHTML).not.toContain('data:text');
   });
 });
+
+describe('a stored video in a text', () => {
+  const VIDEO = STORED.replace('image/a.png', 'video/1_generated_video.mp4');
+  const sign = vi.fn();
+
+  beforeEach(() => {
+    sign.mockReset().mockResolvedValue({ data: { signed_url: '/api/storage/v1/object/sign/a/1_generated_video.mp4?token=new' } });
+    vi.spyOn(apiClient, 'post').mockImplementation(sign);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([false, true])('has a player, also in a request to approve: %s', async (untrusted) => {
+    const { container } = render(<ChatMarkdown untrusted={untrusted} text={`[Generated video](${VIDEO})`} />);
+    await waitFor(() => expect(container.querySelector('video')).toHaveAttribute('src', expect.stringMatching(/^\/api\/.*token=new$/)));
+    expect(container).toHaveTextContent('Generated video');
+  });
+
+  it.each(['https://evil.example/clip.mp4', STORED])('leaves another link as it is: %s', (address) => {
+    const { container } = render(<ChatMarkdown text={`[a file](${address})`} />);
+    expect(screen.getByRole('link', { name: 'a file' })).toHaveAttribute('href', address);
+    expect(container.querySelector('video')).toBeNull();
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('shows the whole address in a request to approve when it cannot be loaded', async () => {
+    sign.mockRejectedValue(Object.assign(new Error('No such file'), { status: 404 }));
+    const { container } = render(<ChatMarkdown untrusted text={`[Generated video](${VIDEO})`} />);
+    await waitFor(() => expect(container).toHaveTextContent(`Generated video (${VIDEO})`));
+  });
+});

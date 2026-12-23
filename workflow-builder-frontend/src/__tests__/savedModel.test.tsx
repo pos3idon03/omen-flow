@@ -11,7 +11,7 @@ import { useAgentStore } from '../stores/agentStore';
 import { useFlowStore } from '../stores/flowStore';
 import { useLLMStore } from '../stores/llmStore';
 import { asRole } from './asRole';
-import { IMAGE_INFO } from './modelInfo';
+import { IMAGE_INFO, VIDEO_INFO_NO_SOUND } from './modelInfo';
 
 const SAVED = { id: 'c', vendor_name: 'ollama', name: 'qwen3', base_url: 'http://new:11434', type: 'read_only', status: 'production', max_tokens: 1, temperature: 0 };
 /** The copy in the agent is from before the saved configuration was changed. */
@@ -83,6 +83,15 @@ describe.each(Object.entries(FORMS))('the model in the form of an %s', (_name, f
     expect(await screen.findByText('Quality: low', {}, { timeout: 2000 })).toBeInTheDocument();
     expect(screen.getByText('Resolution: 2K')).toBeInTheDocument();
     expect(screen.getByText('About $0.0225 per image')).toBeInTheDocument();
+  });
+
+  it('does not show a saved sound that the video model does not offer, and still shows the price', async () => {
+    configs = () => Promise.resolve({ data: [{ ...SAVED, type: 'video' }] });
+    modelInfo = () => Promise.resolve({ data: VIDEO_INFO_NO_SOUND });
+    await show({ ...OLD, media_options: { generate_audio: true } });
+    expect(await screen.findByText('About $0.50 per video', {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(screen.getByText('Length in seconds: 5')).toBeInTheDocument();
+    expect(screen.queryByText(/Sound/)).not.toBeInTheDocument();
   });
 
   it('is its own without a saved configuration', async () => {

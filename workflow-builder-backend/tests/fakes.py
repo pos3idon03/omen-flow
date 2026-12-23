@@ -132,6 +132,20 @@ def _check_unique(table: str, rows: list[dict[str, Any]]) -> None:
         })
 
 
+def _check_video_jobs(rows: list[dict[str, Any]]) -> None:
+    """The constraints of migration 095."""
+    for r in rows:
+        is_open = r["status"] in ("ordering", "making")
+        if not (
+            is_open == (r.get("request") is not None)
+            and (r["status"] != "making" or r.get("provider_job_id")) and (r["status"] != "stored" or r.get("storage_path"))
+            and not (r["told"] and is_open) and r.get("thread_id") is not None and r.get("lease_until")
+        ):
+            raise APIError({
+                "message": 'new row for relation "video_jobs" violates check constraint', "code": "23514", "hint": None, "details": None,
+            })
+
+
 def _is_match(actual: Any, value: Any) -> bool:
     if value in ("null", None):
         return actual is None
@@ -320,6 +334,10 @@ class FakeQuery:
                 )
                 if existing is None:
                     existing = self._store._new_row(item)
+                    if self._table == "video_jobs":  # the database answers with every column
+                        for column in ("key_fingerprint", "storage_path", "reason", "provider_job_id", "polling_url", "cost_usd"):
+                            existing.setdefault(column, None)
+                        _check_video_jobs([existing])
                     rows.append(existing)
                 elif self._ignore_duplicates:
                     continue  # PostgREST returns only the rows it has written
@@ -332,7 +350,10 @@ class FakeQuery:
             now = datetime.now(UTC).isoformat()
             payload = {k: now if v == "now()" else v for k, v in self._payload.items()}
             changed = self._matching()
-            _check_unique(self._table, [{**r, **payload} if any(r is c for c in changed) else r for r in rows])
+            after = [{**r, **payload} if any(r is c for c in changed) else r for r in rows]
+            _check_unique(self._table, after)
+            if self._table == "video_jobs":
+                _check_video_jobs(after)
             for r in changed:
                 r.update(copy.deepcopy(payload))
                 result.append(copy.deepcopy(r))

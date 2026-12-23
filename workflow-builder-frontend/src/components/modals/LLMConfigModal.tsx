@@ -16,7 +16,7 @@ import { Zap } from 'lucide-react';
 import { useModelInfo } from '../../hooks/useModelInfo';
 import { useCanBuild } from '../../hooks/useRole';
 import { isLost, LOST_REQUEST } from '../../utils/failedRequest';
-import { invalidOptions, mediaOf, optionsToSave, VIDEO_NOT_YET } from '../../utils/mediaModels';
+import { invalidOptions, mediaOf, optionsToSave } from '../../utils/mediaModels';
 import { keyOptions } from '../../utils/savedKey';
 
 const SYSTEM_DEFAULT = 'system-default';
@@ -71,9 +71,9 @@ export default function LLMConfigModal({
   const newEntry = entryOf(vendorName, modelName);
   const newType = chosenType ?? typesFor(newEntry)[0] ?? 'read_only';
 
-  // The image model that the agent has now is there at once, so that its options can be changed.
-  const currentImage = configs.find((c) => c.id === current?.config_id && mediaOf(c.type));
-  const selectedId = chosenId ?? currentImage?.id ?? '';
+  // The image or video model that the agent has now is there at once, so that its options can be changed.
+  const currentMaker = configs.find((c) => c.id === current?.config_id && mediaOf(c.type));
+  const selectedId = chosenId ?? currentMaker?.id ?? '';
   const selected = configs.find((c) => c.id === selectedId);
 
   const isNew = mode === 'create';
@@ -83,18 +83,22 @@ export default function LLMConfigModal({
   const mediaModel = isNew ? modelName : selected?.name ?? '';
   const { info, retry } = useModelInfo(open && !!media, mediaVendor, media ?? 'image', mediaModel);
   // After a look at another config, what was saved only comes back where it can be checked.
-  const canShowSaved = !isNew && selectedId === currentImage?.id && (chosenId === null || !!info?.found);
+  const canShowSaved = !isNew && selectedId === currentMaker?.id && (chosenId === null || !!info?.found);
   const savedOptions = canShowSaved ? current?.media_options : undefined;
   const options = chosenOptions ?? savedOptions ?? {};
   const mediaPayload = media ? { media_options: optionsToSave(info, options) } : {};
-  const notUsable = (chatOnly && type && !isChatType(type) && 'This step needs a chat model.') || (media === 'video' && VIDEO_NOT_YET) || '';
+  const notUsable = (chatOnly && type && !isChatType(type) && 'This step needs a chat model.') || '';
   const cannotUse = !!notUsable || (!!media && (info === undefined || invalidOptions(info, options).length > 0));
 
   const modelFields = (
     <>
       {notUsable && <p className="text-sm text-warning">{notUsable}</p>}
-      {media === 'image' && !notUsable && (
-        <p className="text-sm text-ink-muted">Each message draws a new picture. Earlier pictures are not edited.</p>
+      {media && !notUsable && (
+        <p className="text-sm text-ink-muted">
+          {media === 'video'
+            ? 'A video takes a few minutes. Each message makes a new one.'
+            : 'Each message draws a new picture. Earlier pictures are not edited.'}
+        </p>
       )}
       {media && <MediaOptionsFields
         media={media}

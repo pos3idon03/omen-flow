@@ -51,6 +51,7 @@ async def lifespan(app: FastAPI):
     from app.features.scheduler import scheduler_loop
     scheduler_tasks = scheduler_loop.start()
 
+    from app.features.workflow import video_jobs
     from app.features.shared_files.cleanup import shared_files_cleanup_loop
     cleanup_task = asyncio.create_task(shared_files_cleanup_loop())
 
@@ -63,6 +64,7 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
     await scheduler_loop.stop(scheduler_tasks)
+    await video_jobs.stop()
     await redis_manager.disconnect()
     await shutdown_governance()
     from app.features.workflow.checkpoint_pool import close_checkpoint_pool

@@ -19,6 +19,7 @@ import re
 import unicodedata
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlparse
 
@@ -74,7 +75,7 @@ async def _in_turn[T](call: Callable[..., T], *args: Any) -> T:
 
 def _sync_upload(
     storage_path: str,
-    file_bytes: bytes,
+    file_bytes: bytes | Path,
     content_type: str,
     original_name: str = "",
 ) -> None:
@@ -265,7 +266,7 @@ def _is_duplicate_error(exc: Exception) -> bool:
 
 async def _upload_with_retry(
     storage_path: str,
-    file_bytes: bytes,
+    file_bytes: bytes | Path,
     content_type: str,
     original_name: str,
 ) -> None:
@@ -317,12 +318,12 @@ def for_browser(url: str) -> str:
 
 
 async def upload_file(
-    file_bytes: bytes,
+    file_bytes: bytes | Path,
     original_name: str,
     content_type: str,
     folder: str = "",
 ) -> dict[str, Any]:
-    """Store a file and return its metadata.
+    """Store a file and return its metadata. A large one is given as its place on the disk.
 
     Returns dict with ``path`` (storage key) and ``signed_url``.
     The original filename is preserved in the storage path so that

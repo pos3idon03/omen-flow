@@ -74,10 +74,10 @@ async def calculate_usage_cost(
     completion_tokens: int = 0,
     cached_prompt_tokens: int = 0,
     charge: Charge | None = None,
-    images: int = 0,
+    units: int = 0,
 ) -> dict[str, float | str]:
     """What a call has cost in USD: the ``charge``, or else by its price. ``cached_prompt_tokens`` are a part of
-    ``prompt_tokens``. ``images`` is how many it has made, for a model with a price per image."""
+    ``prompt_tokens``. ``units`` is how many images or seconds of video it has made, for a model with a price for each."""
     resolved_vendor_name = vendor_name.strip().lower()
     resolved_model_name = model_name.strip().lower()
 
@@ -95,8 +95,8 @@ async def calculate_usage_cost(
         total_cost = round(total, 6)
         prompt_tokens_cost = round(total * (await _input_share(*usage) if share is None else share), 6)
         completion_tokens_cost = round(total_cost - prompt_tokens_cost, 6)
-    elif (per_image := await price_per_image(resolved_vendor_name, resolved_model_name) if images else None) is not None:
-        prompt_tokens_cost, total_cost = 0.0, round(images * per_image, 6)
+    elif (per_unit := await price_per_unit(resolved_vendor_name, resolved_model_name) if units else None) is not None:
+        prompt_tokens_cost, total_cost = 0.0, round(units * per_unit, 6)
         completion_tokens_cost = total_cost
     else:
         prompt_tokens_cost, completion_tokens_cost = (round(cost, 6) for cost in await _cost_by_price(*usage))
@@ -127,10 +127,10 @@ async def entry_of(vendor: str, model: str) -> dict[str, Any] | None:
     return await by_name(vendor, model) or await by_name(vendor, f"{vendor}/{model}")
 
 
-async def price_per_image(vendor: str, model: str) -> float | None:
-    """The price that was entered for this image model. 0 is free, None is not known."""
+async def price_per_unit(vendor: str, model: str) -> float | None:
+    """The price that was entered for this model, for an image or a second of video. 0 is free, None is not known."""
     entry = await entry_of(vendor, model) or {}
-    price = entry.get("price_per_unit") if entry.get("modality") == "image" else None
+    price = entry.get("price_per_unit") if entry.get("modality") in ("image", "video") else None
     return None if price is None else float(price)
 
 

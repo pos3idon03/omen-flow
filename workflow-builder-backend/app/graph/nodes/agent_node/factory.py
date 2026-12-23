@@ -29,9 +29,10 @@ from langgraph.errors import GraphBubbleUp
 
 from app.features.claims.check import add_to_material, material_of_run
 from app.features.skills.for_agents import READ_SKILL
+from app.features.workflow import video_jobs
 from app.features.workflow.agent_text import is_failed_text, is_incomplete, links_left_out, not_made, said_by_agent
 from app.features.workflow.live_status import agent_at_work, tell
-from app.features.workflow.llm_provider import fallback_models, model_in_use
+from app.features.workflow.llm_provider import fallback_models, makes_videos, model_in_use
 from app.features.workflow.memory_retriever import memories_for
 from app.features.workflow.pause_gate import questions_of_this_step
 from app.features.workflow.tool_relevance import score_tool_relevance
@@ -134,7 +135,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         with (
             once_it_has_acted(), memories_for(state.get("agent_id"), config.get("extra_skills") or ()),
-            agent_at_work(settings.node_name, settings.pii_guard_config), written_down,
+            agent_at_work(settings.node_name, settings.pii_guard_config), written_down, video_jobs.works_for(state),
         ):
             try:
                 return await run_in_steps(
@@ -175,12 +176,12 @@ def _made_of(settings: AgentSettings, model: AgentModel, tools: AgentTools) -> d
 
 
 async def _build(config: dict[str, Any]) -> _Agent:
-    llm_config = await model_in_use(config.get("llm_config"), may_make_images=True)
+    llm_config = await model_in_use(config.get("llm_config"), may_make_media=True)
     settings = read_settings(config, llm_config)
     llm = await build_llm(
         llm_config,
         pii_guard_config=settings.pii_guard_config,
-        is_image_model=settings.is_image_model,
+        makes_media=settings.makes_media,
     )
     only_draws = getattr(llm, "only_draws", False) is True
     if only_draws:  # it reads no answers of tools or colleagues, and each time that it is asked is one more image to pay
@@ -202,7 +203,7 @@ async def _build(config: dict[str, Any]) -> _Agent:
         llm=llm,
         adapter=adapter,
         must_call=has_explicit_recipients(settings.tool_configs)
-        or (force_first_tool_call and not settings.is_image_model),
+        or (force_first_tool_call and not settings.makes_media),
     )
     return _Agent(
         settings=settings,
@@ -250,7 +251,7 @@ def _material(
     settings = agent.settings
     prompt = settings.prompt_data or {}
     return material_of_run(
-        None if settings.is_image_model else agent.model.llm,
+        None if settings.makes_media else agent.model.llm,
         [*given.messages, *(m for m in transcript if isinstance(m, ToolMessage))],
         given.instruction, prompt.get("role"), prompt.get("task"), prompt.get("constraints"),
         templates, state.get("soul_summary"), state.get("memory_context"),
@@ -481,7 +482,7 @@ async def _judge_and_report(
     feedback = await feedback_of(said, status, verdict, sorted(work.tool_map), settings)
     feedback.outcome_unknown.extend(earlier)  # by it the chat shows the notices
     if status.startswith("failure") and is_paid_already(said_by_agent(said[-1])):
-        feedback.outcome_unknown.append("image_generation")  # so that neither an evaluator nor the supervisor orders it again
+        feedback.outcome_unknown.append("video_generation" if makes_videos(settings.llm_config) else "image_generation")  # so that neither an evaluator nor the supervisor orders it again
     result = result_of(said, status, feedback, count, settings)
     await log_the_end(reporter, state, started_at)
     return {"result": result}

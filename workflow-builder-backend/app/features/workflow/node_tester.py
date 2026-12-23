@@ -3,6 +3,7 @@
 import asyncio
 import json
 import uuid
+from contextlib import aclosing
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage
@@ -13,8 +14,11 @@ from app.utils.llm_compat import is_written_call
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
 from app.features.guardrails.pii_guardrails import guard_in_run, output_to_show
 from app.features.shared_files import names
+from app.features.workflow import video_jobs
+from app.features.workflow.agent_tester import KEEPALIVE_LINE, KEEPALIVE_SENTINEL, iter_with_heartbeat
 from app.features.workflow.agent_text import NO_RESPONSE, answer_in, doubts_told
 from app.features.workflow.human_message import build_human_message
+from app.features.workflow.workflow_executor import new_graph_run_id
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.modes import works_in_parts
 from app.graph.state import IN_APP, WorkflowState
@@ -43,6 +47,7 @@ def _build_initial_state(
     human_msg = build_human_message(message, attachments)
     return {
         "messages": [human_msg],
+        "run_id": new_graph_run_id(),
         "query_parts": {},
         "max_iterations": max_iterations,
         "invocations": {},
@@ -89,7 +94,10 @@ async def run_agent_node_test_stream(
             attachments, requester_user_id, config.get("pdf_ocr_mode"), config.get("pii_guard_config"),
             keep_unreadable=False,
         )
-        async for event in reading:
+        async for event in iter_with_heartbeat(reading):
+            if event is KEEPALIVE_SENTINEL:
+                yield KEEPALIVE_LINE
+                continue
             attachments = event.get("attachments", attachments)
 
     try:
@@ -103,7 +111,12 @@ async def run_agent_node_test_stream(
     thread_id = f"test-{node_id}-{uuid.uuid4().hex[:8]}"
     name = config["node_name"]
     graph = StateGraph(WorkflowState)
-    graph.add_node("agent", node_of(Caller("node_testing", name, name, "agent", thread_id), agent_callable))
+
+    async def tested(state: WorkflowState) -> Any:
+        with video_jobs.tested_by(requester_user_id):
+            return await agent_callable(state)
+
+    graph.add_node("agent", node_of(Caller("node_testing", name, name, "agent", thread_id), tested))
     graph.add_edge(START, "agent")
     graph.add_edge("agent", END)
     compiled = graph.compile()
@@ -124,46 +137,48 @@ async def run_agent_node_test_stream(
 
     try:
         with project_scope(testing_project):
-            async for event in compiled.astream_events(
-                initial_state,
-                config=run_config,
-                version="v2",
-            ):
-                kind = event.get("event", "")
+            async with aclosing(iter_with_heartbeat(
+                compiled.astream_events(initial_state, config=run_config, version="v2"),
+            )) as graph_events:
+                async for event in graph_events:
+                    if event is KEEPALIVE_SENTINEL:
+                        yield KEEPALIVE_LINE
+                        continue
+                    kind = event.get("event", "")
 
-                if kind == "on_chat_model_end":
-                    output = event.get("data", {}).get("output")
-                    # The model is asked again for a call that it wrote as text, see ``llm_compat``.
-                    if isinstance(output, AIMessage) and not (is_written_call(output.content) and not output.tool_calls):
-                        try:
-                            output = shown(output) if shown else output
-                        except PIIDetectedError:
-                            continue  # nothing of it is shown, and the agent is told so by its guard
-                        last_llm_output = output
-                        has_tools = bool(getattr(output, "tool_calls", None))
-                        text = extract_text_content(output.content)
-                        if text:
-                            if has_tools:
-                                yield _sse_event({"type": "thinking", "content": text})
-                            elif not in_parts:
-                                full_response_parts.append(text)
-                                yield _sse_event({"type": "chunk", "content": text})
+                    if kind == "on_chat_model_end":
+                        output = event.get("data", {}).get("output")
+                        # The model is asked again for a call that it wrote as text, see ``llm_compat``.
+                        if isinstance(output, AIMessage) and not (is_written_call(output.content) and not output.tool_calls):
+                            try:
+                                output = shown(output) if shown else output
+                            except PIIDetectedError:
+                                continue  # nothing of it is shown, and the agent is told so by its guard
+                            last_llm_output = output
+                            has_tools = bool(getattr(output, "tool_calls", None))
+                            text = extract_text_content(output.content)
+                            if text:
+                                if has_tools:
+                                    yield _sse_event({"type": "thinking", "content": text})
+                                elif not in_parts:
+                                    full_response_parts.append(text)
+                                    yield _sse_event({"type": "chunk", "content": text})
 
-                elif kind == "on_chain_end" and event.get("name") == "agent":
-                    output = event.get("data", {}).get("output", {})
-                    doubts = doubts_told(output)
-                    if isinstance(output, dict) and output.get("messages"):
-                        node_output_messages = output["messages"]
+                    elif kind == "on_chain_end" and event.get("name") == "agent":
+                        output = event.get("data", {}).get("output", {})
+                        doubts = doubts_told(output)
+                        if isinstance(output, dict) and output.get("messages"):
+                            node_output_messages = output["messages"]
 
-                elif kind == "on_tool_start":
-                    tool_name = event.get("name", "")
-                    if tool_name:
-                        yield _sse_event({"type": "tool_call", "name": tool_name})
+                    elif kind == "on_tool_start":
+                        tool_name = event.get("name", "")
+                        if tool_name:
+                            yield _sse_event({"type": "tool_call", "name": tool_name})
 
-                elif kind == "on_tool_end":
-                    tool_name = event.get("name", "")
-                    if tool_name:
-                        yield _sse_event({"type": "tool_result", "name": tool_name})
+                    elif kind == "on_tool_end":
+                        tool_name = event.get("name", "")
+                        if tool_name:
+                            yield _sse_event({"type": "tool_result", "name": tool_name})
 
         answer = answer_in(node_output_messages or []).message if in_parts else last_llm_output
         if answer:

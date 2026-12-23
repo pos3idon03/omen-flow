@@ -17,7 +17,7 @@ from typing import Any, Iterable, NamedTuple
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.utils.actions_begun import CHECK_FIRST
-from app.utils.errors import NO_IMAGE, PIIDetectedError, SandboxNotRunningError
+from app.utils.errors import NOTHING_MADE, PIIDetectedError, SandboxNotRunningError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import SENTENCES, sentence_about
@@ -79,7 +79,7 @@ def failed_text(exc: BaseException, otherwise: str = FAILED) -> str:
 
 def is_failed_text(text: str) -> bool:
     """Whether this is a sentence of the app about an error, and not what an agent has said."""
-    return text in (FAILED, SandboxNotRunningError.for_channel) or text in SENTENCES.values() or text.startswith(NO_IMAGE)
+    return text in (FAILED, SandboxNotRunningError.for_channel) or text in SENTENCES.values() or text.startswith(NOTHING_MADE)
 
 
 def what_was_found(parts: Iterable[Any], pii_guard_config: dict[str, Any] | None) -> str:

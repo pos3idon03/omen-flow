@@ -115,11 +115,12 @@ async def forget(conversation_id: str) -> None:
     In this order a run that is just being queued ends too: it looks for the mark before it does anything.
     """
     from app.features.agents import waiting_steps
-    from app.features.workflow import stop
+    from app.features.workflow import stop, video_jobs
 
     thread_id = waiting_steps.plan_thread(conversation_id)
     try:
         await mark_deleted(thread_id)
+        await video_jobs.forget_plan(conversation_id)
     except Exception as exc:
         logger.error("Deleted conversation not marked: conversation=%s error=%s", conversation_id, type(exc).__name__)
     await stop.stop_thread(thread_id)

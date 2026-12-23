@@ -5,7 +5,7 @@ import { modelOf } from '../../utils/savedModel';
 import { useModelInfo } from '../../hooks/useModelInfo';
 import { useCanBuild } from '../../hooks/useRole';
 import { useLLMVendorsStore } from '../../stores/llmVendorsStore';
-import { mediaOf, mediaValues, priceText, VIDEO_NOT_YET } from '../../utils/mediaModels';
+import { mediaOf, mediaValues, priceText } from '../../utils/mediaModels';
 import BrandIcon from './BrandIcon';
 import Button from './Button';
 import { MediaOptionsText } from './MediaOptionsFields';
@@ -77,7 +77,6 @@ export default function ModelSummary({ config }: { config?: InlineLLMConfig | nu
           <p>{`Max Tokens: ${config?.max_tokens}`}</p>
         </>
       )}
-      {model.type === 'video' && <p className="text-danger">{VIDEO_NOT_YET}</p>}
     </>
   );
 }

@@ -545,9 +545,9 @@ class LLMConnectionError(WorkflowBuilderError):
 
 
 class VideoModelError(WorkflowBuilderError):
-    """An agent or a step has a video model."""
+    """A video model was chosen for something that has to be answered in words."""
 
-    for_channel = "Video models cannot be used by agents yet."
+    for_channel = "A video model cannot be used here."
 
     def __init__(self) -> None:
         super().__init__(f"{self.for_channel} Please choose another model.", status_code=422)
@@ -556,6 +556,7 @@ class VideoModelError(WorkflowBuilderError):
 NO_IMAGE = "No image was made. "
 # In each text about an image that may be paid: by it, whoever checks an answer does not order the image again.
 PERHAPS_PAID = "It may have been charged, so it was not asked again."
+IMAGE_NOT_STORED = "The image was generated, but it could not be stored."
 IMAGE_LATE = f"The AI provider did not answer in time. {PERHAPS_PAID}"
 IMAGE_UNUSABLE = f"The AI provider answered without an image that can be shown. {PERHAPS_PAID}"
 
@@ -566,6 +567,34 @@ class ImageNotMadeError(WorkflowBuilderError):
     def __init__(self, reason: str) -> None:
         super().__init__(NO_IMAGE + reason, status_code=422)
         self.for_channel = self.message
+
+
+NO_VIDEO = "No video was made. "
+VIDEO_LATE = f"The AI provider did not answer in time. {PERHAPS_PAID}"
+VIDEO_UNUSABLE = f"The AI provider sent a file that cannot be shown as a video. {PERHAPS_PAID}"
+VIDEO_NOT_STORED = f"The video was made, but it could not be fetched and stored. {PERHAPS_PAID}"
+VIDEO_LATER = "The video is still being made. It will be put here when it is ready, so please do not ask for it again."
+VIDEO_NOT_IN_TEST = f"The video took too long for a test, which has no conversation to put it in later. {PERHAPS_PAID}"
+
+# How the texts begin that a model which only draws gives in the place of an image or a video.
+NOTHING_MADE = (NO_IMAGE, NO_VIDEO, VIDEO_NOT_STORED, VIDEO_LATER, VIDEO_NOT_IN_TEST)
+# What stands in each text about something that is paid, or may be, although nobody can see it.
+MAY_BE_PAID = (IMAGE_NOT_STORED, PERHAPS_PAID, VIDEO_LATER)
+
+
+class VideoNotMadeError(WorkflowBuilderError):
+    """There is no video. ``text`` is for people and ours, as in ``ImageNotMadeError``."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text, status_code=422)
+        self.for_channel = self.message
+
+
+class VideoNotReadyError(VideoNotMadeError):
+    """The run waits no longer, but the work goes on without it. An error, so that nobody judges or repeats it."""
+
+    def __init__(self, text: str = VIDEO_LATER) -> None:
+        super().__init__(text)
 
 
 class DatabaseConnectionError(WorkflowBuilderError):

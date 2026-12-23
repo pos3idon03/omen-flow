@@ -69,7 +69,7 @@ async def startup(ctx: dict) -> None:
     from app.dal.database import db_manager
     from app.features.tracing.tracing_integration import init_tracing
     from app.features.queue.redis_pool import outlive_lost_connections, redis_manager
-    from app.features.workflow import pause_gate
+    from app.features.workflow import pause_gate, video_finisher
 
     await pause_gate.check_library()
     init_tracing()
@@ -80,14 +80,17 @@ async def startup(ctx: dict) -> None:
     logger.info("Worker startup: Redis connected")
     outlive_lost_connections(ctx["redis"])
     await _free_jobs_of_a_killed_worker(ctx["redis"])
+    video_finisher.start()
 
 
 async def shutdown(ctx: dict) -> None:
     from app.dal.database import db_manager
     from app.features.queue.redis_pool import redis_manager
+    from app.features.workflow import video_jobs
     from app.features.workflow.checkpoint_pool import close_checkpoint_pool
     from app.utils.model_calls import finish_lines
 
+    await video_jobs.stop()
     await close_checkpoint_pool()
     await redis_manager.disconnect()
     await finish_lines()

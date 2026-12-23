@@ -6,7 +6,7 @@ kind: the tests of the chat read the same file.
 
 from typing import Any, Literal, get_args
 
-from app.utils.errors import NO_QUESTION_WAITING
+from app.utils.errors import NO_QUESTION_WAITING, VIDEO_LATER
 
 MessageType = Literal[
     "pending",  # only the server says so: a run is queued or at work
@@ -22,6 +22,7 @@ SERVER_KEYS = ("run_id", "resume_run_id", "request_id")
 ANSWERS = frozenset({"exchange", "no_match", "route_proposal"})
 
 STOPPED = "This was stopped before it ended. An action that was at work may already be partly done."
+VIDEO_COMES = "A video that was already ordered will still be put here."
 FAILED = "An unexpected error occurred"
 PARTIAL_RESULTS = "Partial results from completed agents are included above."  # ends the text of a run that was cut off
 
@@ -74,6 +75,11 @@ def as_read(row: dict[str, Any]) -> dict[str, str | None]:
 def is_kept(row: dict[str, Any], last: dict[str, Any]) -> bool:
     """Whether the row has the answer of its run, so that how the same run ended afterwards changes nothing."""
     return row["message_type"] in ANSWERS and last.get("type") in ("error", "terminated")
+
+
+def with_late(before: str, text: str) -> str:
+    """An answer with a video that became ready after it. Of several videos each takes the place of one sentence."""
+    return before.replace(VIDEO_LATER, text, 1) if VIDEO_LATER in before else f"{before}\n\n{text}".strip()
 
 
 def told_again(row: dict[str, Any]) -> dict[str, Any]:

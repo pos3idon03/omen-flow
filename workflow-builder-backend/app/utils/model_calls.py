@@ -52,6 +52,11 @@ _caller: ContextVar[Caller | None] = ContextVar("model_caller", default=None)
 _waits: ContextVar[bool] = ContextVar("waits_for_lines", default=True)
 
 
+def current_caller() -> Caller:
+    """Whose calls are counted here."""
+    return _caller.get() or _NOBODY
+
+
 @contextmanager
 def calls_of(caller: Caller) -> Iterator[None]:
     """The calls inside are made by ``caller``. Never around a ``yield`` of an async generator: whoever reads it would
@@ -182,7 +187,7 @@ async def finish_lines() -> None:
 async def _write(reply: AIMessage, model: str, began: datetime | None, ended: datetime) -> None:
     from app.features.observability import activity_manager
 
-    caller = _caller.get() or _NOBODY
+    caller = current_caller()
     thread_id = caller.thread_id or NO_RUN
     vendor, slash, name = model.partition("/")
     try:
