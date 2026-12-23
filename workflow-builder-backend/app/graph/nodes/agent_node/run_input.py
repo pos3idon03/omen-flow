@@ -51,7 +51,7 @@ def read_input(
         own = of_this_agent(state.get("agent_instructions", {}), settings) or settings.task_description
         return RunInput(count, instruction, [HumanMessage(what_to_draw(state, messages, own, mode, settings))], base_prompt)
     # An image model would draw the other steps too.
-    others = "" if settings.is_image_model or input_mode == "prompt_only" else _other_steps(state, settings)
+    others = "" if settings.makes_media or input_mode == "prompt_only" else _other_steps(state, settings)
     messages = build_scoped_context(
         messages,
         instruction=instruction + others,
@@ -103,7 +103,7 @@ def _input_mode(state: WorkflowState, settings: AgentSettings) -> str:
 def _task_and_input_mode(state: WorkflowState, messages: list[Any], settings: AgentSettings) -> tuple[str, str]:
     instruction = of_this_agent(state.get("agent_instructions", {}), settings) or settings.task_description
     input_mode = _input_mode(state, settings)
-    if not settings.is_image_model or input_mode != "full":
+    if not settings.makes_media or input_mode != "full":
         return instruction, input_mode
 
     logger.info(

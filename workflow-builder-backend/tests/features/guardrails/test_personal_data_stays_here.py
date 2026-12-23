@@ -241,7 +241,7 @@ def drawn(monkeypatch):
 
         monkeypatch.setattr("litellm.aimage_generation", draw)
         row = {"vendor_name": "openai", "name": "gpt-image-1", "type": "image_generation", "api_key": "sk-x"}
-        model = await build_llm(row, is_image_model=True, pii_guard_config={"enabled": True, "pii_types": ALL, **config})
+        model = await build_llm(row, makes_media=True, pii_guard_config={"enabled": True, "pii_types": ALL, **config})
         await model.bind_tools([]).ainvoke([HumanMessage(content)])
         [prompt] = asked
         return prompt

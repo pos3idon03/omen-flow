@@ -7,7 +7,6 @@ import asyncio
 import base64
 import binascii
 import json
-import os
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +17,7 @@ from langchain_core.messages import AIMessage
 from app.utils.errors import IMAGE_LATE, IMAGE_UNUSABLE, ImageNotMadeError, WorkflowBuilderError
 from app.utils.llm_compat.base import TIMEOUT_SECONDS
 from app.utils.llm_compat.openai_image import caption, image_prompt
+from app.utils.llm_compat.openrouter import place, reason
 from app.utils.logger import get_logger
 from app.utils.model_calls import count_call
 from app.utils.model_errors import SENTENCES
@@ -25,15 +25,10 @@ from app.utils.url_validator import checked_transport
 
 logger = get_logger(__name__)
 
-_URL = "https://openrouter.ai/api/v1"
 _MAX_BYTES = 50 * 1024 * 1024  # an image of 4K as PNG, in base64
 _MOST_IMAGES = 4  # one is asked for
 _KINDS = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"))
 
-_NOT_ALLOWED = (
-    "The AI provider refused this: the API key may not use this model, its spending limit is reached, or the request is "
-    "not allowed. Check the key at the provider, or change the request."
-)
 _REFUSED = "The AI provider refused the request. Change its text or the image options of the agent, or choose another model."
 
 
@@ -42,26 +37,9 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=httpx.Timeout(TIMEOUT_SECONDS, connect=10), transport=checked_transport())
 
 
-def _place(api_key: str | None, api_base: str | None) -> tuple[str, dict[str, str]]:
-    """The address and the headers. Only OpenRouter itself gets the key of this server."""
-    key = api_key or (None if api_base else os.getenv("OPENROUTER_API_KEY")) or "none"
-    return (api_base or _URL).rstrip("/"), {"Authorization": f"Bearer {key}"}
-
-
-def _reason(status: int) -> str:
-    kind = {401: "key", 402: "spending limit", 404: "unknown model", 429: "too many requests"}.get(status)
-    if kind:
-        return SENTENCES[kind]
-    if status == 403:
-        return _NOT_ALLOWED
-    if status in (504, 524):  # whoever draws may still be at it
-        return IMAGE_LATE
-    return _REFUSED if 400 <= status < 500 else SENTENCES["provider down"]
-
-
 async def check_key(api_key: str | None, api_base: str | None) -> None:
     """Raise with a clear sentence when OpenRouter does not take this key. It costs nothing."""
-    base, headers = _place(api_key, api_base)
+    base, headers = place(api_key, api_base)
     try:
         async with _client() as client:
             status = (await client.get(f"{base}/key", headers=headers, timeout=15)).status_code
@@ -69,7 +47,7 @@ async def check_key(api_key: str | None, api_base: str | None) -> None:
         logger.warning("The key check of OpenRouter failed: %s", type(exc).__name__)
         raise WorkflowBuilderError(SENTENCES["unreachable"], status_code=502) from None
     if status != 200:
-        raise WorkflowBuilderError(_reason(status), status_code=502)
+        raise WorkflowBuilderError(reason(status, _REFUSED), status_code=502)
 
 
 class OpenRouterImageModel:
@@ -105,7 +83,7 @@ class OpenRouterImageModel:
         return reply
 
     async def _draw(self, body: dict[str, Any]) -> dict[str, Any]:
-        base, headers = _place(self._api_key, self._api_base)
+        base, headers = place(self._api_key, self._api_base)
         content = bytearray()
         try:
             async with (
@@ -114,7 +92,7 @@ class OpenRouterImageModel:
             ):
                 if response.status_code != 200:
                     logger.warning("OpenRouter drew no image: status %d", response.status_code)
-                    raise ImageNotMadeError(_reason(response.status_code))
+                    raise ImageNotMadeError(reason(response.status_code, _REFUSED))
                 async for chunk in response.aiter_bytes():
                     content += chunk
                     if len(content) > _MAX_BYTES:

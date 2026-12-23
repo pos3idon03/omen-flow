@@ -95,7 +95,8 @@ async def _refusals_as_events(events: AsyncIterator[dict[str, Any]]) -> AsyncIte
         yield {"type": "error", "message": exc.message, **code_of(exc)}
 
 
-_KEEPALIVE_SENTINEL = object()
+KEEPALIVE_SENTINEL = object()
+KEEPALIVE_LINE = ": keepalive\n\n"
 _HEARTBEAT_INTERVAL_S = 15
 
 
@@ -103,8 +104,8 @@ class _NoProgress(Exception):
     """The agent did nothing for the time it may."""
 
 
-async def _iter_with_heartbeat(aiterable: Any, interval: float | None = None) -> AsyncIterator[Any]:
-    """Wrap an async iterable, yielding ``_KEEPALIVE_SENTINEL`` during idle gaps of ``_HEARTBEAT_INTERVAL_S``.
+async def iter_with_heartbeat(aiterable: Any, interval: float | None = None) -> AsyncIterator[Any]:
+    """Wrap an async iterable, yielding ``KEEPALIVE_SENTINEL`` during idle gaps of ``_HEARTBEAT_INTERVAL_S``.
 
     Prevents SSE connections from timing out when a graph node (e.g. deep-agent
     ``ainvoke``) blocks for minutes without producing ``astream`` updates.
@@ -124,13 +125,21 @@ async def _iter_with_heartbeat(aiterable: Any, interval: float | None = None) ->
                         return
                     yield event
                     break
-                yield _KEEPALIVE_SENTINEL
+                yield KEEPALIVE_SENTINEL
     finally:
         # Without this the graph would go on with its step after the reader left.
         if fut and not fut.done():
             fut.cancel()
             await asyncio.wait({fut})
         await aiter.aclose()
+
+
+async def sse_with_keepalive(events: AsyncIterator[str]) -> AsyncIterator[str]:
+    """These SSE events, with a comment in idle gaps, as nginx ends a connection that says nothing for some minutes.
+    Each event is made in a task of its own, so ``events`` holds no context variable while it gives one."""
+    async with aclosing(iter_with_heartbeat(events)) as beating:
+        async for event in beating:
+            yield KEEPALIVE_LINE if event is KEEPALIVE_SENTINEL else event
 
 
 # ---------------------------------------------------------------------------
@@ -367,11 +376,11 @@ async def _agent_events(
     heard = clock()
     try:
         with project_scope(project_name):
-            async with aclosing(_iter_with_heartbeat(
+            async with aclosing(iter_with_heartbeat(
                 with_live(held.steps(compiled.astream_events(query, config=run_config, version="v2"))),
             )) as graph_events:
                 async for event in graph_events:
-                    if event is _KEEPALIVE_SENTINEL:
+                    if event is KEEPALIVE_SENTINEL:
                         if idle_seconds and clock() - heard >= idle_seconds:
                             raise _NoProgress
                         yield {"type": KEEPALIVE_EVENT_TYPE}
@@ -818,11 +827,11 @@ async def _run_agent_stream(
         attachments = list(attachments)
         held = thread_lock.current(thread_id)
         files = read_files(attachments, to_read, options)
-        reads = _iter_with_heartbeat(files if held.watched else _unless_stopped(files, held.run_id))
+        reads = iter_with_heartbeat(files if held.watched else _unless_stopped(files, held.run_id))
         try:
             async with aclosing(reads) as reading:
                 async for event in reading:
-                    if event is not _KEEPALIVE_SENTINEL:
+                    if event is not KEEPALIVE_SENTINEL:
                         yield event
         except RunStoppedError:
             await save_question(agent_id, thread_id, message, attachments, run_id)

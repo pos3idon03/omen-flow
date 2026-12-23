@@ -20,7 +20,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.dal import pending_interrupt_dal, run_origin_dal, trigger_channel_dal
+from app.dal import pending_interrupt_dal, run_origin_dal, trigger_channel_dal, video_job_dal
 from app.features.channels import answer_sender, channel_replier
 from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import answer_files, pause_gate, thread_lock
@@ -96,12 +96,16 @@ async def clear_origin(thread_id: str) -> None:
 
 
 async def remove_old_origins() -> None:
-    """Remove those of runs whose approval was never answered, or whose end was lost. Looks once an hour."""
+    """Remove those of runs whose approval was never answered, or whose end was lost, and the videos that were told
+    as long ago. Looks once an hour."""
     if not await redis_manager.redis.set(_REMOVED_KEY, "1", nx=True, ex=_REMOVE_EVERY_SECONDS):
         return
-    removed = await run_origin_dal.delete_older_than((datetime.now(UTC) - KEEP).isoformat())
+    before = (datetime.now(UTC) - KEEP).isoformat()
+    removed = await run_origin_dal.delete_older_than(before)
     if removed:
         logger.info("Old origins removed: count=%d", removed)
+    if removed := await video_job_dal.delete_over_before(before):
+        logger.info("Old videos forgotten, their files stay: count=%d", removed)
 
 
 async def _goes_on(thread_id: str) -> bool:
@@ -338,6 +342,11 @@ def _send_later(origin: dict[str, Any], text: str) -> None:
     task = asyncio.create_task(_send(origin, [text]))
     _sending.add(task)
     task.add_done_callback(_sending.discard)
+
+
+async def send_late(origin: dict[str, Any], text: str) -> None:
+    """Send what became ready after the run had ended, with its files. ``origin`` as it was during the run. Never raises."""
+    await _send(origin, [text], has_files=True)
 
 
 async def _tell_pause(origin: dict[str, Any], *, rejected: bool) -> None:

@@ -84,6 +84,18 @@ describe('NodeTestPanel', () => {
     expect(screen.queryByText(/The connection ended before/)).not.toBeInTheDocument();
   });
 
+  it('shows for how long the step works, because some take minutes', async () => {
+    const user = userEvent.setup();
+    render(<NodeTestPanel nodeId="n1" workflowId="w1" />);
+    await user.type(screen.getByPlaceholderText('Type a test message...'), 'Hi');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    await user.click(screen.getByRole('button', { name: /send/i }));
+    now.mockReturnValue(126_000);
+    expect(screen.getByText('Reasoning...')).toBeInTheDocument();
+    expect(await screen.findByText('2:05', undefined, { timeout: 2000 })).toBeInTheDocument();
+    now.mockRestore();
+  });
+
   it('shows placeholder text before any interaction', () => {
     render(<NodeTestPanel nodeId="n1" workflowId="w1" />);
 

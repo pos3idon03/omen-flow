@@ -30,15 +30,25 @@ def _full(path: str) -> Path:
     return full
 
 
-def _write(path: str, data: bytes) -> None:
+def check_room(folder: str | Path, size: int = 0) -> None:
+    """``OSError`` when little of the disk would stay free with so many bytes more in this folder."""
+    if shutil.disk_usage(folder).free - size < _KEEP_FREE:
+        raise OSError(errno.ENOSPC, "the disk is almost full")
+
+
+def _write(path: str, data: bytes | Path) -> None:
     full = _full(path)
     full.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(full.parent).free - len(data) < _KEEP_FREE:
-        raise OSError(errno.ENOSPC, "the disk is almost full")
+    size = data.stat().st_size if isinstance(data, Path) else len(data)
+    check_room(full.parent, size)
     handle, unfinished = tempfile.mkstemp(dir=full.parent, prefix=_UNFINISHED)
     try:
         with os.fdopen(handle, "wb") as file:
-            file.write(data)
+            if isinstance(data, Path):
+                with data.open("rb") as source:
+                    shutil.copyfileobj(source, file, 1 << 20)
+            else:
+                file.write(data)
         os.replace(unfinished, full)
     except BaseException:
         os.unlink(unfinished)
@@ -52,8 +62,8 @@ def _file(path: str) -> Path:
     return full
 
 
-async def write(path: str, data: bytes) -> None:
-    """Store a file. Whoever reads it meanwhile gets all of the old one or all of the new one.
+async def write(path: str, data: bytes | Path) -> None:
+    """Store a file: these bytes, or a copy of the file there, which is never whole in memory. Whoever reads it meanwhile gets all of the old one or all of the new one.
 
     ``OSError`` when the disk does not take it, which is also when little of it would stay free.
     """

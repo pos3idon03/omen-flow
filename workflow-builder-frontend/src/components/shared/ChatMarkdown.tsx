@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import ModelImage, { ImageLink, keepInlineImages } from './ModelImage';
+import { linkOr, type LinkProps } from './ModelVideo';
 import ShownLink from './ShownLink';
 import { markHidden } from '../../utils/untrustedMarkdown';
 
@@ -12,6 +13,14 @@ interface ChatMarkdownProps {
   variant?: 'default' | 'compact';
   /** The text can come from anywhere: loads no image, marks hidden characters, and shows the real address of each link. */
   untrusted?: boolean;
+}
+
+function PlainLink({ href, children }: LinkProps) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline hover:bg-accent-hover">
+      {children}
+    </a>
+  );
 }
 
 const markdownComponents = {
@@ -36,11 +45,7 @@ const markdownComponents = {
   p: ({ children }: { children?: ReactNode }) => (
     <p className="text-sm mb-2 leading-relaxed last:mb-0 whitespace-pre-wrap">{children}</p>
   ),
-  a: ({ href, children }: { href?: string; children?: ReactNode }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline hover:bg-accent-hover">
-      {children}
-    </a>
-  ),
+  a: linkOr(PlainLink),
   ul: ({ children }: { children?: ReactNode }) => (
     <ul className="text-sm list-disc pl-5 mb-2 space-y-1 marker:text-ink-subtle">{children}</ul>
   ),
@@ -107,7 +112,7 @@ const markdownComponents = {
   img: ModelImage,
 };
 
-const untrustedComponents = { ...markdownComponents, a: ShownLink, img: ImageLink };
+const untrustedComponents = { ...markdownComponents, a: linkOr(ShownLink), img: ImageLink };
 
 export default function ChatMarkdown({
   content,

@@ -149,7 +149,7 @@ async def test_a_picture_counts_too(lines, monkeypatch):
         )
 
     monkeypatch.setattr("litellm.aimage_generation", draw)
-    llm = await build_llm({**GPT, "name": "gpt-image-1"}, is_image_model=True)
+    llm = await build_llm({**GPT, "name": "gpt-image-1"}, makes_media=True)
     with calls_of(WRITER):
         await llm.ainvoke([HumanMessage("A cat")])
     assert lines() == [("node", "Writer", "t-1", 55)]

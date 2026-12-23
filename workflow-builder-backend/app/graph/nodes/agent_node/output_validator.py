@@ -218,7 +218,7 @@ async def complete_the_answer(
     if (
         not work.tool_map
         or work.settings.tools_optional
-        or work.settings.is_image_model
+        or work.settings.makes_media
         or any(is_rejected(m) for m in said)
         or steps_before(messages) and not tools_called(said)  # its tools ran in the turn before
     ):

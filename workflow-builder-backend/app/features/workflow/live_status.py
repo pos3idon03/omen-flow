@@ -30,6 +30,7 @@ _PHASES = {
     "thinking": "Thinking",
     "writing": "Writing the answer",
     "checking": "Checking the answer",
+    "making_video": "Making the video. This takes a few minutes.",
 }
 
 _TOOLS = {
@@ -89,9 +90,10 @@ def agent_at_work(node: str, pii_guard_config: dict[str, Any] | None) -> Iterato
         _at_work.reset(token)
 
 
-def tell(phase: str, label: str = "") -> None:
-    """What the agent does now. ``label`` is for a tool, the other phases have words of their own."""
-    _send(Live(type="status", phase=phase, label=label or _PHASES[phase]))
+def tell(phase: str, label: str = "", *, again: bool = False) -> None:
+    """What the agent does now. ``label`` is for a tool, the other phases have words of their own. ``again``: also when it
+    is told already, for a step so long that the agent would seem to do nothing."""
+    _send(Live(type="status", phase=phase, label=label or _PHASES[phase]), again=again)
 
 
 def tell_tool(name: str) -> None:
@@ -172,13 +174,13 @@ async def with_live(steps: AsyncGenerator[Any]) -> AsyncGenerator[Any]:
         await steps.aclose()
 
 
-def _send(event: Live) -> None:
+def _send(event: Live, *, again: bool = False) -> None:
     listen = _listener.get()
     if listen is None:
         return
     if agent := _at_work.get():
         event["node"] = agent.node
-        if agent.told.get(event["type"]) == event:
+        if not again and agent.told.get(event["type"]) == event:
             return
         agent.told[event["type"]] = event
     listen(event)

@@ -17,6 +17,7 @@ from app.dtos.simulator_dto import (
     RunSuiteDTO,
     UpdateSuiteDTO,
 )
+from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.features.simulator.phoenix_evaluator import (
     export_run_to_phoenix,
@@ -24,6 +25,7 @@ from app.features.simulator.phoenix_evaluator import (
 )
 from app.features.simulator.static_analyzer import analyze_agent, analyze_workflow
 from app.features.simulator.suite_runner import run_suite_stream
+from app.features.workflow.agent_tester import sse_with_keepalive
 from app.routes.refusal import Refusal
 from app.utils.errors import WorkflowBuilderError, text_for_people
 from app.utils.logger import get_logger
@@ -139,8 +141,10 @@ async def delete_suite(suite_id: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/suites/{suite_id}/run", dependencies=_builder)
-async def run_suite(suite_id: str, body: RunSuiteDTO | None = None) -> StreamingResponse:
+@router.post("/suites/{suite_id}/run")
+async def run_suite(
+    suite_id: str, body: RunSuiteDTO | None = None, ctx: AuthContext = Depends(require_builder_dep),
+) -> StreamingResponse:
     """Execute a test suite and stream progress via SSE."""
     suite = await dal.get_suite(suite_id)
     if not suite:
@@ -149,7 +153,7 @@ async def run_suite(suite_id: str, body: RunSuiteDTO | None = None) -> Streaming
     run_label = body.run_label if body else None
 
     return StreamingResponse(
-        run_suite_stream(suite_id, run_label),
+        sse_with_keepalive(run_suite_stream(suite_id, run_label, ctx.user_id)),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

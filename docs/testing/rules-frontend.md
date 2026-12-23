@@ -20,7 +20,7 @@ Run the tests of an app with `npm test` in its folder.
 | Two tabs: a question that was answered in one is replaced or closed in the other | `chatQuestions`, `approvalRowDialog` | `agentChatReviewer`, `executeModalWaiting`, `ApprovalsPage` |
 | Two tabs: a plan is approved once | `approvalAfterReload` | - |
 | An action is shown exactly as it runs: hidden characters, real addresses, no shortened value where it is decided | `ActionArguments` | `ActionArguments`, `ApprovalsPage` |
-| What a reviewer is asked is shown like a reply, with its tables, and loads no image; about a tool it stays plain text | `components/chat/__tests__/InterruptPrompt`, `RequestText` | `executeModalWaiting`, `agentChatReviewer`, `ApprovalsPage`, `RequestText` |
+| What a reviewer is asked is shown like a reply, with its tables, and loads no image, but a stored video has its player; about a tool it stays plain text | `components/chat/__tests__/InterruptPrompt`, `RequestText` | `executeModalWaiting`, `agentChatReviewer`, `ApprovalsPage`, `RequestText` |
 | Hidden characters are marked in it too. The plain-text view shows everything, and it says when the formatted one may leave something out | `RequestText` | `RequestText` |
 | What is not shown in full cannot be approved, only rejected | `chatQuestions`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `executeModalWaiting` |
 | A warning that the action may be partly done stands above the action | `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `agentChatGuards` |
@@ -140,6 +140,9 @@ Run the tests of an app with `npm test` in its folder.
 | A list that could not be loaded says so and can be asked for again, and is not called empty | `historyLoad`, `ThreadsPage` | `ApprovalsPage`, `RolesManagement` |
 | HTML and scripts in the text of a model, a tool or a person do nothing | `textFromOutside`, `typedText`, `ActionArguments` | `textFromOutside`, `ChatMarkdown` |
 | An image in the text of a model is loaded only when it is in the text itself (`data:`) or in the storage of the app; that address comes from the own server. Any other is a link that shows its whole address, and nothing is asked before a click | `textFromOutside` | `textFromOutside` |
+| A link to a stored `.mp4` is a player, in an approval too. It loads only the address that the own server gives, never plays by itself, and goes on at the same place when that address has ended. A file that is gone stays a link, and every other link stays as it is | `modelVideo`, `textFromOutside`, `pagePolicy` | `modelVideo`, `textFromOutside`, `pagePolicy`, `executeModalWaiting` |
+| An agent can have a video model: its options, what one video costs, and that it takes minutes. A step that needs a chat model is offered none | - | `LLMConfigModal`, `chatModelPickers` |
+| A run says what it does now, also in the test of a workflow; the test of one step shows for how long it works | `RunningDialog` | `executeModalWaiting`, `NodeTestPanel` |
 | A file of the storage that could run in the app, such as an SVG or HTML file, is never shown as a picture | `textFromOutside` | `textFromOutside` |
 | nginx logs no address that is a key: links to files and those of bots (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
 | The page itself loads pictures only from its own address, is in no frame of another page, and looks up no names of links ahead (`nginx.conf`) | `pagePolicy` | `pagePolicy` |

@@ -126,7 +126,7 @@ async def test_a_picture_that_could_not_be_stored_is_told_and_not_paid_for_again
     model = ScriptedModel(script=[picture("Here it is.")], seen=[])  # it fails when it is asked twice
     messages, status, _ = await solo_loop.run_solo(
         messages=[HumanMessage(content="Draw a cat")], llm_with_tools=model, llm_followup=model, tool_map={},
-        node_name="painter", guard_configs={}, is_image_model=True, adapter=VendorAdapter(),
+        node_name="painter", guard_configs={}, makes_media=True, adapter=VendorAdapter(),
     )
     said = messages[-1].content
     assert (status, len(model.seen)) == ("success", 1)
@@ -192,7 +192,7 @@ async def test_a_model_that_made_no_picture_is_still_asked_again():
     model = ScriptedModel(script=["I drew a cat.", picture()], seen=[])
     messages, status, _ = await solo_loop.run_solo(
         messages=[HumanMessage(content="Draw a cat")], llm_with_tools=model, llm_followup=model, tool_map={},
-        node_name="painter", guard_configs={}, is_image_model=True, adapter=VendorAdapter(),
+        node_name="painter", guard_configs={}, makes_media=True, adapter=VendorAdapter(),
     )
     assert (status, len(model.seen)) == ("success", 2) and "![Generated Image](" in messages[-1].content
 

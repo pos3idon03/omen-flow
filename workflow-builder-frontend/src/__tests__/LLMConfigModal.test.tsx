@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import LLMConfigModal from '../components/modals/LLMConfigModal';
 import * as vendorsApi from '../api/llmVendors';
 import { asRole } from './asRole';
-import { CHAT_INFO, IMAGE_INFO, VIDEO_INFO } from './modelInfo';
+import { CHAT_INFO, IMAGE_INFO, VIDEO_INFO, VIDEO_INFO_NO_SOUND } from './modelInfo';
 import { useLLMStore } from '../stores/llmStore';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 
@@ -374,15 +374,28 @@ describe('LLMConfigModal', () => {
       expect(await field('Resolution')).toBeInvalid();
     });
 
-    it('shows the options of a video model, and does not let an agent use it yet', async () => {
+    it('lets an agent use a video model, with its options, its price, and what to expect', async () => {
       const user = show();
       await user.selectOptions(configField(), 'cfg-v');
-      expect(screen.getByText('Video models cannot be used by agents yet.')).toBeInTheDocument();
+      expect(screen.getByText('A video takes a few minutes. Each message makes a new one.')).toBeInTheDocument();
       expect(await field('Length in seconds')).toHaveValue('5');
       expect(screen.getByText('About $0.35 per video')).toBeInTheDocument();
       await user.selectOptions(await field('Sound'), 'On');
       expect(screen.getByText('About $0.50 per video')).toBeInTheDocument();
-      expect(use()).toBeDisabled();
+      await user.click(use());
+      expect(mockOnSelect).toHaveBeenCalledWith(expect.objectContaining({
+        config_id: 'cfg-v', media_options: { generate_audio: true },
+      }));
+    });
+
+    it('lets go of a saved sound that the model does not offer, and still shows the price', async () => {
+      modelInfo.mockResolvedValue(VIDEO_INFO_NO_SOUND);
+      const user = show({ current: { ...LLM, config_id: 'cfg-v', media_options: { duration: 6, generate_audio: true } } });
+      expect(await field('Length in seconds')).toHaveValue('6');
+      expect(screen.queryByText(/Sound/)).not.toBeInTheDocument();
+      expect(screen.getByText('About $0.60 per video')).toBeInTheDocument();
+      await user.click(use());
+      expect(mockOnSelect).toHaveBeenCalledWith(expect.objectContaining({ config_id: 'cfg-v', media_options: { duration: 6 } }));
     });
 
     it('creates an image config without tokens, and uses it with the chosen options', async () => {

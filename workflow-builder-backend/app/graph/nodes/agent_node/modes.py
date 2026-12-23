@@ -103,7 +103,7 @@ async def with_solo_prompt(messages: list[Any], work: AgentWork, first: FirstAtt
     """These messages after the prompt of a solo agent, with a plan in it when the task is complex."""
     settings = work.settings
     steps: list[str] | None = None
-    if work.tool_map and not settings.is_image_model and not first.transcript and not settings.tools_optional and not steps_before(messages):
+    if work.tool_map and not settings.makes_media and not first.transcript and not settings.tools_optional and not steps_before(messages):
         try:
             steps = await maybe_plan(
                 user_message=first.request_text,
@@ -242,7 +242,7 @@ async def _deep_agent(messages: list[Any], work: AgentWork, first: FirstAttempt 
 
 async def _solo(messages: list[Any], work: AgentWork, first: FirstAttempt | None) -> Outcome:
     only_first = {
-        "is_image_model": work.settings.is_image_model,
+        "makes_media": work.settings.makes_media,
         "tool_name_to_skill_id": work.skill_ids,
         "transcript": first.transcript,
     } if first else {}

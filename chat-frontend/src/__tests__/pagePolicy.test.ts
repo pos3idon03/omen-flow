@@ -17,9 +17,9 @@ const sources = readdirSync('src', { recursive: true, encoding: 'utf8' })
 const filesWith = (what: RegExp) => sources.filter(([, text]) => what.test(text)).map(([file]) => file).sort();
 
 describe('the policy that nginx sends with the page', () => {
-  it('lets pictures come from no other server, and nobody put the page into theirs', () => {
+  it('lets pictures and videos come from no other server, and nobody put the page into theirs', () => {
     expect(allowed).toEqual({
-      'img-src': "'self' data: blob:", 'frame-ancestors': "'none'", 'object-src': "'none'", 'base-uri': "'self'",
+      'img-src': "'self' data: blob:", 'media-src': "'self'", 'frame-ancestors': "'none'", 'object-src': "'none'", 'base-uri': "'self'",
     });
   });
 
@@ -50,6 +50,8 @@ describe('the places that could load something a model named', () => {
     // ModelImage decides; the two others show the QR code of a second factor and the photo of the person.
     expect(filesWith(/<img\b.*(?:\n\s*)?src=/).filter((file) => !/settings\//.test(file))).toEqual(['components/shared/ModelImage.tsx']);
     expect(filesWith(/<ReactMarkdown/)).toEqual([expect.stringMatching(/^components\/shared\/(ChatMarkdown|MarkdownContent)\.tsx$/)]);
-    expect(filesWith(/dangerouslySetInnerHTML|innerHTML|srcDoc|<iframe|<object|<embed|<video|<audio|new Image\(/)).toEqual([]);
+    // Only a stored video, from the address that the server of the app gives.
+    expect(filesWith(/<video/)).toEqual(['components/shared/ModelVideo.tsx']);
+    expect(filesWith(/dangerouslySetInnerHTML|innerHTML|srcDoc|<iframe|<object|<embed|<audio|new Image\(/)).toEqual([]);
   });
 });

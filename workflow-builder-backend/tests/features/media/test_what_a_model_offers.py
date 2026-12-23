@@ -95,12 +95,25 @@ async def test_a_video_model(openrouter, info):
     told = await info("video", FLUX_VIDEO)
     assert (told["found"], told["actual_modality"], told["allowed_types"]) == (True, "video", ["video"])
     assert {name: option["default"] for name, option in options(told).items()} == {
-        "resolution": "720p", "aspect_ratio": "1:1", "quality": "low", "duration": 5, "generate_audio": False,
-    }
-    assert options(told)["generate_audio"]["values"] == [False, True]
+        "resolution": "720p", "aspect_ratio": "1:1", "quality": "low", "duration": 5,
+    }, "it always makes sound, so that is no choice"
+    assert options(await info("video", "google/veo-3.1-fast"))["generate_audio"]["values"] == [False, True]
     assert {price["unit"] for price in told["prices"]} == {"second"}
     assert prices(told)[(("quality", "low"), ("resolution", "720p"))] == 0.10
     assert prices(told)[(("quality", "high"), ("resolution", "4K"))] == 0.41
+
+
+async def test_the_price_of_a_video_that_is_sent_in_is_not_of_what_is_made(openrouter, info):
+    """The prices of alibaba/happywan, wan-3.0 and wan-3.0-prime have this form."""
+    model = {
+        "id": "alibaba/happywan", "supported_resolutions": ["480p", "1080p"], "supported_durations": [2, 3], "generate_audio": True,
+        "pricing_skus": {
+            "duration_seconds_480p": "0.05", "duration_seconds_1080p": "0.2",
+            "input_video_seconds_480p": "0.04", "input_video_seconds_1080p": "0.3",
+        },
+    }
+    openrouter.lists = {**openrouter.lists, "videos/models": {"data": [model]}}
+    assert prices(await info("video", model["id"])) == {(("resolution", "480p"),): 0.05, (("resolution", "1080p"),): 0.2}
 
 
 @pytest.mark.parametrize(("model", "some"), [
@@ -108,6 +121,7 @@ async def test_a_video_model(openrouter, info):
         (("generate_audio", True), ("resolution", "720p")): 0.10, (("generate_audio", True), ("resolution", "1080p")): 0.12,
         (("generate_audio", False), ("resolution", "4K")): 0.25,
     }),
+    ("google/gemini-omni-1.2-flash", {(("resolution", "360p"),): 0.023172, (("resolution", "1080p"),): 0.104256}),
     ("minimax/hailuo-3", {(): 0.13}),
     ("x-ai/grok-imagine-video", {(("resolution", "480p"),): 0.05, (("resolution", "720p"),): 0.07}),
 ])

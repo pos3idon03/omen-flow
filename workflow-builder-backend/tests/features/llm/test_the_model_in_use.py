@@ -139,7 +139,7 @@ async def test_the_key_of_another_vendor_is_not_sent_to_openai_to_draw(monkeypat
         return SimpleNamespace(data=[])
 
     monkeypatch.setattr("litellm.aimage_generation", draw)
-    model = await llm_setup.build_llm({**flat(vendor, name), "base_url": address, "api_key": "sk-own"}, is_image_model=True)
+    model = await llm_setup.build_llm({**flat(vendor, name), "base_url": address, "api_key": "sk-own"}, makes_media=True)
     if asked:
         await model.ainvoke([HumanMessage("A lion")])
         assert sent == [(asked, address)]

@@ -31,6 +31,13 @@ export const VIDEO_INFO: ModelInfo = {
   ],
 };
 
+/** A video model whose sound cannot be chosen. */
+export const VIDEO_INFO_NO_SOUND: ModelInfo = {
+  ...VIDEO_INFO,
+  options: VIDEO_INFO.options.filter((o) => o.name !== 'generate_audio'),
+  prices: [{ usd: 0.1, unit: 'second', when: {} }],
+};
+
 export const CHAT_INFO: ModelInfo = {
   found: true, actual_modality: 'chat', allowed_types: ['read_only', 'reasoning', 'vision', 'code', 'action'],
   input_cost_per_million_tokens: null, output_cost_per_million_tokens: null, options: [], prices: [],

@@ -9,9 +9,10 @@ from typing import Any
 
 from app.dtos.llm_vendor_dto import MediaChoice, MediaOption, MediaPrice
 from app.features.llm_vendor.openrouter_prices import json_of, read_list, read_models
-from app.utils.errors import ImageNotMadeError
+from app.utils.errors import NO_VIDEO, ImageNotMadeError, VideoNotMadeError
 
 _OPTIONS = ("resolution", "aspect_ratio", "quality", "output_format")
+_SOUND = "generate_audio"
 _VALUE = re.compile(r"[A-Za-z0-9.:_-]{1,20}")
 _MOST_VALUES = 50
 _MOST_USD = 1000  # for an image or a second: more is no price
@@ -20,7 +21,9 @@ _SHOWN_FORMATS = ("png", "jpeg", "webp", "gif")  # not SVG, which can hold a scr
 
 # What a second of a video costs, with what it depends on at the end.
 _PER_SECOND = re.compile(r"(cents_per_second_output|cents_per_video_output_second|duration_seconds)(?:_(.+))?")
-_FOR_WHAT_IS_SENT = re.compile(r"cents_per_second_(video_continuation|reference)_.+|cents_per_image_input|reference_images")
+_FOR_WHAT_IS_SENT = re.compile(
+    r"cents_per_second_(video_continuation|reference)_.+|cents_per_image_input|reference_images|input_video_seconds(_.+)?"
+)
 
 _Rows = list[tuple[dict[str, MediaChoice], float]]  # for which options, and the price
 
@@ -62,18 +65,38 @@ async def options_to_send(name: str, chosen: dict[str, MediaChoice]) -> dict[str
     if model.only_vector:
         raise ImageNotMadeError(f"'{name}' only draws vector files (SVG), which cannot be shown here. Please choose another model.")
     refuse_unknown(name, model, chosen)
+    return _with_defaults(model, chosen)
+
+
+async def video_options_to_send(name: str, chosen: dict[str, MediaChoice]) -> dict[str, MediaChoice]:
+    """``options_to_send`` for a video."""
+    model = (await video_models()).get(name.lower())
+    if model is None:
+        return chosen
+    if not any(option.name == _SOUND for option in model.options):  # saved when the list was read in another way
+        chosen = {option: value for option, value in chosen.items() if option != _SOUND}
+    if wrong := _not_offered(name, model, chosen):
+        raise VideoNotMadeError(f"{NO_VIDEO}{wrong} Please choose the video options of the agent again, in its LLM Configuration.")
+    return _with_defaults(model, chosen)
+
+
+def _with_defaults(model: MediaModel, chosen: dict[str, MediaChoice]) -> dict[str, MediaChoice]:
     return {option.name: chosen.get(option.name, option.default) for option in model.options}
 
 
 def refuse_unknown(name: str, model: MediaModel | None, chosen: dict[str, MediaChoice]) -> None:
     """Raise when ``model`` does not offer one of the ``chosen`` options. Without a model, it offers none."""
+    if wrong := _not_offered(name, model, chosen):
+        raise ImageNotMadeError(f"{wrong} Please choose the image options of the agent again, in its LLM Configuration.")
+
+
+def _not_offered(name: str, model: MediaModel | None, chosen: dict[str, MediaChoice]) -> str:
+    """What to tell about the first of the ``chosen`` options that ``model`` does not offer. Empty when it offers all."""
     offered = {option.name: option.values for option in model.options} if model else {}
-    for option, value in chosen.items():
-        if value not in offered.get(option, []):
-            raise ImageNotMadeError(
-                f"'{name}' does not offer {option.replace('_', ' ')} '{value}'. "
-                "Please choose the image options of the agent again, in its LLM Configuration.",
-            )
+    return next((
+        f"'{name}' does not offer {option.replace('_', ' ')} '{value}'."
+        for option, value in chosen.items() if value not in offered.get(option, [])
+    ), "")
 
 
 # -- the lists ------------------------------------------------------------------------
@@ -108,9 +131,20 @@ def _video_model(model: dict[str, Any]) -> MediaModel:
         "duration": [
             value for value in (durations if isinstance(durations, list) else []) if type(value) is int and 0 < value <= 3600
         ][:_MOST_VALUES],
-        "generate_audio": [False, True] if model.get("generate_audio") is True else [],
+        _SOUND: [False, True] if _sound_can_be_chosen(model) else [],
     })
-    return MediaModel(options=options, prices=tuple(_video_prices(model.get("pricing_skus"), options)))
+    return MediaModel(options=options, prices=tuple(_video_prices(model.get("pricing_skus"), options, model.get("generate_audio") is True)))
+
+
+def _sound_can_be_chosen(model: dict[str, Any]) -> bool:
+    """``generate_audio`` of the model itself only says that it makes sound: one that always does refuses the option."""
+    written = model.get("output_modalities")
+    for kind in written if isinstance(written, list) else []:
+        parameters = kind.get("supported_parameters") if isinstance(kind, dict) and kind.get("type") == "video" else None
+        sound = parameters.get(_SOUND) if isinstance(parameters, dict) else None
+        if isinstance(sound, dict) and sound.get("type") == "boolean":
+            return True
+    return False
 
 
 def _texts(values: Any) -> list[str]:
@@ -162,8 +196,10 @@ def _prices_of_endpoint(endpoint: Any, options: tuple[MediaOption, ...]) -> list
     return _for_each_choice(rows, options, "image")
 
 
-def _video_prices(skus: Any, options: tuple[MediaOption, ...]) -> list[MediaPrice]:
+def _video_prices(skus: Any, options: tuple[MediaOption, ...], has_sound: bool) -> list[MediaPrice]:
+    """``has_sound`` decides where the sound cannot be chosen."""
     rows: _Rows = []
+    can_choose = any(option.name == _SOUND for option in options)
     for name, value in skus.items() if isinstance(skus, dict) else ():
         if _FOR_WHAT_IS_SENT.fullmatch(name):
             continue
@@ -173,7 +209,11 @@ def _video_prices(skus: Any, options: tuple[MediaOption, ...]) -> list[MediaPric
         rest, audio = kind[2] or "", {}
         for words, on in (("with_audio", True), ("without_audio", False)):
             if rest == words or rest.startswith(f"{words}_"):
-                rest, audio = rest.removeprefix(words).removeprefix("_"), {"generate_audio": on}
+                rest, audio = rest.removeprefix(words).removeprefix("_"), {_SOUND: on}
+        if audio and not can_choose:
+            if audio[_SOUND] is not has_sound:
+                continue
+            audio = {}
         when = _when(rest.split("_") if rest else [], options)
         if when is None:
             return []

@@ -4,8 +4,9 @@ A turn is one row of ``chat_messages``. It is "pending" from before the run is q
 (``kept``) until the run ends. ``publish_event`` has the result written here before it
 tells the last event, so it does not matter where a run ended. The row names the run
 that works for it (``run_id``) and the one that goes on after a reviewer's answer
-(``resume_run_id``). No other run writes to it. What somebody types to answer a question
-is a turn of its own. ``turn_results`` says what a row becomes.
+(``resume_run_id``). No other run writes to it, but a video that is
+ready after its run is written in later (``write_late``). What somebody types to answer
+a question is a turn of its own. ``turn_results`` says what a row becomes.
 
 Which row a run belongs to is kept in Redis, where only the server writes. The chat of an
 agent without a conversation, as in the builder, has only ``agent_chat_history``: there
@@ -17,7 +18,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.dal import agent_dal, chat_dal, workflow_dal
+from app.dal import agent_dal, chat_dal, video_job_dal, workflow_dal
 from app.features.auth.ownership import PLAN_THREAD
 from app.features.queue.queue_manager import is_job_waiting
 from app.features.queue.redis_pool import redis_manager
@@ -38,6 +39,7 @@ from app.features.workflow.run_event_stream import (
 from app.features.workflow.turn_results import (
     FAILED,
     STOPPED,
+    VIDEO_COMES,
     as_read,
     closed,
     is_kept,
@@ -46,6 +48,7 @@ from app.features.workflow.turn_results import (
     row_after,
     run_summary,
     told_again,
+    with_late,
 )
 from app.utils.errors import (
     NO_QUESTION_WAITING,
@@ -260,6 +263,30 @@ async def _write(row: dict[str, Any], run_id: str, events: list[dict[str, Any]])
     return row
 
 
+async def write_late(row: dict[str, Any], result_id: str, text: str) -> bool:
+    """Write what became ready after its run into its turn, in the place of the sentence that announced it. The row keeps
+    ``result_id``, so that it is not written twice. False when the row was changed meanwhile."""
+    before, saved = row["response"], row.get("metadata") or {}
+    change = {
+        "response": with_late(before, text),
+        "message_type": "exchange" if row["message_type"] in ("error", "terminated") else row["message_type"],
+        "metadata": {**saved, "late_results": [*saved.get("late_results", []), result_id]},
+    }
+    return bool(await chat_dal.update_message(row["id"], row["chat_id"], change, only=as_read(row)))
+
+
+async def _with_ordered_video(run_id: str, last: dict[str, Any]) -> dict[str, Any]:
+    """The end of a run that was stopped, which says so when its video still comes."""
+    try:
+        is_said = VIDEO_COMES in (last.get("message") or "")  # by the try before
+        if last["type"] != "terminated" or is_said or not await video_job_dal.is_ordered(run_id):
+            return last
+    except Exception as exc:  # its end is saved all the same
+        logger.warning("Videos of a run not looked for: run=%s error=%s", run_id, type(exc).__name__)
+        return last
+    return {**last, "message": f"{last.get('message') or STOPPED} {VIDEO_COMES}"}
+
+
 async def save_result(run_id: str, last: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """Write what came of a run to its conversation, before its ``last`` event is told. Never raises.
 
@@ -274,6 +301,8 @@ async def save_result(run_id: str, last: dict[str, Any]) -> tuple[dict[str, Any]
             if summary:
                 last = {**last, "run_summary": summary}
             last = await _with_files(run_id, turn, row, last)
+            if turn:
+                last = await _with_ordered_video(run_id, last)
             if row:
                 last = await _save_in_row(row, run_id, [*events, last])
             elif turn and turn[0].startswith(_HISTORY) and last["type"] in ("error", "terminated"):
@@ -467,7 +496,7 @@ async def _settle(row: dict[str, Any]) -> dict[str, Any]:
         return await _write(row, run_id, events)
     logger.warning("The end of a run is not known: run=%s", run_id)
     end = {"type": "terminated"} if is_known and await was_stopped(run_id) else {"type": "error", "message": UNKNOWN_END}
-    return await _write(row, run_id, [end])
+    return await _write(row, run_id, [await _with_ordered_video(run_id, end)])
 
 
 async def _end_without_a_run(row: dict[str, Any]) -> dict[str, Any]:

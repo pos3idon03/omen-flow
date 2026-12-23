@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage
 
 from app.features.tools.web_tools import FRAMED
 from app.features.workflow.agent_text import APP_NOTE, ASKED_NOW, WRITTEN, conversation, last_request, retrieved_text
+from app.features.workflow.llm_provider import makes_videos
 from app.features.workflow.human_message import ALL_FILES, SERVER_LINE
 from app.graph.nodes.node_utils import handoff_of, normalize_node_name, steps_at_work
 from app.graph.state import WorkflowState
@@ -19,6 +20,7 @@ from app.utils.llm_content import extract_text_content
 
 from .settings import AgentSettings, of_this_agent
 
+FILM_NOW = "Make a video of this now:\n"  # as ``DRAW_NOW``
 _RULES_CHARS = 4000  # of the task and of the constraints of the agent
 _MATERIAL_CHARS = 2000  # of all that was found and written before
 _EARLIER, _EARLIER_CHARS = 5, 400  # how many requests before the last one, and how much of each
@@ -57,14 +59,15 @@ def _prompt(request: str, earlier: list[str], material: list[str], settings: Age
     if _plain(task) == _plain(request):
         task = ""
     share = _MATERIAL_CHARS // max(len(material), 1)
+    is_video = makes_videos(settings.llm_config)
     parts = [
-        ("How to draw each image:", task[:_RULES_CHARS]),
+        ("How to make each video:" if is_video else "How to draw each image:", task[:_RULES_CHARS]),
         ("Always keep to:", rules[:_RULES_CHARS]),
         ("What it is about:", "\n".join(_short(text, share) for text in material)),
         (_EARLIER_REQUESTS, "\n".join(f"{i}. {_short(text, _EARLIER_CHARS)}" for i, text in enumerate(earlier[-_EARLIER:], 1))),
     ]
     told = [f"{head}\n{text}" for head, text in parts if text]
-    return "\n\n".join([*told, f"{DRAW_NOW}{request}"]) if told else request
+    return "\n\n".join([*told, f"{FILM_NOW if is_video else DRAW_NOW}{request}"]) if told else request
 
 
 def _step_of_a_plan(message: HumanMessage) -> tuple[list[str], str]:

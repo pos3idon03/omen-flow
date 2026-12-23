@@ -22,6 +22,7 @@ __tests__/dialogFocus.test.tsx
 __tests__/expiredSignIn.test.ts
 __tests__/formatApiErrorMessage.test.ts
 __tests__/lastEvents.test.ts
+__tests__/modelVideo.test.tsx
 __tests__/pagePolicy.test.ts
 __tests__/runAnswers.ts
 __tests__/sanitizeRedirect.test.ts
@@ -49,6 +50,7 @@ components/shared/LostConnection.tsx
 components/shared/MessageExportMenu.tsx
 components/shared/Modal.tsx
 components/shared/ModelImage.tsx
+components/shared/ModelVideo.tsx
 components/shared/PlanProgress.tsx
 components/shared/Pop.tsx
 components/shared/RunStatus.tsx
@@ -80,6 +82,7 @@ theme/theme.ts
 utils/actionReview.ts
 utils/approvalText.ts
 utils/closedQuestion.ts
+utils/downloadStoredFile.ts
 utils/failedRequest.ts
 utils/filesAfter.ts
 utils/firstPress.ts

@@ -55,7 +55,7 @@ _used: Counter[tuple[int, int]] = Counter()
 _gates: dict[str, asyncio.Event] = {}
 
 
-def _gate(name: str) -> asyncio.Event:
+def gate(name: str) -> asyncio.Event:
     return _gates.setdefault(name, asyncio.Event())
 
 
@@ -65,7 +65,7 @@ async def add_rule(request: Request) -> JSONResponse:
 
 
 async def release(request: Request) -> JSONResponse:
-    _gate(request.path_params["name"]).set()
+    gate(request.path_params["name"]).set()
     return JSONResponse({})
 
 
@@ -139,7 +139,7 @@ async def chat(request: Request) -> Response:
     })
     step = _filled(_choose(kind, whole, messages), whole)
     if "hold" in step:
-        await _gate(step["hold"]).wait()
+        await gate(step["hold"]).wait()
     if "status" in step:
         return JSONResponse({"error": {"message": "The stand-in refuses", "type": "e2e"}}, status_code=step["status"])
     if body.get("stream"):

@@ -13,7 +13,7 @@ from app.features.guardrails.pii_guardrails import guard_in_run
 from app.features.tracing.tracing_projects import get_workflow_project_name
 from app.features.workflow.arrows import ANSWERS, APPROVED, REJECTED, has_supervisor, problem_with
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
-from app.features.workflow.llm_provider import makes_images, model_in_use
+from app.features.workflow.llm_provider import makes_images, makes_videos, model_in_use
 from app.features.workflow.node_factory import create_node_callable
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL, REVIEWER_CHANNELS
 from app.features.workflow.workflow_manager import get_manifest
@@ -361,7 +361,7 @@ async def _register_nodes(
                 if (s if isinstance(s, str) else s.get("name") or s.get("skill_name"))
             ],
             "llm_model": model.get("name") or "",
-            **({"makes_images": "yes"} if makes_images(model) else {}),
+            **({"makes_videos": "yes"} if makes_videos(model) else {"makes_images": "yes"} if makes_images(model) else {}),
             "templates": [
                 template_name_map.get(tid, tid)
                 for tid in (cfg.get("template_ids") or [])
@@ -369,7 +369,7 @@ async def _register_nodes(
         }
         for _, _, cfg in pending
         if cfg.get("node_type") == "agent"
-        for model in [await model_in_use(cfg.get("llm_config"), may_make_images=True)]
+        for model in [await model_in_use(cfg.get("llm_config"), may_make_media=True)]
     ]
 
     agent_template_map: dict[str, list[dict[str, str]]] = {}

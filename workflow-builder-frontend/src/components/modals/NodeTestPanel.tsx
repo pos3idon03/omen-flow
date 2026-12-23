@@ -4,6 +4,7 @@ import Button from '../shared/Button';
 import { useKeptText } from '../../hooks/useKeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageExportMenu from '../shared/MessageExportMenu';
+import RunStatus from '../shared/RunStatus';
 import { uploadAttachment } from '../../api/execution';
 import { streamNodeTest, type NodeTestEvent } from '../../api/nodes';
 import { NO_LAST_EVENT } from '../../utils/failedRequest';
@@ -63,6 +64,7 @@ export default function NodeTestPanel({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
+  const [startedAt, setStartedAt] = useState(0);
   const [response, setResponse] = useState('');
   const [toolCalls, setToolCalls] = useState<string[]>([]);
   const [thinking, setThinking] = useState<ThinkingEntry[]>([]);
@@ -101,6 +103,7 @@ export default function NodeTestPanel({
 
     const sentAttachments = [...attachments];
     setRunning(true);
+    setStartedAt(Date.now());
     setResponse('');
     setToolCalls([]);
     setThinking([]);
@@ -184,9 +187,8 @@ export default function NodeTestPanel({
         )}
 
         {running && !response && thinking.length === 0 && (
-          <div className="flex items-center gap-2 text-sm text-accent-ink">
-            <Loader2 size={14} className="animate-spin" />
-            Reasoning...
+          <div className="bg-inherit">
+            <RunStatus top="-top-3" label="Reasoning..." startedAt={startedAt} />
           </div>
         )}
 

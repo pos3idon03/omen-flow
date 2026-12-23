@@ -65,7 +65,7 @@ async def test_a_model_that_reads_images(given):
 
 async def test_a_model_that_draws(fake_db, given):
     for address, key in ((THEIRS, "none"), (None, None)):
-        llm = await build_llm(row(name="gpt-image-1", type="image_generation", base_url=address), is_image_model=True)
+        llm = await build_llm(row(name="gpt-image-1", type="image_generation", base_url=address), makes_media=True)
         assert llm.api_key == key
 
 

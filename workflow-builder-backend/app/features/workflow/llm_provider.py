@@ -126,14 +126,14 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
     return llm_config
 
 
-async def model_in_use(llm_config: dict[str, Any] | None, *, may_make_images: bool = False) -> dict[str, Any]:
+async def model_in_use(llm_config: dict[str, Any] | None, *, may_make_media: bool = False) -> dict[str, Any]:
     """The config of the model that is really asked, with its key: the one place that decides this.
 
     Without a model, or with one that cannot chat, it is the primary one of the settings. An agent may be
-    there to make images (``may_make_images``), and then keeps a model for that. Whatever shape came in,
+    there to make images or videos (``may_make_media``), and then keeps a model for that. Whatever shape came in,
     the vendor, the name, the address and the key are at the top of what is returned.
 
-    Raises ``VideoModelError`` for a video model: nothing here can use one, and another model could not do its work.
+    Raises ``VideoModelError`` for a video model where words are needed: another model could not do its work.
     """
     config = _at_the_top(await resolve_llm_config(llm_config or {}))
     name, kind = (config.get("name") or "").strip(), (config.get("type") or "").strip()
@@ -142,11 +142,13 @@ async def model_in_use(llm_config: dict[str, Any] | None, *, may_make_images: bo
 
         makes = await media_kind(config)
         if makes == "video":
-            raise VideoModelError()
+            if not may_make_media:
+                raise VideoModelError()
+            return {**config, "type": "video"}
         if makes == "image":
             kind = "image_generation"
             config = {**config, "type": kind}
-    if name and (kind not in NON_CHAT_TYPES or (may_make_images and makes_images(config))):
+    if name and (kind not in NON_CHAT_TYPES or (may_make_media and makes_images(config))):
         return config
     if name:
         logger.warning("'%s' (type: %s) is not a chat model; using the system primary LLM", name, kind)
@@ -159,6 +161,11 @@ async def model_in_use(llm_config: dict[str, Any] | None, *, may_make_images: bo
 def makes_images(config: dict[str, Any]) -> bool:
     """Whether the model of a config from ``model_in_use`` makes images, in its chat or otherwise."""
     return config.get("type") == "image_generation" or is_image_generation_model(config.get("name") or "")
+
+
+def makes_videos(config: dict[str, Any]) -> bool:
+    """As ``makes_images``. Such a model never chats."""
+    return config.get("type") == "video"
 
 
 def _at_the_top(config: dict[str, Any]) -> dict[str, Any]:

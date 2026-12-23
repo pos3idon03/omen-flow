@@ -245,6 +245,12 @@ word by word, and each word, tool call and tool result counts. Set these in `wor
 - `DEEP_AGENT_STEP_IDLE_SECONDS` (default: the call limit + 90, so 390): a step that does nothing for that long
   stops with what it had done so far. It is checked about every 15 seconds. Set lower than the call limit + 90,
   a call that hangs may not be asked again before its step stops (the log says so).
+- `VIDEO_WAIT_SECONDS` (default 1200): how long a run waits for a video. After that it goes on without it, and the
+  video is put into the conversation when it is ready.
+- `VIDEO_OPEN_PER_USER` (default 3): how many videos may be made at the same time for one person. For a workflow
+  that a message to a shared bot started, that is its sender. Where nobody is known, as for a schedule without an
+  owner, it is one conversation. Tests of agents and workflows count too. The steps of one run or plan do not count
+  among themselves, and a video counts for 2 hours at most. Each is paid. One more is refused until one is ready.
 - `LLM_TIMEOUT_SECONDS` (default 300): the limit of one request to a model, for each read of a reply that
   streams and for the whole of one that does not (such as a plan, a title, a check), and for Gemini on Vertex.
 - `DEEP_AGENT_JOB_TIMEOUT` (default 7200): a whole plan, against an agent that never ends.

@@ -153,7 +153,13 @@ def _format_manifest_markdown(agent_manifest: list[dict[str, str]]) -> str:
                 f"than creating documents from scratch."
             )
         llm_model = agent.get("llm_model", "")
-        if agent.get("makes_images") or (llm_model and is_image_generation_model(llm_model)):
+        if agent.get("makes_videos"):
+            lines.append(
+                f"- **Model type:** VIDEO GENERATION ({llm_model}). "
+                f"This agent makes one short video from one text, which takes minutes and is paid each time. Give it one "
+                f"task with the whole description of the video, and use input_mode=\"prompt_only\" or \"scoped\"."
+            )
+        elif agent.get("makes_images") or (llm_model and is_image_generation_model(llm_model)):
             lines.append(
                 f"- **Model type:** IMAGE GENERATION ({llm_model}). "
                 f"This agent generates images — use input_mode=\"prompt_only\" "

@@ -7,7 +7,7 @@ from langchain_core.messages import HumanMessage
 
 from app.features.llm_vendor import openrouter_media
 from app.features.llm_vendor.model_info import media_kind
-from app.features.llm_vendor.pricing_manager import charge_of, price_per_image
+from app.features.llm_vendor.pricing_manager import charge_of, price_per_unit
 from app.features.observability.activity_manager import extract_usage_details
 from app.features.workflow.llm_provider import vendor_and_name
 from app.graph.nodes.agent_node.llm_setup import build_llm
@@ -67,7 +67,7 @@ async def draw_sample(row: dict[str, Any]) -> dict[str, Any]:
             )
     start = time.perf_counter()
     try:
-        llm = await build_llm(row, is_image_model=True, cheapest=True)
+        llm = await build_llm(row, makes_media=True, cheapest=True)
         reply = adapter.normalize_reply(await llm.ainvoke([HumanMessage(_SAMPLE)]))
     except WorkflowBuilderError:
         raise
@@ -80,7 +80,7 @@ async def draw_sample(row: dict[str, Any]) -> dict[str, Any]:
         raise ImageNotMadeError(IMAGE_UNUSABLE)
     cost = (await extract_usage_details(reply, vendor, name))["total_cost"]
     # 0 also stands for a price that nobody knows.
-    known = cost or charge_of(vendor, reply.response_metadata) or await price_per_image(vendor, name) is not None
+    known = cost or charge_of(vendor, reply.response_metadata) or await price_per_unit(vendor, name) is not None
     return {"image": image, "cost_usd": cost if known else None, "latency_ms": latency_ms}
 
 

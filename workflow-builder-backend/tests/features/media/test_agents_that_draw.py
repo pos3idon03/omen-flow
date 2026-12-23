@@ -202,30 +202,30 @@ async def test_what_a_chat_does_not_offer_is_refused_when_the_agent_is_built(ope
 
 # -- video -------------------------------------------------------------------------------
 
-NO_VIDEO = "Video models cannot be used by agents yet."
+NO_VIDEO = "A video model cannot be used here."
 
 
-async def test_an_agent_with_a_video_model_says_so(ask, save, fake_db):
-    with pytest.raises(llm_provider.VideoModelError, match=NO_VIDEO):
-        await ask(await save(FLUX_VIDEO, "video"))
-    entry(fake_db, "openrouter", FLUX_VIDEO, modality="video")
-    with pytest.raises(llm_provider.VideoModelError, match=NO_VIDEO):
-        await ask(await save(FLUX_VIDEO, "read_only"))
-    assert ask.chats == []
-
-
-async def test_nobody_else_uses_one_in_silence(save, fake_db, openrouter):
+async def test_only_an_agent_uses_a_video_model(save, fake_db, openrouter):
     config = {"config_id": await save(FLUX_VIDEO, "video")}
-    for may in (False, True):
-        with pytest.raises(llm_provider.VideoModelError):
-            await llm_provider.model_in_use(config, may_make_images=may)
+    with pytest.raises(llm_provider.VideoModelError, match=NO_VIDEO):
+        await llm_provider.model_in_use(config)
     with pytest.raises(llm_provider.VideoModelError):
         await llm_provider.build_llm_from_config_row(config)
+    assert (await llm_provider.model_in_use(config, may_make_media=True))["type"] == "video"
+    entry(fake_db, "openrouter", FLUX_VIDEO, modality="video")
+    older = {"config_id": await save(FLUX_VIDEO, "read_only")}
+    assert (await llm_provider.model_in_use(older, may_make_media=True))["type"] == "video"
+
+
+async def test_a_video_model_of_another_vendor_says_so(ask, save):
+    with pytest.raises(llm_provider.VideoModelError, match=NO_VIDEO):
+        await ask(await save("sora-2", "video", vendor="openai"))
+    assert ask.chats == []
 
 
 async def test_the_key_is_in_no_repr(openrouter, save):
     row = await llm_dal.get_llm_config(await save())
-    assert "sk-own" not in repr(await llm_setup.build_llm(row, is_image_model=True))
+    assert "sk-own" not in repr(await llm_setup.build_llm(row, makes_media=True))
 
 
 async def test_a_nudge_is_never_the_prompt():

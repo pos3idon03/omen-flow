@@ -25,7 +25,7 @@ from app.features.tracing.tracing_projects import (
     SIMULATOR_PROJECT,
     project_scope,
 )
-from app.features.workflow import workflow_executor
+from app.features.workflow import video_jobs, workflow_executor
 from app.features.workflow.agent_text import NO_RESPONSE
 from app.features.workflow.human_message import build_human_message
 from app.utils.logger import get_logger
@@ -42,6 +42,7 @@ async def _invoke_workflow_dry_run(
     workflow_id: str,
     message: str,
     attachments: list[dict[str, Any]] | None = None,
+    user_id: str | None = None,
 ) -> tuple[str, float, list[dict[str, Any]]]:
     """Run a workflow in dry-run mode, collecting tool traces.
 
@@ -88,7 +89,7 @@ async def _invoke_workflow_dry_run(
     node_outputs: list[dict[str, Any]] = []
     t0 = time.monotonic()
 
-    with project_scope(SIMULATOR_PROJECT), collect_traces() as trace_collector:
+    with project_scope(SIMULATOR_PROJECT), video_jobs.tested_by(user_id), collect_traces() as trace_collector:
         try:
             async for chunk in compiled.astream(query, config=config, stream_mode="updates"):
                 for node_name, node_data in chunk.items():
@@ -120,6 +121,7 @@ async def _invoke_agent_dry_run(
     agent_id: str,
     message: str,
     attachments: list[dict[str, Any]] | None = None,
+    user_id: str | None = None,
 ) -> tuple[str, float, list[dict[str, Any]]]:
     """Run a standalone agent in dry-run mode, collecting tool traces.
 
@@ -162,7 +164,7 @@ async def _invoke_agent_dry_run(
 
     t0 = time.monotonic()
 
-    with project_scope(SIMULATOR_PROJECT), collect_traces() as trace_collector:
+    with project_scope(SIMULATOR_PROJECT), video_jobs.tested_by(user_id), collect_traces() as trace_collector:
         try:
             await compiled.ainvoke(state, config=run_config)
         except Exception as exc:
@@ -214,8 +216,9 @@ def _aggregate_results(
 async def run_suite_stream(
     suite_id: str,
     run_label: str | None = None,
+    user_id: str | None = None,
 ) -> AsyncIterator[str]:
-    """Execute a test suite and stream SSE progress events.
+    """Execute a test suite and stream SSE progress events. Its videos count for ``user_id``, who gives it nothing else.
 
     1. Loads the suite configuration
     2. Optionally runs static analysis
@@ -299,11 +302,11 @@ async def run_suite_stream(
         try:
             if entity_type == "workflow":
                 actual_output, latency_s, traces = await _invoke_workflow_dry_run(
-                    entity_id, input_message, input_attachments,
+                    entity_id, input_message, input_attachments, user_id,
                 )
             else:
                 actual_output, latency_s, traces = await _invoke_agent_dry_run(
-                    entity_id, input_message, input_attachments,
+                    entity_id, input_message, input_attachments, user_id,
                 )
         except Exception as exc:
             logger.error("Scenario %d execution failed: %s", idx, type(exc).__name__)

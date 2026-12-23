@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.features.skills.for_agents import CONFIG_KEY
-from app.features.workflow.llm_provider import makes_images
+from app.features.workflow.llm_provider import makes_images, makes_videos
 from app.models.agent_feedback import _SUMMARY_MAX_LEN
 from app.models.nodes import PlanExecuteConfig
 from app.models.prompt import prompt_of
@@ -27,8 +27,8 @@ class AgentSettings:
     dry_run: bool  # a run of the simulator: nothing really happens
 
     llm_config: dict[str, Any] = field(repr=False)  # holds the key
-    is_image_model: bool
-    # It takes one text and answers with one image, and each call is paid: no tools, no knowledge, no second attempt.
+    makes_media: bool  # or of videos: it makes no text
+    # It takes one text and answers with one image or video, and each call is paid: no tools, no knowledge, no second attempt.
     only_draws: bool = field(default=False, kw_only=True)
     pii_guard_config: dict[str, Any] | None
 
@@ -94,7 +94,7 @@ def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSe
         workflow_name=config.get("_workflow_name", ""),
         dry_run=dry_run,
         llm_config=llm_config,
-        is_image_model=makes_images(llm_config),
+        makes_media=makes_images(llm_config) or makes_videos(llm_config),
         pii_guard_config=config.get("pii_guard_config"),
         prompt_data=prompt_data,
         strategy=_strategy(config.get("strategy"), execution_mode, prompt_data, skills, node_name),
