@@ -238,7 +238,8 @@ async def enqueue_rag_extraction(store_id: str) -> dict[str, Any]:
 
 
 async def enqueue_planning(job_name: str, run_id: str, conversation_id: str, **what: Any) -> None:
-    """Enqueue the making of a plan (``run_deep_agent_plan``) or of an agent's prompt (``run_agent_planner``).
+    """Enqueue the making of a plan (``run_deep_agent_plan``), an agent's prompt (``run_agent_planner``),
+    or a workflow (``run_workflow_planner``).
 
     The conversation has what the person wrote, so the job gets none of it. It has the id of the run. Stop treats
     it as a plan: no graph runs on its thread.

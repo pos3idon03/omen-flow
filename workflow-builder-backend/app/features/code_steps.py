@@ -8,6 +8,7 @@ import ast
 import hashlib
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,14 +24,13 @@ MARKER = "<<<omen-step-output>>>"
 MAX_SAMPLE = 20_000  # characters of sample input shown to the model
 
 _FENCE = re.compile(r"```(python|json)\s*\n(.*?)```", re.DOTALL)
-# Every fence, so that the end of one is not taken for the beginning of the next. It ends in a line of its own.
-_ANY_FENCE = re.compile(r"```([^\n`]*)\n(.*?)^[ \t]*```", re.DOTALL | re.MULTILINE)
+LIBRARIES = "the Python standard library, pandas and openpyxl"  # that code may use
 
-_INSTRUCTIONS = """You write one step of a business workflow as Python code.
+_INSTRUCTIONS = f"""You write one step of a business workflow as Python code.
 Write a single function `run(input)` that returns the result of the step.
 - `input` is what the step before produced: a dict or list when that was JSON, otherwise a string.
 - Return a dict, a list, a number or a string. It must be JSON-serialisable.
-- Use only the Python standard library, pandas and openpyxl. There is no network and no file to read.
+- Use only {LIBRARIES}. There is no network and no file to read.
 - Check the input: when a field you need is missing, raise ValueError with a short, clear sentence.
 - Be exact with money and numbers: round only where the description says so.
 - No input(), no prints except for debugging.
@@ -51,6 +51,7 @@ class StepResult:
     output: Any
     stdout: str
     error: str
+    busy: bool = False  # no sandbox was free, which says nothing about the code
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,8 @@ def check_code(code: str) -> None:
         tree = ast.parse(code)
     except SyntaxError as exc:
         raise CodeStepError(f"The code does not parse: {exc.msg} (line {exc.lineno}).") from None
+    except (MemoryError, RecursionError):  # what the parser says of thousands of nested expressions
+        raise CodeStepError("The code is nested too deeply to be read.") from None
     if not any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body):
         raise CodeStepError("The code must define a function run(input).")
 
@@ -88,6 +91,24 @@ def ensure_all_approved(nodes: list[dict[str, Any]]) -> None:
             ensure_approved(node.get("name") or node["node_type"], config)
 
 
+def _fences(text: str) -> Iterator[tuple[str, str]]:
+    """The kind and the content of every fence, so that the end of one is not taken for the beginning of the next.
+
+    It begins at the end of a line and ends in a line of its own. Each line is read once.
+    """
+    kind, body = None, []
+    for line in text.split("\n"):
+        if kind is not None:
+            if not line.lstrip(" \t").startswith("```"):
+                body.append(line)
+                continue
+            yield kind, "\n".join(body)
+            kind, line = None, line.lstrip(" \t")[3:]
+        _, begins, after = line.rpartition("```")
+        if begins and "`" not in after:
+            kind, body = after.strip().lower(), []
+
+
 def json_in(text: str, default: Any = None, **options: Any) -> Any:
     """The JSON that this text is, or has in a fence, as models often write it. ``default`` when there is none.
 
@@ -101,7 +122,7 @@ def json_in(text: str, default: Any = None, **options: Any) -> Any:
 
     if whole := read(text):
         return whole[0]
-    fenced = [(kind.strip().lower(), data) for kind, body in _ANY_FENCE.findall(text) for data in read(body)]
+    fenced = [(kind, data) for kind, body in _fences(text) for data in read(body)]
     return fenced[0][1] if len(fenced) == 1 and fenced[0][0] in ("", "json") else default
 
 
@@ -147,7 +168,7 @@ async def run_code(code: str, value: Any, timeout: int = 30) -> StepResult:
     try:
         result = await _execute(_script(code, value), timeout)
     except SandboxBusyError as exc:
-        return StepResult(False, None, "", exc.message)
+        return StepResult(False, None, "", exc.message, busy=True)
     if result.timed_out:
         return StepResult(False, None, result.stdout, f"The step took longer than {timeout} seconds.")
     printed, found, answer = result.stdout.rpartition(MARKER)

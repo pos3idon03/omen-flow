@@ -87,6 +87,7 @@ _OTHER_SOURCE_LABELS: dict[str, str] = {
     "model_comparison": "Model Comparison",
     "other": "Other",
     "simulator": "Simulator",
+    "workflow_planner": "Workflow Planner",
 }
 
 _VIRTUAL_WORKFLOW_NAMES = {"Deep Agent", "Free Planning"}

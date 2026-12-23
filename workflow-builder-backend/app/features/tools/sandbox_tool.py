@@ -107,6 +107,14 @@ def sandbox_client(timeout: float) -> httpx.AsyncClient:
     )
 
 
+async def is_sandbox_running() -> bool:
+    try:
+        async with sandbox_client(timeout=2) as client:
+            return (await client.get(f"{SANDBOX_SERVICE_URL}/health")).is_success
+    except httpx.HTTPError:
+        return False
+
+
 def _retry_after(resp: httpx.Response) -> float:
     try:
         return max(1.0, float(resp.headers.get("retry-after", "2")))

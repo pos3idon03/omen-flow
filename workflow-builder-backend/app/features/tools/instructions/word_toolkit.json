@@ -1,6 +1,7 @@
 {
   "name": "word_toolkit",
   "source_tool": "word_toolkit",
+  "makes_files": true,
   "summary": "Design professional Word documents (.docx) from a plan of parts, and structure, edit, and check existing ones.",
   "description": "Design professional Word documents (.docx) from a plan of parts, change them later, and structure, edit, and check existing files. Supports template-based creation, structured reports from JSON data, executive summaries, legal disclaimers, table of contents, formatted tables with smart pagination, accessibility validation, tracked changes, comment extraction, smart layout, and placeholder replacement.",
   "tool_type": "mcp",

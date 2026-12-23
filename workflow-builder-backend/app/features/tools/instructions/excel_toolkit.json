@@ -1,6 +1,7 @@
 {
   "name": "excel_toolkit",
   "source_tool": "excel_toolkit",
+  "makes_files": true,
   "summary": "Design professional Excel workbooks (.xlsx) with live formulas and charts from a plan of sheets, and analyze, format, and validate existing ones.",
   "description": "Design professional Excel workbooks (.xlsx) with live formulas and charts from a plan of sheets, change them later, and analyze, format, and validate existing files. Specify WHAT you want (column names, operations, business goals) — Python handles all coordinate math, formula construction, and range detection.",
   "tool_type": "mcp",

@@ -160,6 +160,10 @@ TABLE = {
         POST /user-triggers/{service}/deactivate
     """,
     "builder": """
+        POST /workflow-planner/start
+        GET /workflow-planner/conversations
+        GET /workflow-planner/conversations/{conversation_id}
+        DELETE /workflow-planner/conversations/{conversation_id}
         GET /tools/oauth/redirect-uris
         GET /tools/{tool_id}/instructions/mcp-tools
         GET /tools/{tool_id}/instructions/mcp-tools/{tool_name}/schema

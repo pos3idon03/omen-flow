@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.dal import agent_planner_dal as dal
+from app.dal.agent_planner_dal import agent_planner as dal
 from app.features.agents import agent_planner_manager, planning_runs
 from app.features.queue import worker
 from app.features.workflow import run_event_stream

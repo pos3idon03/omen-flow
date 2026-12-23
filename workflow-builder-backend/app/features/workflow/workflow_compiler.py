@@ -1,6 +1,7 @@
 """WorkflowCompiler: dynamically builds a LangGraph StateGraph from stored config."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langgraph.errors import GraphInterrupt
@@ -31,6 +32,7 @@ from app.graph.edges.conditional import (
 )
 
 _DeferredRouter = tuple[dict[str, Any], str, dict[str, Any]]
+_MakeCallable = Callable[[str, dict[str, Any]], Awaitable[Callable]]
 from app.graph.nodes.router_node import problem_with_rule, problem_with_shape
 from app.models.nodes import CONTROL_FLOW_TYPES
 from app.models.prompt import prompt_of
@@ -111,38 +113,9 @@ async def compile_workflow(
     if not nodes:
         raise WorkflowCompilationError("Workflow has no nodes")
 
-    _clear_conditions(nodes, edges)
-    _check_arrows(nodes, edges)
+    _settle_arrows(nodes, edges)
     ensure_all_approved(nodes)
-    pii_guard_config = manifest.get("pii_guard_config")
-
-    builder = StateGraph(WorkflowState)
-    node_id_to_name, control_flow_ids, node_id_to_type, deferred_plan_routers = (
-        await _register_nodes(
-            builder,
-            nodes,
-            edges=edges,
-            pii_guard_config=pii_guard_config,
-            workflow_name=manifest.get("name", ""),
-        )
-    )
-
-    orchestrated_supervisors = await _inject_all_orchestration(
-        builder, nodes, edges, node_id_to_name, node_id_to_type,
-        deferred_plan_routers=deferred_plan_routers,
-        pii_guard_config=guard_in_run(pii_guard_config, nodes),
-    )
-
-    intercepted_edges = await _inject_sequential_evaluators(
-        builder, nodes, edges, node_id_to_name, node_id_to_type,
-        control_flow_ids, orchestrated_supervisors,
-    )
-
-    _register_edges(
-        builder, edges, node_id_to_name, control_flow_ids, node_id_to_type,
-        orchestrated_supervisors=orchestrated_supervisors,
-        intercepted_edge_ids=intercepted_edges,
-    )
+    builder = await _build(manifest, create_node_callable)
 
     checkpointer = await _create_checkpointer()
     compiled = builder.compile(checkpointer=checkpointer)
@@ -154,6 +127,62 @@ async def compile_workflow(
         len(edges),
     )
     return compiled, manifest
+
+
+async def check_workflow(manifest: dict[str, Any]) -> None:
+    """Raise what ``compile_workflow`` would raise, for a workflow that need not be saved. It is changed: give a copy.
+
+    Loads no tool, makes no step and stores nothing. Code that nobody has approved is no problem here.
+    A supervisor is refused, because its steps cannot be left unmade.
+    """
+    if has_supervisor(manifest["nodes"]):
+        raise WorkflowCompilationError("A workflow with a supervisor cannot be checked before it is saved.")
+
+    async def not_made(*_: Any) -> Callable:
+        return lambda state: {}
+
+    _settle_arrows(manifest["nodes"], manifest["edges"])
+    (await _build(manifest, not_made)).compile()
+
+
+async def _build(manifest: dict[str, Any], make_callable: _MakeCallable) -> StateGraph:
+    nodes, edges = manifest.get("nodes", []), manifest.get("edges", [])
+    pii_guard_config = manifest.get("pii_guard_config")
+
+    builder = StateGraph(WorkflowState)
+    node_id_to_name, control_flow_ids, node_id_to_type, deferred_plan_routers = (
+        await _register_nodes(
+            builder,
+            nodes,
+            edges=edges,
+            pii_guard_config=pii_guard_config,
+            workflow_name=manifest.get("name", ""),
+            make_callable=make_callable,
+        )
+    )
+
+    orchestrated_supervisors = await _inject_all_orchestration(
+        builder, nodes, edges, node_id_to_name, node_id_to_type,
+        deferred_plan_routers=deferred_plan_routers,
+        pii_guard_config=guard_in_run(pii_guard_config, nodes),
+    )
+
+    intercepted_edges = await _inject_sequential_evaluators(
+        builder, nodes, edges, node_id_to_name, node_id_to_type,
+        control_flow_ids, orchestrated_supervisors, make_callable,
+    )
+
+    _register_edges(
+        builder, edges, node_id_to_name, control_flow_ids, node_id_to_type,
+        orchestrated_supervisors=orchestrated_supervisors,
+        intercepted_edge_ids=intercepted_edges,
+    )
+    return builder
+
+
+def _settle_arrows(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> None:
+    _clear_conditions(nodes, edges)
+    _check_arrows(nodes, edges)
 
 
 def _clear_conditions(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> None:
@@ -213,6 +242,7 @@ async def _register_nodes(
     edges: list[dict[str, Any]] | None = None,
     pii_guard_config: dict[str, Any] | None = None,
     workflow_name: str = "",
+    make_callable: _MakeCallable,
 ) -> tuple[dict[str, str], dict[str, str], dict[str, str], list[_DeferredRouter]]:
     """Add each node to the graph.
 
@@ -457,7 +487,7 @@ async def _register_nodes(
             if _CLARIFIER_GRAPH_NAME not in all_clarifiers:
                 all_clarifiers.append(_CLARIFIER_GRAPH_NAME)
             config["_clarifier_names"] = all_clarifiers
-        callable_fn = await create_node_callable(config["node_type"], config)
+        callable_fn = await make_callable(config["node_type"], config)
         node_type = config.get("node_type", "")
         retry = AGENT_RETRY_POLICY if node_type in _HEAVY_RETRY_NODE_TYPES else LIGHT_RETRY_POLICY
         builder.add_node(graph_name, callable_fn, retry=retry)
@@ -854,6 +884,7 @@ async def _inject_sequential_evaluators(
     node_id_to_type: dict[str, str],
     control_flow_ids: dict[str, str],
     orchestrated_supervisors: set[str],
+    make_callable: _MakeCallable,
 ) -> set[str]:
     """Inject evaluators between agents in sequential (supervisor-free) chains.
 
@@ -951,7 +982,7 @@ async def _inject_sequential_evaluators(
             "pii_guard_config": config.get("pii_guard_config"),
         }
 
-        eval_fn = await create_node_callable("sequential_evaluator", eval_config)
+        eval_fn = await make_callable("sequential_evaluator", eval_config)
         builder.add_node(eval_name, eval_fn, retry=LIGHT_RETRY_POLICY)
 
         builder.add_edge(agent_graph_name, eval_name)
@@ -998,7 +1029,7 @@ async def _inject_sequential_evaluators(
                 if target_name and target_name in conditional_targets:
                     intercepted_edge_ids.add(edge["id"])
 
-        logger.info(
+        logger.debug(  # a proposed workflow comes here too, and its names are not for the log
             "Sequential evaluator injected: '%s' -> '%s' -> '%s' "
             "(max_retries=%d, conditional_targets=%s)",
             agent_graph_name, eval_name, default_next,

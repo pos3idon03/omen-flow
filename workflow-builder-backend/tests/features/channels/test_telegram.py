@@ -297,7 +297,7 @@ async def test_workflow_with_removed_trigger_service_lists_and_registers(fake_db
 
     # The compiler treats trigger nodes as control flow and never reads the service.
     _, control_flow_ids, node_id_to_type, _ = await workflow_compiler._register_nodes(
-        StateGraph(WorkflowState), [trigger, start], edges=[],
+        StateGraph(WorkflowState), [trigger, start], edges=[], make_callable=workflow_compiler.create_node_callable,
     )
     assert control_flow_ids["n-trigger"] == "trigger"
     assert node_id_to_type["n-trigger"] == "trigger"
