@@ -1,13 +1,9 @@
-"""The demo in docs/demo/invoice-approval can be imported, compiled, and keeps to the policy it shows."""
+"""The demo in docs/demo/invoice-approval keeps to the policy it shows. ``test_the_demos.py`` imports it."""
 
 import json
 from pathlib import Path
 
 import pytest
-
-from app.dal import workflow_dal
-from app.features import code_steps
-from app.features.workflow import workflow_compiler, workflow_manager
 
 DEMO = Path(__file__).parents[4] / "docs/demo/invoice-approval/invoice-approval.json"
 
@@ -15,20 +11,6 @@ DEMO = Path(__file__).parents[4] / "docs/demo/invoice-approval/invoice-approval.
 def check_totals() -> dict:
     nodes = json.loads(DEMO.read_text())["workflows"][0]["nodes"]
     return next(node["config"] for node in nodes if node["name"] == "Check Totals")
-
-
-async def test_the_demo_can_be_imported_and_compiled(client, fake_db, monkeypatch):
-    async def no_names(**kwargs):
-        return []
-
-    monkeypatch.setattr(workflow_dal, "list_workflows", no_names)
-    answer = await client.post("/exchange/import", files={"file": ("demo.json", DEMO.read_bytes(), "application/json")})
-    assert answer.status_code == 200, answer.text
-    workflow_id = fake_db.rows("workflows")[0]["id"]
-    [step] = [row["config"] for row in fake_db.rows("nodes") if row["name"] == "Check Totals"]
-    step["approved_code_hash"] = code_steps.code_hash(step["code"])  # as somebody does in the editor
-    compiled, _ = await workflow_compiler.compile_workflow(workflow_id, await workflow_manager.get_manifest(workflow_id))
-    assert compiled
 
 
 @pytest.mark.parametrize("change, status", [

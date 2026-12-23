@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from app.dtos.exchange_dto import ImportWarning
 from app.features.tools.connection import ONLY_OF_SAVED_TOOLS
@@ -148,6 +149,14 @@ def _sanitize_skills(
         if not isinstance(skill, dict):
             continue
         skill_name = skill.get("name", "unknown")
+        if isinstance(url := skill.get("url"), str) and (plain := plain_address(url)) != url:
+            skill["url"] = plain
+            warnings.append(ImportWarning(
+                entity_type="node",
+                entity_name=entity_name,
+                field=f"config.skills[{skill_name}].url",
+                message=f"Shortened the address of skill '{skill_name}' to what holds no secret",
+            ))
         for key in ("api_key", *ONLY_OF_SAVED_TOOLS):
             if skill.get(key):
                 skill[key] = None
@@ -157,6 +166,15 @@ def _sanitize_skills(
                     field=f"config.skills[{skill_name}].{key}",
                     message=f"Stripped {'API key' if key == 'api_key' else key} from skill '{skill_name}'",
                 ))
+
+
+def plain_address(url: str) -> str:
+    """Without what can hold a secret: the query, the fragment, a user and a password. Empty for what is no address."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return ""
+    return urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
 
 
 def _sanitize_nested_approval_configs(
