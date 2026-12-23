@@ -58,6 +58,11 @@ test `the_list_of_rules` fails when a name in this list does not exist.
 | --- | --- |
 | A workflow is made of agents, Code steps, Decisions and Approvals, a Trigger, one Start and one End. A supervisor, a RAG node and a node for documents are refused, also in a file, of which nothing is imported then | `the_nodes_of_a_workflow`: `these_can_be_added`, `a_retired_one_is_refused_with_a_reason`, `there_is_one_start_and_one_end`, `a_file_with_nodes_that_cannot_be_added_leaves_nothing_behind` |
 | A new Code step runs code. An old one that formats a text stays as it is | `the_nodes_of_a_workflow`: `a_new_code_step_runs_code_and_nothing_else`, `an_old_step_that_formats_can_still_be_changed_but_no_code_step_becomes_one` |
+| A workflow with a Code step whose code is missing, or that nobody approved as it is now, does not start. Who started it reads which step and what to do; a channel reads it without the name | `code_that_nobody_approved`: `it_is_not_built`, `who_starts_it_in_the_chat_reads_why`, `a_schedule_ends_on_record_with_the_reason`, `a_channel_reads_a_sentence_without_names` |
+| Such code never runs, and nothing said about it is taken for its result | `ai_generated_steps`: `code_changed_since_its_approval_ends_the_run` |
+| Code that comes in a file waits for an approval here, whatever the file says, and the import says so | `imported_steps`: `an_imported_step_keeps_its_code_and_waits_for_an_approval`, `a_hash_without_code_is_not_kept` |
+| While code waits for its approval a reviewer cannot answer, and the question stays open. A workflow that cannot be read blocks no answer. Who may not answer reads nothing about the code | `code_that_nobody_approved`: `an_answer_is_refused_where_it_is_given_and_the_question_stays`, `the_buttons_in_slack_say_it_too_and_stay`, `a_workflow_that_cannot_be_read_blocks_no_answer`, `who_may_not_answer_does_not_read_about_the_code` |
+| Code that changes just after the answer loses no question: the reviewer is asked again and reads why. In a channel the question is shown again before a message answers it | `code_that_nobody_approved`: `the_reviewer_is_asked_again_and_told_why`, `the_reason_is_gone_from_a_later_question`, `a_question_in_a_channel_is_shown_again_before_a_message_answers_it`, `an_action_shown_again_can_be_approved_only_when_all_of_it_was_shown` |
 | Every step can lead to every other one, also back to an earlier one, and to the End | `the_nodes_of_a_workflow`: `every_step_can_lead_to_every_other_one_and_to_the_end`, `a_workflow_can_start_with_any_step`, `an_arrow_can_lead_back_to_an_earlier_step` |
 | Start, an agent and a Code step lead to one next step. A second arrow is refused and not dropped in silence, and the sentence names the Decision | `the_nodes_of_a_workflow`: `a_second_arrow_needs_a_decision`, `an_arrow_with_a_condition_comes_from_a_decision_or_an_approval`; `an_approval_decides`: `no_arrow_is_dropped_in_silence`, `an_old_conditional_arrow_does_not_follow_an_earlier_decision` |
 | An arrow leads where it is drawn, whatever condition a file gives it, so nothing goes past an Approval | `an_approval_decides`: `no_condition_of_a_file_leads_past_an_approval` |
@@ -73,6 +78,7 @@ test `the_list_of_rules` fails when a name in this list does not exist.
 | A file whose nodes have no id, the same id, a kind that is no text or rules that are none is refused with the name of the node, and nothing of it is imported | `the_nodes_of_a_workflow`: `a_file_that_cannot_be_read_leaves_nothing_behind` |
 | The run follows the answer of a reviewer, and ends when that answer has no arrow. Only a clear approval approves, and only a reviewer can decide | `an_approval_decides`: `the_run_follows_the_answer`, `only_a_clear_approval_approves`, `only_a_reviewer_can_decide`, `a_stored_approval_with_unclear_arrows_is_not_built`, `answers_and_a_supervisor_do_not_mix`; `the_nodes_of_a_workflow`: `an_approval_has_one_arrow_or_one_for_each_answer` |
 | A reviewer reads what this request has made, and nothing of an earlier one in the same chat | `an_approval_decides`: `the_reviewer_reads_only_what_this_request_has_made` |
+| After a rejection the same reviewer reads the new round only, and that an earlier one is left out. A reviewer who has not seen the earlier one reads it, and so does everybody after a rejection that a sender has typed | `what_a_reviewer_reads_after_a_rejection`: `only_a_rejection_of_the_same_reviewer_ends_a_round`, `a_rejected_round_is_not_shown_again_and_the_model_cannot_drop_that`, `a_second_reviewer_reads_what_the_first_has_rejected` |
 | The next step reads why the reviewer has rejected | `an_approval_decides`: `the_next_step_reads_why_it_was_rejected` |
 | After a rejection a workflow can go back. Each round works with what is new, asks again, and gives an agent all its attempts. A loop without an end is cut off | `an_approval_decides`: `a_rejected_invoice_is_read_again_and_asked_about_again`, `many_rounds_are_fine`, `the_check_of_an_agent_begins_anew_in_each_round`, `a_loop_without_an_end_is_cut_off` |
 
@@ -446,6 +452,7 @@ app really has, so a new route without a decision fails there.
 | The agent is told when its sandbox is a new one and earlier files are gone, also after a restart of the worker, when an output was cut, and what is too large | `sandbox_sessions`: `a_sandbox_that_has_expired_is_replaced`, `after_a_restart_of_the_worker_the_agent_is_told_too`, `a_first_call_that_fails_tells_it_too`, `the_file_that_went_with_the_sandbox_is_not_just_missing`, `the_agent_sees_that_an_output_was_cut`, `a_file_that_is_too_large_is_told_with_the_limit` |
 | The agent knows what its sandbox has, if it can load more, and which package could not be installed | `sandbox_sessions`: `the_agent_knows_what_is_there_and_if_it_can_load_more`, `a_package_that_cannot_be_installed_is_told_to_the_agent` |
 | The start of one sandbox holds up no other conversation | `sandbox_sessions`: `a_slow_start_holds_up_no_other_conversation` |
+| When the sandbox service is not running, the editor, a run and an agent that runs code say so in words, without its address | `step_sandboxes`: `a_sandbox_that_is_not_running_is_told_in_the_editor_and_ends_a_run`, `an_agent_that_runs_code_says_that_the_sandbox_is_not_running` |
 
 ## Schedules
 
@@ -466,6 +473,7 @@ app really has, so a new route without a decision fails there.
 | --- | --- |
 | A simulation never acts: every tool is a stand-in, code does not run, nothing is stored | `a_simulation_never_acts`: `the_tools_are_mocks`, `code_is_not_run`, `files_are_not_stored` |
 | When no judge answered, nothing counts as checked | `where_the_judges_ask`: `an_answer_without_a_verdict_is_not_a_pass`, `a_trust_report_without_a_judge_has_no_score` |
+| The judge of a task knows what people have corrected since the request. The newest correction and the beginning of the request always reach it, and an approval cancels no correction | `what_the_judges_know_of_the_request`: `a_correction_comes_with_the_request_and_overrules_it`, `the_newest_correction_and_the_request_always_reach_the_judge`, `an_approval_cancels_no_correction` |
 
 ## Sign-in, accounts and the gateway
 

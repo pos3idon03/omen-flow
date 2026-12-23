@@ -46,14 +46,13 @@ async def create_transformer_node(config: dict[str, Any]) -> Callable:
 
 
 async def _run_code_step(config: dict[str, Any], node_name: str, content: str) -> tuple[str, str]:
-    """Run the approved code on what the step before said. Returns the text for the flow and what happened."""
-    code = config.get("code") or ""
-    if not code or code_steps.code_hash(code) != config.get("approved_code_hash"):
-        return (
-            f"Step '{node_name}' did not run: its code changed since it was last approved. "
-            "Test and approve it in the workflow editor."
-        ), "not_approved"
-    result = await code_steps.run_code(code, code_steps.parse_input(content))
+    """Run the approved code on what the step before said. Returns the text for the flow and what happened.
+
+    The compiler has refused other code before. Should some come here, the run ends: a Decision would take a
+    message about it for the result.
+    """
+    code_steps.ensure_approved(node_name, config)
+    result = await code_steps.run_code(config["code"], code_steps.parse_input(content))
     if not result.ok:
         logger.info("Code step '%s' failed: %s", node_name, result.error)
         return f"Step '{node_name}' could not run: {result.error}", "failed"

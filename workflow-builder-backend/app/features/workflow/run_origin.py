@@ -26,6 +26,7 @@ from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import answer_files, pause_gate, thread_lock
 from app.features.workflow.agent_text import NO_RESPONSE, last_agent_text
 from app.features.workflow.interrupt_notify import question_id, store_and_notify_trigger_interrupt
+from app.utils.answer_words import comment_of_rejection
 from app.utils.errors import QuestionNotReadError, QuestionUnknownError
 from app.utils.logger import get_logger
 
@@ -293,7 +294,7 @@ async def deliver_resumed_result(*, thread_id: str, human_input: str, result: di
         if state is None:
             return
         if status == "interrupted":
-            await _tell_pause(origin, rejected=_is_rejection(human_input))
+            await _tell_pause(origin, rejected=comment_of_rejection(human_input) is not None)
         elif status != "completed" and await _goes_on(thread_id):
             await _tell_pause(origin, rejected=False)  # a repeated job: the first one may not have asked
         else:
@@ -383,11 +384,6 @@ async def _tell_end(thread_id: str, texts: list[str], status: str | None) -> Non
         logger.warning("Run ended, nothing to tell: thread=%s status=%s", thread_id, status)
 
 
-def _is_rejection(human_input: str) -> bool:
-    """For the answer of an approval, in the words of ``approval_resume``."""
-    return human_input.partition(": ")[0] == "rejected"
-
-
 def _is_failure(result: dict[str, Any]) -> bool:
     return result.get("status") == "error" and not result.get("refused")  # a refused answer has changed nothing
 
@@ -419,8 +415,7 @@ async def _send_with_files(
 def _texts_of_end(human_input: str, result: dict[str, Any], state: dict[str, Any]) -> list[str]:
     """Empty for an answer that was refused and for a repeated job: these are no outcome."""
     status, rejection = result.get("status"), ""
-    if _is_rejection(human_input):
-        reason = human_input.partition(": ")[2]
+    if (reason := comment_of_rejection(human_input)) is not None:
         rejection = f"{REJECTED_MESSAGE} Reason: {reason}" if reason else REJECTED_MESSAGE
     if status == "completed":
         response = reply_of(result)

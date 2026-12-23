@@ -15,6 +15,7 @@ from app.dal import approval_dal
 from app.features.queue import queue_manager
 from app.features.workflow import thread_lock
 from app.features.workflow.run_event_stream import is_cancellation_requested
+from app.utils.answer_words import rejection
 from app.utils.errors import (
     OUT_OF_DATE_MESSAGE,
     ApprovalOutOfDateError,
@@ -57,8 +58,7 @@ def is_gone(exc: Exception) -> bool:
 def _human_input(approval: dict[str, Any]) -> str:
     if approval["status"] == "approved":
         return "approved"
-    feedback = approval.get("feedback")
-    return f"rejected: {feedback}" if feedback else "rejected"
+    return rejection(approval.get("feedback"))
 
 
 def _job_id(approval: dict[str, Any]) -> str:

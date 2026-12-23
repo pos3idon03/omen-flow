@@ -20,6 +20,7 @@ from app.utils.errors import (
     NO_QUESTION_WAITING,
     AgentNotLoadedError,
     ApprovalOutOfDateError,
+    CodeNotApprovedError,
     ConversationRefusedError,
     RightsNotCheckedError,
     RunLockUnavailableError,
@@ -343,7 +344,8 @@ async def run_scheduled_workflow(
             "Scheduled run failed: workflow=%s schedule=%s error=%s",
             workflow_id, schedule_id, type(exc).__name__,
         )
-        await _record_failed_start(run_id, workflow_id, thread_id)
+        why = exc.message if isinstance(exc, CodeNotApprovedError) else GENERIC_FAILURE_MESSAGE
+        await _record_failed_start(run_id, workflow_id, thread_id, why)
         return {"status": "error", "detail": text_for_people(exc)}
 
 
@@ -753,7 +755,8 @@ async def _run_user_resume(
             raise _resume_later(approval_id, exc) from None
         if approval_id:
             await reviewer_questions.ask_reviewer_again(
-                approval_id, agent_not_loaded=isinstance(exc, AgentNotLoadedError),
+                approval_id,
+                why_not_run=exc.message if isinstance(exc, (AgentNotLoadedError, CodeNotApprovedError)) else "",
             )
         if ended := await _ended_before(exc, run_id):
             return ended

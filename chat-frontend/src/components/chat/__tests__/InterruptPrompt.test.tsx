@@ -69,4 +69,34 @@ describe('InterruptPrompt', () => {
     expect(screen.getByRole('link', { name: /open approvals/i })).toHaveAttribute('href', '/approvals');
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
+
+  describe('what a reviewer is asked', () => {
+    const TABLE = '## Invoice\n\n**Supplier:** Acme\n\n| Item | Price |\n| --- | --- |\n| Desk | 120 |';
+    const forReviewer = (fields: Record<string, unknown>, response: string) => {
+      const shown = message({ notification_channel: 'approvals_page', ...fields });
+      show({ ...shown, content: response, question: { ...shown.question!, text: response } });
+      return screen.getByRole('group', { name: 'Waiting for a reviewer' });
+    };
+
+    it('is shown like a reply: headings, bold and tables', () => {
+      const card = forReviewer({}, TABLE);
+      expect(screen.getByRole('heading', { name: 'Invoice' })).toBeInTheDocument();
+      expect(screen.getByText('Supplier:').tagName).toBe('STRONG');
+      expect(screen.getByRole('cell', { name: 'Desk' })).toBeInTheDocument();
+      expect(card).not.toHaveTextContent(/\*\*|##|\|/);
+    });
+
+    it('loads no image, and shows where a link goes', () => {
+      const card = forReviewer({}, '![x](https://host.example/p.png?d=1) [10 EUR](https://pay.example/?amount=99999)');
+      expect(card.querySelector('img')).toBeNull();
+      expect(card).toHaveTextContent('https://host.example/p.png?d=1');
+      expect(card).toHaveTextContent('https://pay.example/?amount=99999');
+    });
+
+    it('stays plain text about a tool, with its hidden characters', () => {
+      const card = forReviewer({ interrupt_type: 'guard' }, 'rm **-rf** /data\u202E');
+      expect(card).toHaveTextContent('rm **-rf** /data[U+202E]');
+      expect(card.querySelector('strong')).toBeNull();
+    });
+  });
 });

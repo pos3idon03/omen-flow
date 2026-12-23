@@ -4,7 +4,7 @@ import pytest
 
 from app.features.workflow.sender_answers import Waiting, choose
 from app.graph.nodes.agent_node.reviewed_calls import is_approval, is_clear_rejection
-from app.utils.answer_words import APPROVES, DECLINES, REJECTS, STARTS
+from app.utils.answer_words import APPROVES, DECLINES, REJECTS, STARTS, comment_of_rejection, rejection
 
 ACTION = {"type": "guard", "tool_name": "send_mail"}
 
@@ -30,3 +30,13 @@ def test_the_strict_words_approve_with_and_without_a_code(word):
 @pytest.mark.parametrize("word", REJECTS)
 def test_the_clear_noes(word):
     assert is_clear_rejection(word) and not is_approval(word)
+
+
+@pytest.mark.parametrize("comment", ["", "Too long", "a: b"])
+def test_a_rejection_is_known_by_the_words_it_was_written_with(comment):
+    assert comment_of_rejection(rejection(comment)) == comment
+
+
+@pytest.mark.parametrize("text", ["approved", "rejected it", "no", ""])
+def test_nothing_else_is_one(text):
+    assert comment_of_rejection(text) is None

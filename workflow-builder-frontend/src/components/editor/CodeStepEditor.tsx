@@ -49,9 +49,9 @@ export default function CodeStepEditor({ config, onChange }: CodeStepEditorProps
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-xs">
         {approved ? (
-          <span className="inline-flex items-center gap-1 text-emerald-400"><CheckCircle2 size={14} /> Approved: this code runs in the workflow</span>
+          <span className="inline-flex items-center gap-1 text-emerald-400"><CheckCircle2 size={14} /> Approved: this code runs in the workflow once the step is saved</span>
         ) : (
-          <span className="inline-flex items-center gap-1 text-amber-400"><AlertTriangle size={14} /> Needs approval: the step will not run until you approve it</span>
+          <span className="inline-flex items-center gap-1 text-amber-400"><AlertTriangle size={14} /> Needs approval: the workflow does not start until this step's code is approved and saved</span>
         )}
       </div>
 

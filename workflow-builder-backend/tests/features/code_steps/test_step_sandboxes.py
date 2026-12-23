@@ -7,6 +7,10 @@ import pytest
 
 from app.features import code_steps
 from app.features.tools import code_executor, sandbox_tool
+from app.features.workflow.agent_text import is_failed_text
+from app.graph.nodes import code_exec_agent
+from app.graph.nodes.transformer_node import create_transformer_node
+from app.utils.errors import SandboxNotRunningError
 
 CODE = "def run(input):\n    return input\n"
 
@@ -83,3 +87,35 @@ async def test_the_sandbox_of_a_conversation_is_asked_for_as_before(monkeypatch,
     await executor.execute_code("print(1)")
 
     assert service.asked == [{}]
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout])
+async def test_a_sandbox_that_is_not_running_is_told_in_the_editor_and_ends_a_run(monkeypatch, client, error) -> None:
+    def away(request: httpx.Request) -> httpx.Response:
+        raise error(f"cannot reach {request.url}")
+
+    # Not ``serve``: the client of the test is one of httpx too, and was made before.
+    real = httpx.AsyncClient
+    monkeypatch.setattr(sandbox_tool, "sandbox_client", lambda timeout: real(transport=httpx.MockTransport(away)))
+
+    response = await client.post("/code-steps/test", json={"code": CODE, "sample_input": "{}"})
+
+    said = response.json()["detail"]
+    assert response.status_code == 502
+    assert "sandbox is not running" in said and "administrator" in said and "http" not in said
+    config = {"transform_type": "code", "code": CODE, "approved_code_hash": code_steps.code_hash(CODE)}
+    with pytest.raises(SandboxNotRunningError):
+        await (await create_transformer_node(config))({"messages": []})
+
+
+async def test_an_agent_that_runs_code_says_that_the_sandbox_is_not_running(monkeypatch) -> None:
+    def away(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"cannot reach {request.url}")
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(sandbox_tool, "sandbox_client", lambda timeout: real(transport=httpx.MockTransport(away)))
+    [said], status, _ = await code_exec_agent.run_code_exec(
+        messages=[], system_prompt="", llm=None, node_name="Coder", code_exec_config={},
+    )
+    assert said.content == SandboxNotRunningError.for_channel and status.startswith("failure")
+    assert is_failed_text(said.content)

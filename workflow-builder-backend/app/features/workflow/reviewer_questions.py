@@ -31,7 +31,9 @@ def note_of(question: dict[str, Any]) -> str:
     """What must be read before an answer to a question that is asked again. Empty for most."""
     if question.get("may_be_partly_done"):
         return PARTLY_DONE_WARNING
-    return AgentNotLoadedError().message if question.get("agent_not_loaded") else ""
+    if question.get("agent_not_loaded"):  # in questions from before ``why_not_run``
+        return AgentNotLoadedError().message
+    return question.get("why_not_run") or ""
 
 
 _PAUSE_KEYS = (
@@ -189,7 +191,7 @@ async def dispatch_approval(
 
     The approval always waits in the app, so a Slack message that cannot be
     sent loses nothing. Questions for the sender ("chat") are not approvals.
-    With ``may_be_partly_done`` or ``agent_not_loaded`` in ``interrupt`` both
+    With ``may_be_partly_done`` or ``why_not_run`` in ``interrupt`` both
     begin with a text that says so, which is ``note`` in the metadata too.
     ``RunStoppedError`` when the user stopped the run.
     """
@@ -314,10 +316,10 @@ async def _is_wanted(target_type: str, target_id: str, thread_id: str) -> bool:
     return True
 
 
-async def ask_reviewer_again(approval_id: str, *, agent_not_loaded: bool = False) -> None:
+async def ask_reviewer_again(approval_id: str, *, why_not_run: str = "") -> None:
     """Make a new approval when an answered one stopped without reaching the run.
 
-    With ``agent_not_loaded`` the new one says that this was the reason.
+    The new one begins with ``why_not_run``, if given.
     Only a reviewer can continue such a run. Not when the graph has kept the
     first answer: a second could not change it, and anyone may repeat the step.
     """
@@ -325,14 +327,14 @@ async def ask_reviewer_again(approval_id: str, *, agent_not_loaded: bool = False
         approval = await approval_dal.get_approval(approval_id)
         if approval:
             async with thread_lock.hold(approval["thread_id"]):
-                await _ask_again(approval, agent_not_loaded)
+                await _ask_again(approval, why_not_run)
     except ThreadBusyError:
         logger.info("Reviewer not asked again, the thread has a new run: approval=%s", approval_id)
     except Exception as exc:
         logger.error("Reviewer not asked again: approval=%s error=%s", approval_id, type(exc).__name__)
 
 
-async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -> None:
+async def _ask_again(approval: dict[str, Any], why_not_run: str = "") -> None:
     from app.features.approvals import approval_resume
     from app.features.workflow import stop
 
@@ -351,7 +353,7 @@ async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -
     original = metadata.get("original_input") or {}
     asked = {
         **approval["interrupt_data"], "interrupt_id": pause.id,  # old ones have no id
-        "agent_not_loaded": agent_not_loaded,
+        "agent_not_loaded": False, "why_not_run": why_not_run,
     }
     if approval["status"] == "approved" and "resume_started_at" in metadata:
         asked["may_be_partly_done"] = True

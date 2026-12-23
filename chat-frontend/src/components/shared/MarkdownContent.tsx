@@ -6,13 +6,14 @@ import { isSignedAddress } from '../../api/storedFile';
 import { openStoredFile } from '../../utils/openStoredFile';
 import ModelImage, { ImageLink, keepInlineImages } from './ModelImage';
 import ShownLink from './ShownLink';
+import { markHidden } from '../../utils/untrustedMarkdown';
 
 interface MarkdownContentProps {
   content?: string;
   text?: string;
   className?: string;
   variant?: 'default' | 'compact';
-  /** The text can come from anywhere: loads no image, and shows the real address of each link. */
+  /** The text can come from anywhere: loads no image, marks hidden characters, and shows the real address of each link. */
   untrusted?: boolean;
 }
 
@@ -81,8 +82,15 @@ const markdownComponents = {
   ul: ({ children }: { children?: ReactNode }) => (
     <ul className="text-sm list-disc pl-5 mb-2 space-y-1 marker:text-spotify-lightgray">{children}</ul>
   ),
-  ol: ({ children }: { children?: ReactNode }) => (
-    <ol className="text-sm list-decimal pl-5 mb-2 space-y-1 marker:text-spotify-lightgray">{children}</ol>
+  ol: ({ children, start }: { children?: ReactNode; start?: number }) => (
+    <ol
+      start={start}
+      // A long number has no room in the usual space on the left.
+      style={start && start > 99 ? { paddingLeft: `${String(start).length + 2}ch` } : undefined}
+      className="text-sm list-decimal pl-5 mb-2 space-y-1 marker:text-spotify-lightgray"
+    >
+      {children}
+    </ol>
   ),
   li: ({ children }: { children?: ReactNode }) => (
     <li className="text-sm leading-relaxed">{children}</li>
@@ -160,6 +168,7 @@ export default function MarkdownContent({
     <div className={containerClass}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={untrusted ? [markHidden] : undefined}
         urlTransform={untrusted ? undefined : keepInlineImages}
         components={untrusted ? untrustedComponents : markdownComponents}
       >

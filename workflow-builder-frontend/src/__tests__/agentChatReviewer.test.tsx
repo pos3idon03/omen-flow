@@ -1,6 +1,6 @@
 import { StrictMode, useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act, waitFor } from '@testing-library/react';
+import { render, screen, act, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
@@ -9,8 +9,8 @@ import { followRun, getRunStatus, terminateRun, withdrawRequest } from '../api/r
 import { terminateThread } from '../api/execution';
 import { listApprovals } from '../api/approvals';
 import {
-  approvalRow, failureEvent, guardEvent, notShownError, notShownEvent, openQuestion, PARTLY_DONE, reviewerWaitsError,
-  reviewerWaitsEvent, RUN_OF_ROW,
+  approvalRow, failureEvent, guardEvent, notShownError, notShownEvent, openQuestion, PARTLY_DONE, REVIEW,
+  reviewerWaitsError, reviewerWaitsEvent, RUN_OF_ROW,
 } from './approvalRow';
 import { agentRuns, chat, chatFails, CHAT_RUN } from './agentRun';
 import type { AgentChatEvent } from '../types/agent';
@@ -197,6 +197,19 @@ describe('AgentChatPanel with a reviewer', () => {
     expect(screen.queryByText(long)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show all of long' }));
     expect(screen.getByText(long)).toBeInTheDocument();
+  });
+
+  it('shows a question that is not about a tool like a reply, and loads no image', async () => {
+    await start();
+    await act(async () => chat({
+      type: 'interrupt', interrupt_id: 'i1', interrupt_type: 'input', notification_channel: 'approvals_page',
+      resume_run_id: 'run-after', approval_metadata: REVIEW!,
+      interrupt_prompt: '| Item | Price |\n| --- | --- |\n| Desk | 120 |\n\n![x](https://host.example/p.png?d=1)',
+    }));
+    const card = screen.getByRole('group', { name: 'Waiting for a reviewer' });
+    expect(within(card).getByRole('cell', { name: 'Desk' })).toBeInTheDocument();
+    expect(card.querySelector('img')).toBeNull();
+    expect(card).toHaveTextContent('https://host.example/p.png?d=1');
   });
 
   it('shows the warning of an action that is asked again, and follows its new run', async () => {

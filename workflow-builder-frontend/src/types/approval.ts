@@ -1,6 +1,12 @@
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'superseded';
 export type ApprovalDecision = 'approved' | 'rejected';
 
+/** What the person wrote and attached when the run began. */
+export interface OriginalInput {
+  query?: string;
+  attachments?: Array<{ name?: string; type?: string }>;
+}
+
 export interface ApprovalMetadata {
   agent_name?: string;
   /** 'guard' for a tool that waits for an answer before it runs. */
@@ -9,6 +15,9 @@ export interface ApprovalMetadata {
   tool_display_name?: string | null;
   /** `args` are the arguments with which a guarded tool will run. With `too_long` they are not complete. */
   content_preview?: { type: string; args?: Record<string, string>; too_long?: boolean };
+  original_input?: OriginalInput;
+  /** 'agent' when it was asked in a chat with one agent: `workflow_name` is then the name of the agent. */
+  target_type?: string;
   /** A warning for whoever answers, in plain text: the action may have been done in part already. */
   note?: string;
   /** 'tool_failure' when the agent asks what to do about a tool that keeps failing; `failure` then says it all. */

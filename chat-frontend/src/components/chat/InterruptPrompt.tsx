@@ -6,15 +6,10 @@ import type { ChatMessage } from '../../types/chat';
 import { isAboutTool, isToolFailure } from '../../utils/actionReview';
 import { approvalOfRun } from '../../utils/approvalOfRun';
 import { whoAnswers } from '../../utils/approvalText';
-import { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import Button from '../shared/Button';
+import RequestText from '../shared/RequestText';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
-
-/** Plain text: what it says can come from anywhere. */
-function PlainText({ text }: { text: string }) {
-  return <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={text} /></p>;
-}
 
 function ReviewerAnswers({ message }: { message: ChatMessage }) {
   const { question } = message;
@@ -36,7 +31,10 @@ function ReviewerAnswers({ message }: { message: ChatMessage }) {
       onStop={stop}
       onLeave={leave}
     >
-      <ActionReview metadata={metadata} fallback={<PlainText text={question?.text || message.content} />} />
+      <ActionReview
+        metadata={metadata}
+        fallback={<RequestText text={question?.text || message.content} metadata={metadata} />}
+      />
       {approval?.status === 'pending' && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
     </WaitingForReviewer>
   );
@@ -69,7 +67,7 @@ export default function InterruptPrompt({ message }: { message: ChatMessage }) {
       aria-label="Your decision"
       className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"
     >
-      {aboutTool && <PlainText text={message.content} />}
+      {aboutTool && <RequestText text={message.content} metadata={metadata} />}
       {!aboutTool && metadata?.note && <ActionReview metadata={metadata} />}
       <p className="text-sm text-spotify-white">
         {isShown ? 'Approve or reject this, or type what should change.' : 'This has to be loaded again before it can be approved.'}

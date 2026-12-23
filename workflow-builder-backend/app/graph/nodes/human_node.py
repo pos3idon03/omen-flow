@@ -17,14 +17,18 @@ from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.observability import activity_manager
 from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent, since_request
 from app.features.workflow.llm_provider import build_llm_from_config_row
-from app.features.workflow.pause_gate import DEFAULT_CHANNEL
+from app.features.workflow.pause_gate import DEFAULT_CHANNEL, REVIEWER_CHANNELS
 from app.graph.state import WorkflowState
+from app.utils.answer_words import comment_of_rejection
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 _MAX_CONTEXT_LEN = 10000
+_MAX_COMMENT_LEN = 300
+REVIEWED_AT = "reviewed_at"  # on the answer of a reviewer: the node that asked
+EARLIER_ROUND = "An earlier round was rejected and is not shown here."
 
 _FORMAT_SYSTEM_PROMPT = (
     "You are a formatting assistant. Your ONLY job is to take the raw agent "
@@ -36,7 +40,11 @@ _FORMAT_SYSTEM_PROMPT = (
     "- Do NOT add, infer, or remove any information.\n"
     "- Do NOT wrap the output in a code fence.\n"
     "- Keep it concise — no filler text or unnecessary commentary.\n"
-    "- If the content is already well-formatted Markdown, return it as-is."
+    "- If the output says why a person has to look at it, such as a list of "
+    "reasons or a check that failed, put that first, under a short heading and "
+    "in plain words. If it gives no reason, do not write about one.\n"
+    "- If the content is already well-formatted Markdown and begins with any "
+    "such reason, return it as-is."
 )
 
 _CHANNEL_FIELDS: dict[str, list[str]] = {
@@ -80,6 +88,26 @@ def _extract_clarification_question(state: WorkflowState) -> str | None:
         if getattr(msg, "additional_kwargs", {}).get("node_type") == "clarification":
             return extract_text_content(msg.content)
     return None
+
+
+def _this_round(messages: list[Any], node: str) -> tuple[list[Any], str]:
+    """The messages of this request since a reviewer last rejected at ``node``, and what to tell about the rounds before.
+
+    A rejection elsewhere ends nothing: whoever is asked here has not seen what was rejected there.
+    When nothing was said since the rejection, the round that was rejected is shown.
+    """
+    messages = since_request(messages)
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].additional_kwargs.get(REVIEWED_AT) != node:
+            continue
+        comment = comment_of_rejection(extract_text_content(messages[index].content))
+        since = messages[index + 1:]
+        if comment is not None and _extract_conversation_context({"messages": since}):
+            comment = " ".join(comment.split())
+            if len(comment) > _MAX_COMMENT_LEN:
+                comment = f"{comment[:_MAX_COMMENT_LEN]}…"
+            return since, f"{EARLIER_ROUND} Comment: {comment}" if comment else EARLIER_ROUND
+    return messages, ""
 
 
 def _extract_conversation_context(state: WorkflowState) -> str:
@@ -223,9 +251,12 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
             interrupt_type = "clarification"
             review_context = ""
         else:
-            review_context = _extract_conversation_context(state)
+            messages, left_out = _this_round(state.get("messages", []), graph_name)
+            review_context = _extract_conversation_context({"messages": messages})
             if review_context and format_llm:
                 review_context = await _format_content_for_review(format_llm, review_context)
+            if left_out:  # not before: the model could drop it
+                review_context = f"{left_out}\n\n{review_context}"
             prompt_text = description
             interrupt_type = "input"
 
@@ -269,6 +300,8 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         msg_kwargs: dict[str, Any] = {ANSWER: True}
         if isinstance(human_input, dict) and WRITTEN in human_input:
             msg_kwargs[WRITTEN] = str(human_input[WRITTEN])
+        if effective_channel in REVIEWER_CHANNELS and not clarification:
+            msg_kwargs[REVIEWED_AT] = graph_name
         if clarification:
             msg_kwargs["source"] = "clarification_response"
             msg_kwargs["in_response_to"] = clarification[:200]

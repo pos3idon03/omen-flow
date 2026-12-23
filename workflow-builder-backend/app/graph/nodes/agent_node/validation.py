@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
 
 from app.features.evaluation.task_judge import validate_agent_task
 from app.features.observability import activity_manager
@@ -262,6 +262,7 @@ async def _ask_the_judge(
 
     from app.features.evaluation.eval_utils import (
         build_plan_context,
+        extract_original_query,
         extract_recent_tool_results,
     )
 
@@ -281,9 +282,7 @@ async def _ask_the_judge(
         agent_output=agent_output,
         tools_available=tools_available,
         tools_used=tools_used,
-        original_query=next(
-            (extract_text_content(m.content) for m in original_messages if isinstance(m, HumanMessage)), "",
-        ),
+        original_query=extract_original_query(original_messages),
         node_name=node_name,
         thread_id=context.get("thread_id", ""),
         workflow_id=context.get("workflow_id", ""),

@@ -27,7 +27,8 @@ describe('fields that an older server does not send', () => {
     vi.mocked(listApprovals).mockResolvedValue({ to_give: [row], to_receive: [], done: [{ ...row, id: 'a2', status: 'superseded' }] } as never);
     vi.mocked(resolveApproval).mockResolvedValue({ ...row, status: 'rejected' } as never);
     const { container } = inPage(<ApprovalsPage />);
-    expect(await screen.findByRole('region', { name: 'Waiting for you' })).toHaveTextContent('Send the memo');
+    await userEvent.click(await screen.findByRole('button', { name: /^Open/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Send the memo');
     expect(container).not.toHaveTextContent(/undefined|null|Invalid Date|NaN/);
     await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
     expect(resolveApproval).toHaveBeenCalledWith('a1', 'rejected', undefined);

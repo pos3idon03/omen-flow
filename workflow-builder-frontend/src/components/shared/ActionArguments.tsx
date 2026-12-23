@@ -1,13 +1,11 @@
 import { Fragment, memo, useState } from 'react';
 import { isCut } from '../../utils/actionReview';
-import { visibleParts } from '../../utils/visibleText';
+import { HIDDEN_LOOK, HIDDEN_TITLE, MAX_PIECES, visibleParts } from '../../utils/visibleText';
 
 const PREVIEW_LENGTH = 200;
 /** A value above one of these gets a box that scrolls, so that the buttons below stay near. */
 const LONG_LENGTH = 2000;
 const LONG_LINES = 30;
-/** With more pieces than this the marks have no colour: each one is an element, and the page would get slow. */
-const MAX_PIECES = 1000;
 
 /** Text from outside as it is: no Markdown, and nothing in it is invisible. */
 export function VisibleText({ text }: { text: string }) {
@@ -17,13 +15,7 @@ export function VisibleText({ text }: { text: string }) {
     <>
       {parts.map((part, i) =>
         part.mark ? (
-          <span
-            key={i}
-            title="A character that cannot be seen"
-            className="rounded border border-spotify-red/40 bg-spotify-red/10 px-0.5 font-mono text-spotify-white"
-          >
-            {part.text}
-          </span>
+          <span key={i} title={HIDDEN_TITLE} className={HIDDEN_LOOK}>{part.text}</span>
         ) : (
           <Fragment key={i}>{part.text}</Fragment>
         ),

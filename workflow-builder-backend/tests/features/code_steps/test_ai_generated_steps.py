@@ -11,6 +11,7 @@ from app.features import code_steps
 from app.features.code_steps import CodeStepError, StepResult
 from app.features.tools.code_executor import CodeExecResult
 from app.graph.nodes.transformer_node import create_transformer_node
+from app.utils.errors import CodeNotApprovedError
 
 VAT = "def run(input):\n    return {'total': round(input['amount'] * 1.24, 2)}\n"
 
@@ -158,15 +159,14 @@ async def test_an_approved_step_works_on_what_the_step_before_it_said(sandbox: l
     assert out["actions"] == ["vat:transformed:code"]
 
 
-async def test_code_changed_since_its_approval_does_not_run(sandbox: list[str]) -> None:
-    config = approved() | {"code": VAT.replace("1.24", "2")}
-    node = await create_transformer_node(config)
+async def test_code_changed_since_its_approval_ends_the_run(sandbox: list[str]) -> None:
+    """No step after it may take a message of the app for the result."""
+    node = await create_transformer_node(approved() | {"code": VAT.replace("1.24", "2")})
 
-    out = await node({"messages": [AIMessage('{"amount": 50}')]})
+    with pytest.raises(CodeNotApprovedError, match="'vat'"):
+        await node({"messages": [AIMessage('{"amount": 50}')]})
 
     assert sandbox == []
-    assert "approve" in out["messages"][0].content.lower()
-    assert out["actions"] == ["vat:not_approved:code"]
 
 
 async def test_a_step_that_fails_says_so_in_the_flow(sandbox: list[str]) -> None:

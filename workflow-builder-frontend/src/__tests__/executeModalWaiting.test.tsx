@@ -208,7 +208,21 @@ describe('ExecuteModal', () => {
       type: 'interrupt', interrupt_type: 'input', interrupt_prompt: 'Check the numbers', interrupt_content: 'Draft: 12',
       approval_metadata: REVIEW, notification_channel,
     });
-    expect(screen.getByText(/^Check the numbers\s+Draft: 12$/)).toBeInTheDocument();
+    expect(screen.getByText('Check the numbers')).toBeInTheDocument();
+    expect(screen.getByText('Draft: 12')).toBeInTheDocument();
+  });
+
+  it.each(['chat', 'slack'])('shows a table as a table, and loads no image: %s', async (notification_channel) => {
+    await start();
+    await tell({
+      type: 'interrupt', interrupt_type: 'input', interrupt_prompt: '**Supplier:** Acme',
+      interrupt_content: '| Item | Price |\n| --- | --- |\n| Desk | 120 |\n\n![x](https://host.example/p.png?d=1)',
+      approval_metadata: REVIEW, notification_channel,
+    });
+    expect(screen.getByRole('cell', { name: 'Desk' })).toBeInTheDocument();
+    expect(screen.getByText('Supplier:').tagName).toBe('STRONG');
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveTextContent('https://host.example/p.png?d=1');
   });
 
   it('shows the arguments of a guarded tool exactly', async () => {

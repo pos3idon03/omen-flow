@@ -48,11 +48,8 @@ def reviewer(payment: Payment) -> Api:
 def open_request(page: Page, payment: Payment) -> Locator:
     """What the page of approvals shows of this payment."""
     title = f"{payment.name} requires approval"
-    if page.url.startswith(CHAT):
-        page.get_by_role("button", name="Open", exact=True).click()
-        dialog = page.get_by_role("dialog", name=title)
-    else:
-        dialog = page.get_by_role("region", name="Waiting for you").get_by_role("listitem").filter(has_text=title)
+    page.get_by_role("button", name=f"Open {title}", exact=True).click()
+    dialog = page.get_by_role("dialog", name=title)
     expect(dialog.get_by_role("definition").filter(has_text=payment.note)).to_be_visible()
     return dialog
 
@@ -124,8 +121,9 @@ def test_who_is_no_reviewer_cannot_answer(payment, as_user, reviewer, user, scre
         for decision in ("approved", "rejected"):
             other.resolve(approval["id"], decision, expect=403)
     page = screen(user, CHAT, "/approvals")
-    page.get_by_role("button", name="View", exact=True).click()
-    dialog = page.get_by_role("dialog", name=f"{payment.name} requires approval")
+    title = f"{payment.name} requires approval"
+    page.get_by_role("button", name=f"View {title}", exact=True).click()
+    dialog = page.get_by_role("dialog", name=title)
     expect(dialog).to_contain_text("Send Money")
     expect(dialog.get_by_role("button", name="Approve")).to_have_count(0)
 

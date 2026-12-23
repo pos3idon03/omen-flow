@@ -7,6 +7,7 @@ from langgraph.errors import GraphInterrupt
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import RetryPolicy
 
+from app.features.code_steps import ensure_all_approved
 from app.features.governance.agent_identity import build_agent_identity
 from app.features.guardrails.pii_guardrails import guard_in_run
 from app.features.tracing.tracing_projects import get_workflow_project_name
@@ -111,6 +112,7 @@ async def compile_workflow(
 
     _clear_conditions(nodes, edges)
     _check_arrows(nodes, edges)
+    ensure_all_approved(nodes)
     pii_guard_config = manifest.get("pii_guard_config")
 
     builder = StateGraph(WorkflowState)

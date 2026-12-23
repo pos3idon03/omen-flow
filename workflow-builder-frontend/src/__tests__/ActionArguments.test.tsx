@@ -33,6 +33,8 @@ describe('ActionArguments', () => {
     ['control', 'a\u0008b\rc', 'a[U+0008]b[U+000D]c'],
     ['tag', `hi\u{E0041}`, 'hi[U+E0041]'],
     ['filler', 'a\u3164b', 'a[U+3164]b'],
+    ['the look of an emoji, without an emoji', 'a\uFE0Fb', 'a[U+FE0F]b'],
+    ['but not after an emoji', '\u26A0\uFE0F Stop', '\u26A0\uFE0F Stop'],
   ])('makes a hidden character visible: %s', (_kind, value, shown) => {
     render(<ActionArguments args={{ body: value }} />);
     expect(screen.getByRole('definition').textContent).toBe(shown);

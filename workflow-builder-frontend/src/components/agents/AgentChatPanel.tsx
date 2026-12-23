@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useId, useLayoutEffect } from 'react';
 import { Send, Paperclip, X, Loader2, AlertCircle, MessageSquarePlus, Bot, User, Brain, ChevronDown, ChevronRight } from 'lucide-react';
 import Button from '../shared/Button';
-import ActionArguments, { VisibleText } from '../shared/ActionArguments';
+import ActionArguments from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import KeptText from './KeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
@@ -10,6 +10,7 @@ import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
 import LostConnection, { type RunConnection } from '../shared/LostConnection';
 import RunStatus from '../shared/RunStatus';
+import RequestText from '../shared/RequestText';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
 import { terminateThread, uploadAttachment } from '../../api/execution';
 import { startAgentRun, resumeAgentRun, getChatHistory } from '../../api/agents';
@@ -905,11 +906,7 @@ export default function AgentChatPanel({
               metadata={question?.metadata ?? null}
               fallback={isAboutTool(question?.metadata)
                 ? <ListedArguments args={question?.listed} />
-                : question?.text && (
-                  <p className="text-sm text-spotify-white whitespace-pre-wrap break-words">
-                    <VisibleText text={question.text} />
-                  </p>
-                )}
+                : <RequestText text={question?.text ?? ''} metadata={question?.metadata} />}
             />
           </WaitingForReviewer>
         )}

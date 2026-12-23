@@ -304,7 +304,7 @@ async def test_the_warning_is_a_field_of_its_own_and_is_not_kept(run, rows, clie
     assert again["metadata"]["note"] == PARTLY_DONE and again["description"].startswith(PARTLY_DONE)
     assert slack.sent[-1].text.startswith(PARTLY_DONE)
     row = await ask_again(rows)
-    await reviewer_questions.ask_reviewer_again(row["id"], agent_not_loaded=True)
+    await reviewer_questions.ask_reviewer_again(row["id"], why_not_run=NOT_LOADED)
     [third] = rows("pending")
     assert third["metadata"]["note"] == PARTLY_DONE  # the action may still be partly done
 
@@ -312,7 +312,7 @@ async def test_the_warning_is_a_field_of_its_own_and_is_not_kept(run, rows, clie
 async def test_an_agent_that_could_not_be_loaded(run, rows):
     await run.start(SEND)
     row = await ask_again(rows)
-    await reviewer_questions.ask_reviewer_again(row["id"], agent_not_loaded=True)
+    await reviewer_questions.ask_reviewer_again(row["id"], why_not_run=NOT_LOADED)
     [again] = rows("pending")
     assert again["metadata"]["note"] == NOT_LOADED
     row = await ask_again(rows)

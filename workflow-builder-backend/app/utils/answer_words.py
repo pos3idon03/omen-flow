@@ -12,6 +12,7 @@ REJECTS = ("no", "reject", "rejected")
 STARTS = frozenset({"yes", "y", "ok", "accept", "sure", "go"})
 DECLINES = frozenset({"no", "n", "reject", "cancel"})
 
+_REJECTED = "rejected"  # as ``rejection`` writes it
 _END = " .!,"
 # "no", alone or before a comma or the like. In "no problem" and "No. 5 is right" it is none.
 _CLEAR_NO = re.compile(rf"({'|'.join(REJECTS)})\s*($|[,:;!]|\.(?!\s*\d))", re.IGNORECASE)
@@ -25,6 +26,17 @@ def approves(text: str) -> bool:
 
 def clearly_rejects(text: str) -> bool:
     return _CLEAR_NO.match(text.strip()) is not None
+
+
+def rejection(comment: str | None = "") -> str:
+    """What a run gets when a reviewer rejects."""
+    return f"{_REJECTED}: {comment}" if comment else _REJECTED
+
+
+def comment_of_rejection(text: str) -> str | None:
+    """The comment in a ``rejection``, which can be empty. None when ``text`` is none."""
+    word, _, comment = text.partition(": ")
+    return comment if word == _REJECTED else None
 
 
 def is_bare(text: str) -> bool:

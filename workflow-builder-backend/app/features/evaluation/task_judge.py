@@ -39,12 +39,13 @@ You are given:
 multi-step plan).
 - The agent's final output.
 - The tools the agent had available and the tools it actually used.
-- The original user query for background context.
+- The original user query, with what people have answered since, as context.
 - The broader plan context showing what other steps/agents handle.
 
 CRITICAL SCOPING RULE: Evaluate ONLY whether the agent completed its ASSIGNED \
-TASK — NOT the full original user query. The original query is provided solely \
-for background context. Other steps in the plan are handled by different agents. \
+TASK — NOT the full original user query. The original query adds nothing \
+to the assigned task. It only tells you which facts are right: where an answer given since \
+corrects one, the corrected fact counts, also against the assigned task. Other steps in the plan are handled by different agents. \
 If the assigned task does not mention a particular action (e.g. sending an \
 email, creating a document), do NOT penalize the agent for not performing it.
 
@@ -157,7 +158,7 @@ def _build_user_prompt(
     plan_context: str = "",
 ) -> str:
     parts = [
-        f"Original user query (background context only):\n{original_query[:_TASK_INSTRUCTION_LIMIT]}",
+        f"Original user query, with the answers since (context, no further task):\n{original_query[:_TASK_INSTRUCTION_LIMIT]}",
     ]
     if plan_context:
         parts.append(f"Plan context:\n{plan_context}")

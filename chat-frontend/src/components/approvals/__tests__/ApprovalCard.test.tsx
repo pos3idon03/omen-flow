@@ -147,4 +147,11 @@ describe('ApprovalCard', () => {
     render(<ApprovalCard approval={{ ...baseApproval, status: 'approved' }} />);
     expect(screen.queryByText('View')).not.toBeInTheDocument();
   });
+
+  it('names what its button opens', () => {
+    const { rerender } = render(<ApprovalCard approval={baseApproval} showActions onOpen={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Open Test Approval' })).toBeInTheDocument();
+    rerender(<ApprovalCard approval={baseApproval} onView={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'View Test Approval' })).toBeInTheDocument();
+  });
 });
