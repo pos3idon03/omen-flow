@@ -55,7 +55,7 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled }: Atta
     <div className="space-y-2">
       <div
         className={`flex items-center gap-2 rounded-lg border border-dashed px-3 py-2 transition-colors
-          ${dragOver ? 'border-spotify-green bg-spotify-green/5' : 'border-spotify-gray'}
+          ${dragOver ? 'border-accent bg-accent-soft' : 'border-line'}
           ${disabled ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}
         onDragOver={(e) => {
           e.preventDefault();
@@ -65,8 +65,8 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled }: Atta
         onDrop={handleDrop}
         onClick={() => inputRef.current?.click()}
       >
-        <Paperclip size={14} className="text-spotify-lightgray shrink-0" />
-        <span className="text-xs text-spotify-lightgray select-none">
+        <Paperclip size={14} className="text-ink-subtle shrink-0" />
+        <span className="text-xs text-ink-subtle select-none">
           Attach files (images, PDF, Word, Excel, PowerPoint, text, audio) or drag &amp; drop
         </span>
         <input
@@ -90,8 +90,8 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled }: Atta
             return (
               <div
                 key={`${file.name}-${idx}`}
-                className="flex items-center gap-1.5 bg-spotify-gray rounded-full px-3 py-1
-                  text-xs text-spotify-silver max-w-[200px]"
+                className="flex items-center gap-1.5 bg-surface-sunken rounded-full px-3 py-1
+                  text-xs text-ink-muted max-w-[200px]"
               >
                 <Icon size={12} className="shrink-0" />
                 <span className="truncate">{file.name}</span>
@@ -102,7 +102,7 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled }: Atta
                     e.stopPropagation();
                     onRemove(idx);
                   }}
-                  className="ml-auto hover:text-spotify-white transition-colors"
+                  className="ml-auto hover:text-ink transition-colors"
                 >
                   <X size={12} />
                 </button>

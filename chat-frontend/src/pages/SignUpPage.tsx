@@ -34,11 +34,11 @@ export default function SignUpPage() {
   if (!isSignupOpen()) {
     return (
       <AuthLayout title="Join OMEN" subtitle="Accounts here are added by an administrator.">
-        <h1 className="text-2xl font-semibold text-spotify-white mb-1">Create Account</h1>
-        <p className="text-sm text-spotify-silver mb-6">
+        <h1 className="text-2xl font-semibold text-ink mb-1">Create Account</h1>
+        <p className="text-sm text-ink-muted mb-6">
           Sign-up is closed. Ask an administrator to add you.
         </p>
-        <Link to="/signin" className="text-sm text-spotify-green hover:underline">
+        <Link to="/signin" className="text-sm text-accent-ink hover:underline">
           Sign in
         </Link>
       </AuthLayout>
@@ -50,8 +50,8 @@ export default function SignUpPage() {
       title="Join OMEN"
       subtitle="Create an account to get started."
     >
-      <h1 className="text-2xl font-semibold text-spotify-white mb-1">Create Account</h1>
-      <p className="text-sm text-spotify-silver mb-6">Fill in your details below</p>
+      <h1 className="text-2xl font-semibold text-ink mb-1">Create Account</h1>
+      <p className="text-sm text-ink-muted mb-6">Fill in your details below</p>
       <form onSubmit={handleSubmit} className="space-y-4">
         <Input
           label="Username"
@@ -77,14 +77,14 @@ export default function SignUpPage() {
           minLength={8}
           required
         />
-        {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? 'Creating…' : 'Sign up'}
         </Button>
       </form>
-      <p className="mt-6 text-center text-sm text-spotify-silver">
+      <p className="mt-6 text-center text-sm text-ink-muted">
         Already have an account?{' '}
-        <Link to="/signin" className="text-spotify-green hover:underline">
+        <Link to="/signin" className="text-accent-ink hover:underline">
           Sign in
         </Link>
       </p>

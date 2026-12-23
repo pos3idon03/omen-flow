@@ -36,10 +36,10 @@ describe('Sidebar', () => {
     expect(brandLink).toHaveAttribute('href', '/observability');
   });
 
-  it('renders OMEN AWB with display font', () => {
+  it('renders OMEN AWB as its name', () => {
     renderSidebar();
     const brandEl = screen.getByText('OMEN AWB');
-    expect(brandEl.className).toContain('font-display');
+    expect(brandEl.className).toContain('font-semibold');
   });
 
   it('loads the page anew on sign out, so that no data of the person stays in the stores', async () => {
@@ -67,7 +67,7 @@ describe('Sidebar', () => {
     it('category headers have same styling as nav items with icon', () => {
       renderSidebar();
       const header = screen.getByText('LLM Hub').closest('button');
-      expect(header?.className).toContain('font-semibold');
+      expect(header?.className).toContain('font-medium');
       expect(header?.className).toContain('rounded-md');
     });
 

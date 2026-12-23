@@ -39,13 +39,13 @@ export default function WorkflowListTable({ workflows, total, loading }: Props) 
   });
 
   return (
-    <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6">
+    <div className="bg-surface border border-line rounded-lg p-6">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider">
+        <h3 className="text-sm font-semibold text-ink">
           Workflows
         </h3>
         {total > 0 && (
-          <span className="text-[10px] text-spotify-lightgray">
+          <span className="text-xs text-ink-subtle">
             {total} total
           </span>
         )}
@@ -53,12 +53,12 @@ export default function WorkflowListTable({ workflows, total, loading }: Props) 
 
       {loading && workflows.length === 0 && (
         <div className="flex items-center justify-center py-8">
-          <Loader2 className="animate-spin text-spotify-green" size={20} />
+          <Loader2 className="animate-spin text-accent-ink" size={20} />
         </div>
       )}
 
       {!loading && workflows.length === 0 && (
-        <p className="text-spotify-silver text-sm text-center py-6">
+        <p className="text-ink-muted text-sm text-center py-6">
           No data retrieved
         </p>
       )}
@@ -67,7 +67,7 @@ export default function WorkflowListTable({ workflows, total, loading }: Props) 
         <div className="overflow-x-auto">
           <table className="table-cards w-full text-sm text-left">
             <thead>
-              <tr className="border-b border-spotify-gray text-spotify-lightgray text-[10px] uppercase tracking-wider">
+              <tr className="border-b border-line text-ink-subtle text-xs">
                 <th className="py-2 px-4">Workflow</th>
                 {SORTABLE_COLUMNS.map((col) => (
                   <SortableHeader
@@ -84,34 +84,34 @@ export default function WorkflowListTable({ workflows, total, loading }: Props) 
             </thead>
             <tbody>
               {sortedItems.map((wf) => (
-                <tr key={wf.workflow_id} className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors">
+                <tr key={wf.workflow_id} className="border-b border-line hover:bg-surface-sunken/60 transition-colors">
                   <td className="py-3 px-4">
-                    <span className="text-spotify-white font-medium">
+                    <span className="text-ink font-medium">
                       {wf.workflow_name || 'Unknown workflow'}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-silver">
+                  <td className="py-3 px-4 text-xs text-ink-muted">
                     {wf.total_runs}
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-silver">
+                  <td className="py-3 px-4 text-xs text-ink-muted">
                     {formatTokens(wf.prompt_tokens)}
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-silver whitespace-nowrap">
+                  <td className="py-3 px-4 text-xs text-ink-muted whitespace-nowrap">
                     {cachedTokens(wf) ?? '–'}
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-silver">
+                  <td className="py-3 px-4 text-xs text-ink-muted">
                     {formatTokens(wf.completion_tokens)}
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-silver">
+                  <td className="py-3 px-4 text-xs text-ink-muted">
                     {formatTokens(wf.total_tokens)}
                   </td>
-                  <td className="py-3 px-4 text-xs text-spotify-silver">
+                  <td className="py-3 px-4 text-xs text-ink-muted">
                     {formatCost(wf.total_cost)}
                   </td>
                   <td className="py-3 px-4">
                     <Link
                       to={`/observability/workflows/${encodeURIComponent(wf.workflow_id)}`}
-                      className="text-xs text-spotify-green hover:underline"
+                      className="text-xs text-accent-ink hover:underline"
                     >
                       View details
                     </Link>

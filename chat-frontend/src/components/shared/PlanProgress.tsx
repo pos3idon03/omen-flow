@@ -3,10 +3,10 @@ import { Check, Circle, CircleDot, X } from 'lucide-react';
 import type { PlanStep } from '../../utils/runProgress';
 
 const LOOKS = {
-  done: { Icon: Check, icon: 'text-spotify-green', text: 'text-spotify-lightgray', word: 'done' },
-  failed: { Icon: X, icon: 'text-spotify-red', text: 'text-spotify-red', word: 'failed' },
-  active: { Icon: CircleDot, icon: 'text-spotify-green', text: 'text-spotify-white font-medium', word: 'at work' },
-  pending: { Icon: Circle, icon: 'text-spotify-lightgray', text: 'text-spotify-lightgray', word: 'not begun' },
+  done: { Icon: Check, icon: 'text-accent-ink', text: 'text-ink-subtle', word: 'done' },
+  failed: { Icon: X, icon: 'text-danger', text: 'text-danger', word: 'failed' },
+  active: { Icon: CircleDot, icon: 'text-accent-ink', text: 'text-ink font-medium', word: 'at work' },
+  pending: { Icon: Circle, icon: 'text-ink-subtle', text: 'text-ink-subtle', word: 'not begun' },
 } as const;
 
 interface Row {
@@ -36,7 +36,7 @@ export default function PlanProgress({ steps, agent }: { steps: PlanStep[]; agen
 
   return (
     <div className="mt-2 text-xs">
-      {agent && <p className="mb-1.5 font-medium text-spotify-silver break-words">{agent}</p>}
+      {agent && <p className="mb-1.5 font-medium text-ink-muted break-words">{agent}</p>}
       <ul className="space-y-1.5">
         {rows.map(({ text, status }, i) => {
           const { Icon, icon, text: look, word } = LOOKS[status];
@@ -55,7 +55,7 @@ export default function PlanProgress({ steps, agent }: { steps: PlanStep[]; agen
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
-        className={`mt-1 md:block md:ml-auto ${isBeside ? 'md:-mt-5' : ''} py-1 text-left font-medium text-spotify-green hover:underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green`}
+        className={`mt-1 md:block md:ml-auto ${isBeside ? 'md:-mt-5' : ''} py-1 text-left font-medium text-accent-ink hover:underline rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-focus`}
       >
         {isOpen ? 'Show fewer steps' : 'Show all steps'}
       </button>

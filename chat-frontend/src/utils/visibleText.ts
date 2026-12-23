@@ -8,7 +8,7 @@ const HIDDEN = /(?![ \n\t]|(?<=\p{Extended_Pictographic})\uFE0F)[\p{C}\p{Default
 /** With more pieces than this the marks have no colour: each one is an element, and the page would get slow. */
 export const MAX_PIECES = 1000;
 export const HIDDEN_TITLE = 'A character that cannot be seen';
-export const HIDDEN_LOOK = 'rounded border border-spotify-red/40 bg-spotify-red/10 px-0.5 font-mono text-spotify-white';
+export const HIDDEN_LOOK = 'rounded border border-danger/40 bg-danger-soft px-0.5 font-mono text-ink';
 
 export interface TextPart {
   text: string;

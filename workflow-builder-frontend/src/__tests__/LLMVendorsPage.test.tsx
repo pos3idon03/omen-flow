@@ -6,6 +6,9 @@ import LLMVendorsPage from '../pages/LLMVendorsPage';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 import { useUIStore } from '../stores/uiStore';
 import { asRole } from './asRole';
+import { askFirst } from '../components/shared/askFirst';
+
+vi.mock('../components/shared/askFirst', () => ({ askFirst: vi.fn() }));
 
 vi.mock('../api/llmVendors', () => ({
   getLLMVendorPrice: () => Promise.resolve({ input_cost_per_million_tokens: null, output_cost_per_million_tokens: null }),
@@ -16,7 +19,6 @@ const mockCreateVendor = vi.fn().mockResolvedValue(undefined);
 const mockUpdateVendor = vi.fn().mockResolvedValue(undefined);
 const mockDeleteVendor = vi.fn().mockResolvedValue(undefined);
 const mockAddToast = vi.fn();
-let confirmMock: ReturnType<typeof vi.fn>;
 
 const MOCK_VENDOR = {
   id: 'vendor-1',
@@ -55,8 +57,7 @@ describe('LLMVendorsPage', () => {
     useUIStore.setState({
       addToast: mockAddToast,
     });
-    confirmMock = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirmMock);
+    vi.mocked(askFirst).mockReset().mockResolvedValue(true);
   });
 
   it('loads and renders vendor pricing rows', async () => {
@@ -174,7 +175,7 @@ describe('LLMVendorsPage', () => {
     await user.click(screen.getByLabelText('Delete openai gpt-4o'));
 
     await waitFor(() => {
-      expect(confirmMock).toHaveBeenCalled();
+      expect(askFirst).toHaveBeenCalled();
       expect(mockDeleteVendor).toHaveBeenCalledWith('vendor-1');
       expect(mockAddToast).toHaveBeenCalledWith('LLM vendor deleted', 'success');
     });

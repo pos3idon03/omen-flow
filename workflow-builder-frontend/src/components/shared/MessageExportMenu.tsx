@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Download, FileText, Globe, FileType, Presentation, Loader2 } from 'lucide-react';
 import { exportMessage, type ExportFormat } from '../../api/export';
 import { useUIStore } from '../../stores/uiStore';
+import Pop from './Pop';
 
 interface MessageExportMenuProps {
   markdown: string;
@@ -51,8 +52,9 @@ export default function MessageExportMenu({ markdown }: MessageExportMenuProps) 
     <div ref={menuRef} className="relative inline-block">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1 text-[10px] text-spotify-lightgray hover:text-spotify-white transition-colors"
+        className="flex items-center gap-1 text-xs text-ink-subtle hover:text-ink transition-colors"
         title="Export message"
       >
         <Download size={11} />
@@ -60,20 +62,20 @@ export default function MessageExportMenu({ markdown }: MessageExportMenuProps) 
       </button>
 
       {open && (
-        <div className="absolute bottom-full left-0 mb-1 bg-spotify-darkgray border border-spotify-gray rounded-md shadow-lg z-50 py-1 min-w-[120px]">
+        <Pop className="menu absolute bottom-full left-0 mb-1 origin-bottom-left min-w-[160px]">
           {FORMAT_OPTIONS.map(({ format, label, icon: Icon }) => (
             <button
               key={format}
               type="button"
               onClick={() => handleExport(format)}
               disabled={!!loading}
-              className="flex items-center gap-2 w-full px-3 py-1.5 text-[11px] text-spotify-silver hover:bg-spotify-gray/50 hover:text-spotify-white transition-colors disabled:opacity-50"
+              className="menu-item"
             >
-              {loading === format ? <Loader2 size={11} className="animate-spin" /> : <Icon size={11} />}
+              {loading === format ? <Loader2 size={16} className="animate-spin" /> : <Icon size={16} />}
               {label}
             </button>
           ))}
-        </div>
+        </Pop>
       )}
     </div>
   );

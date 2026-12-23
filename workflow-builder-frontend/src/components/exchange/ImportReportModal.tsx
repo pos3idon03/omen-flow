@@ -17,7 +17,7 @@ export default function ImportReportModal({ open, onClose, report }: Props) {
   return (
     <Modal open={open} onClose={onClose} title="Import Complete" size="wide">
       <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-2 text-spotify-green">
+        <div className="flex items-center gap-2 text-accent-ink">
           <CheckCircle size={20} />
           <span className="font-medium">
             {totalCreated} {totalCreated === 1 ? 'entity' : 'entities'} imported
@@ -26,17 +26,17 @@ export default function ImportReportModal({ open, onClose, report }: Props) {
 
         {report.workflows.length > 0 && (
           <div>
-            <h3 className="text-sm font-semibold text-spotify-white mb-2">
+            <h3 className="text-sm font-semibold text-ink mb-2">
               Workflows ({report.workflows.length})
             </h3>
             <div className="space-y-1">
               {report.workflows.map((wf) => (
                 <div
                   key={wf.new_id}
-                  className="text-xs text-spotify-silver flex justify-between items-center bg-spotify-gray/30 rounded px-3 py-1.5"
+                  className="text-xs text-ink-muted flex justify-between items-center bg-surface-sunken/60 rounded px-3 py-1.5"
                 >
-                  <span className="text-spotify-white">{wf.name}</span>
-                  <span className="text-spotify-lightgray font-mono text-[10px]">
+                  <span className="text-ink">{wf.name}</span>
+                  <span className="text-ink-subtle font-mono text-xs">
                     {wf.new_id.slice(0, 8)}
                   </span>
                 </div>
@@ -47,17 +47,17 @@ export default function ImportReportModal({ open, onClose, report }: Props) {
 
         {report.agents.length > 0 && (
           <div>
-            <h3 className="text-sm font-semibold text-spotify-white mb-2">
+            <h3 className="text-sm font-semibold text-ink mb-2">
               Agents ({report.agents.length})
             </h3>
             <div className="space-y-1">
               {report.agents.map((ag) => (
                 <div
                   key={ag.new_id}
-                  className="text-xs text-spotify-silver flex justify-between items-center bg-spotify-gray/30 rounded px-3 py-1.5"
+                  className="text-xs text-ink-muted flex justify-between items-center bg-surface-sunken/60 rounded px-3 py-1.5"
                 >
-                  <span className="text-spotify-white">{ag.name}</span>
-                  <span className="text-spotify-lightgray font-mono text-[10px]">
+                  <span className="text-ink">{ag.name}</span>
+                  <span className="text-ink-subtle font-mono text-xs">
                     {ag.new_id.slice(0, 8)}
                   </span>
                 </div>
@@ -68,7 +68,7 @@ export default function ImportReportModal({ open, onClose, report }: Props) {
 
         {report.warnings.length > 0 && (
           <div>
-            <h3 className="text-sm font-semibold text-amber-400 mb-2 flex items-center gap-1.5">
+            <h3 className="text-sm font-semibold text-warning mb-2 flex items-center gap-1.5">
               <AlertTriangle size={14} />
               Warnings ({report.warnings.length})
             </h3>
@@ -76,11 +76,11 @@ export default function ImportReportModal({ open, onClose, report }: Props) {
               {report.warnings.map((w, i) => (
                 <div
                   key={i}
-                  className="text-xs bg-amber-500/10 border border-amber-500/20 rounded px-3 py-1.5"
+                  className="text-xs bg-warning-soft border border-warning/40 rounded px-3 py-1.5"
                 >
-                  <span className="text-amber-300 font-medium">{w.entity_name}</span>
-                  <span className="text-spotify-silver"> &middot; {w.field}</span>
-                  <p className="text-spotify-silver mt-0.5">{w.message}</p>
+                  <span className="text-warning font-medium">{w.entity_name}</span>
+                  <span className="text-ink-muted"> &middot; {w.field}</span>
+                  <p className="text-ink-muted mt-0.5">{w.message}</p>
                 </div>
               ))}
             </div>

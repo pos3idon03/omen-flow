@@ -30,24 +30,24 @@ export default function ForgotPasswordPage() {
       title="Reset Password"
       subtitle="We'll send you a link to reset your password."
     >
-      <h1 className="text-2xl font-semibold text-spotify-white mb-1">Forgot Password</h1>
+      <h1 className="text-2xl font-semibold text-ink mb-1">Forgot Password</h1>
 
       {submitted ? (
         <>
-          <p className="text-sm text-spotify-silver mb-6">
+          <p className="text-sm text-ink-muted mb-6">
             If an account exists for <strong>{email}</strong>, a reset link has been sent.
             Check your inbox.
           </p>
           <Link
             to="/signin"
-            className="inline-block w-full text-center py-2 rounded bg-spotify-green text-white font-medium hover:opacity-90"
+            className="btn btn-primary btn-lg w-full"
           >
             Back to Sign In
           </Link>
         </>
       ) : (
         <>
-          <p className="text-sm text-spotify-silver mb-6">
+          <p className="text-sm text-ink-muted mb-6">
             Enter your email address and we'll send you a password reset link.
           </p>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -59,14 +59,14 @@ export default function ForgotPasswordPage() {
               autoComplete="email"
               required
             />
-            {error && <p className="text-sm text-spotify-red">{error}</p>}
+            {error && <p className="text-sm text-danger">{error}</p>}
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? 'Sending…' : 'Send Reset Link'}
             </Button>
           </form>
-          <p className="mt-6 text-center text-sm text-spotify-silver">
+          <p className="mt-6 text-center text-sm text-ink-muted">
             Remember your password?{' '}
-            <Link to="/signin" className="text-spotify-green hover:underline">
+            <Link to="/signin" className="text-accent-ink hover:underline">
               Sign in
             </Link>
           </p>

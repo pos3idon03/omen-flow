@@ -125,15 +125,15 @@ export default function AddSkillModal({ open, onClose, onAdded }: AddSkillModalP
 
         {way === 'upload' && (
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="skill-file" className="text-sm text-spotify-silver font-medium">Skill file</label>
+            <label htmlFor="skill-file" className="text-sm text-ink-muted font-medium">Skill file</label>
             <input
               id="skill-file"
               type="file"
               accept=".zip,.skill,.md"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              className="text-sm text-spotify-silver"
+              className="text-sm text-ink-muted"
             />
-            <p className="text-xs text-spotify-lightgray">
+            <p className="text-xs text-ink-subtle">
               A .zip or .skill holding a folder with a SKILL.md, or a SKILL.md alone. Up to 5 MB.
             </p>
           </div>
@@ -148,7 +148,7 @@ export default function AddSkillModal({ open, onClose, onAdded }: AddSkillModalP
               value={url}
               onChange={(e) => setUrl(e.target.value)}
             />
-            <p className="text-xs text-spotify-lightgray">The folder that holds the SKILL.md, in a public repository.</p>
+            <p className="text-xs text-ink-subtle">The folder that holds the SKILL.md, in a public repository.</p>
           </div>
         )}
 
@@ -164,17 +164,17 @@ export default function AddSkillModal({ open, onClose, onAdded }: AddSkillModalP
                 value={request}
                 onChange={(e) => setRequest(e.target.value)}
               />
-              <p className="text-xs text-spotify-lightgray">The system model writes a first version. You review it before it is saved.</p>
+              <p className="text-xs text-ink-subtle">The system model writes a first version. You review it before it is saved.</p>
             </div>
             {tools.length > 0 && (
               <fieldset className="space-y-1.5">
-                <legend className="text-sm text-spotify-silver font-medium">Tools the agent will have (optional)</legend>
+                <legend className="text-sm text-ink-muted font-medium">Tools the agent will have (optional)</legend>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 max-h-40 overflow-y-auto">
                   {tools.map((t) => (
-                    <label key={t.id} className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+                    <label key={t.id} className="flex items-center gap-2 text-sm text-ink-muted cursor-pointer">
                       <input
                         type="checkbox"
-                        className="accent-spotify-green"
+                        className="accent-accent"
                         checked={toolIds.includes(t.id)}
                         disabled={!toolIds.includes(t.id) && toolIds.length >= 20}
                         onChange={() => setToolIds((ids) => ids.includes(t.id) ? ids.filter((i) => i !== t.id) : [...ids, t.id])}
@@ -191,21 +191,21 @@ export default function AddSkillModal({ open, onClose, onAdded }: AddSkillModalP
         {way === 'editor' && (
           <div className="space-y-4">
             {isDraft && (
-              <p className="text-xs text-spotify-green">A draft of the model. Read it and change what is wrong, then save.</p>
+              <p className="text-xs text-accent-ink">A draft of the model. Read it and change what is wrong, then save.</p>
             )}
             <div className="space-y-1.5">
               <Input id="skill-name" label="Name" placeholder="web-research" value={name} onChange={(e) => setName(e.target.value)} />
-              <p className="text-xs text-spotify-lightgray">{NAME_RULE}</p>
+              <p className="text-xs text-ink-subtle">{NAME_RULE}</p>
             </div>
             <div className="space-y-1.5">
               <TextArea id="skill-description" label="Description" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
-              <p className="text-xs text-spotify-lightgray">{DESCRIPTION_RULE}</p>
+              <p className="text-xs text-ink-subtle">{DESCRIPTION_RULE}</p>
             </div>
             <TextArea id="skill-body" label="Instructions" rows={10} placeholder="# Steps" value={body} onChange={(e) => setBody(e.target.value)} />
           </div>
         )}
 
-        {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
 
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="secondary" onClick={close}>Cancel</Button>

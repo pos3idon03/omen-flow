@@ -125,12 +125,12 @@ export default function DeepAgentChat() {
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 low:py-0.5 border-b border-spotify-gray">
+      <div className="flex items-center justify-between px-4 py-3 low:py-0.5 border-b border-line">
         <div className="flex items-center gap-2">
-          <Bot size={18} className="text-spotify-green" />
-          <span className="text-sm font-medium text-spotify-white">Complex tasks</span>
+          <Bot size={18} className="text-accent-ink" />
+          <span className="text-sm font-medium text-ink">Complex tasks</span>
           {planStatus !== 'idle' && (
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-spotify-gray text-spotify-silver">
+            <span className="text-xs px-2 py-0.5 rounded-full bg-surface-sunken text-ink-muted">
               {planStatus === 'planning' && 'Planning...'}
               {planStatus === 'awaiting_approval' && 'Awaiting approval'}
               {planStatus === 'awaiting_clarification' && 'Needs clarification'}
@@ -147,10 +147,10 @@ export default function DeepAgentChat() {
         <button
           type="button"
           onClick={reset}
-          className="flex min-h-[44px] md:min-h-0 items-center gap-1.5 px-3 py-1.5 rounded-lg
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green
-            text-xs text-spotify-silver hover:text-spotify-white
-            hover:bg-spotify-gray/30 transition-colors"
+          className="flex min-h-[44px] md:min-h-0 items-center gap-1.5 px-3 py-1.5 rounded-md
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-focus
+            text-xs text-ink-muted hover:text-ink
+            hover:bg-surface-sunken/60 transition-colors"
         >
           <RotateCcw size={12} aria-hidden />
           New
@@ -176,8 +176,8 @@ export default function DeepAgentChat() {
         )}
 
         {now && (
-          <div role="status" className="flex items-center gap-2 text-spotify-silver text-sm">
-            <Loader2 size={16} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none text-spotify-green" />
+          <div role="status" className="flex items-center gap-2 text-ink-muted text-sm">
+            <Loader2 size={16} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none text-accent-ink" />
             {now}
           </div>
         )}
@@ -193,13 +193,13 @@ export default function DeepAgentChat() {
         {waiting && <StepWaits waiting={waiting} stopping={stopping} onStop={handleStop} onLeave={() => leaveWaiting()} />}
 
         {planStatus === 'left' && (
-          <p role="status" className="text-sm text-spotify-silver">
+          <p role="status" className="text-sm text-ink-muted">
             You left this plan. It goes on by itself after the answer. Open it again to see the rest.
           </p>
         )}
 
         {planStatus === 'unknown' && (
-          <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-spotify-silver">
+          <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-ink-muted">
             <p>It is not known whether this plan is still at work or has ended.</p>
             <Button size="sm" variant="secondary" onClick={() => conversationId && void loadConversation(conversationId)}>
               Check again
@@ -208,16 +208,16 @@ export default function DeepAgentChat() {
         )}
 
         {notice.text && (
-          <p role={notice.failed ? 'alert' : 'status'} className={`text-sm ${notice.failed ? 'text-spotify-red' : 'text-spotify-silver'}`}>
+          <p role={notice.failed ? 'alert' : 'status'} className={`text-sm ${notice.failed ? 'text-danger' : 'text-ink-muted'}`}>
             {notice.text}
           </p>
         )}
 
         {/* Error display */}
         {error && (
-          <div role="alert" className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20">
-            <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" aria-hidden />
-            <p className="text-xs text-red-400">{error}</p>
+          <div role="alert" className="flex items-start gap-2 p-3 rounded-lg bg-danger-soft border border-danger/40">
+            <AlertCircle size={16} className="text-danger shrink-0 mt-0.5" aria-hidden />
+            <p className="text-xs text-danger">{error}</p>
           </div>
         )}
         {error && planStatus === 'error' && conversationId && messages.length === 0 && (
@@ -229,7 +229,7 @@ export default function DeepAgentChat() {
 
       {/* Input for follow-up after completion or error */}
       {showInput && (
-        <div className="px-4 pb-4 pt-2 low:pb-2 border-t border-spotify-gray">
+        <div className="px-4 pb-4 pt-2 low:pb-2 border-t border-line">
           <DeepAgentInput followUp />
         </div>
       )}
@@ -255,9 +255,9 @@ function Questions({ message, onAnswer, disabled }: Pick<MessageBubbleProps, 'me
   return (
     <ul className="space-y-1.5">
       {questions.map((q, i) => (
-        <li key={i} className="text-sm text-spotify-white flex items-start gap-2">
-          <span className="shrink-0 w-5 h-5 rounded-full bg-amber-500/20
-            flex items-center justify-center text-[10px] text-amber-400 font-medium mt-0.5">
+        <li key={i} className="text-sm text-ink flex items-start gap-2">
+          <span className="shrink-0 w-5 h-5 rounded-full bg-warning-soft
+            flex items-center justify-center text-xs text-warning font-medium mt-0.5">
             {i + 1}
           </span>
           <span className="min-w-0 break-words">{q.question}</span>
@@ -282,9 +282,9 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
   if (message.messageType === 'plan' && message.plan) {
     return (
       <div className="flex items-start gap-3">
-        <div className="shrink-0 w-7 h-7 rounded-full bg-spotify-green/20
+        <div className="shrink-0 w-7 h-7 rounded-full bg-accent-soft
           flex items-center justify-center">
-          <Bot size={14} className="text-spotify-green" />
+          <Bot size={14} className="text-accent-ink" />
         </div>
         <div className="min-w-0 flex-1">
           <PlanCard plan={message.plan} isNewest={isNewestPlan} number={planNumber} />
@@ -296,12 +296,12 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
   if (message.messageType === 'clarification') {
     return (
       <div className="flex items-start gap-3">
-        <div className="shrink-0 w-7 h-7 rounded-full bg-amber-500/20
+        <div className="shrink-0 w-7 h-7 rounded-full bg-warning-soft
           flex items-center justify-center">
-          <Bot size={14} className="text-amber-400" />
+          <Bot size={14} className="text-warning" />
         </div>
-        <div className={`min-w-0 ${width} rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20`}>
-          <p className="text-sm text-spotify-silver mb-2 break-words">{safeString(message.content)}</p>
+        <div className={`min-w-0 ${width} rounded-lg px-4 py-3 bg-warning-soft border border-warning/40`}>
+          <p className="text-sm text-ink-muted mb-2 break-words">{safeString(message.content)}</p>
           <Questions message={message} onAnswer={onAnswer} disabled={disabled} />
         </div>
       </div>
@@ -311,17 +311,17 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
   if (message.messageType === 'step_clarification') {
     return (
       <div className="flex items-start gap-3">
-        <div className="shrink-0 w-7 h-7 rounded-full bg-amber-500/20
+        <div className="shrink-0 w-7 h-7 rounded-full bg-warning-soft
           flex items-center justify-center">
-          <HelpCircle size={14} className="text-amber-400" />
+          <HelpCircle size={14} className="text-warning" />
         </div>
-        <div className={`min-w-0 ${width} rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20`}>
+        <div className={`min-w-0 ${width} rounded-lg px-4 py-3 bg-warning-soft border border-warning/40`}>
           {message.metadata?.step != null && (
-            <div className="text-[10px] text-amber-400 mb-1.5 font-medium">
+            <div className="text-xs text-warning mb-1.5 font-medium">
               Step {String(message.metadata.step)} — {String(message.metadata.agent_name || 'Agent')} needs more information
             </div>
           )}
-          <p className="text-sm text-spotify-silver mb-2 break-words">{safeString(message.content)}</p>
+          <p className="text-sm text-ink-muted mb-2 break-words">{safeString(message.content)}</p>
           <Questions message={message} onAnswer={onAnswer} disabled={disabled} />
           <StepFiles message={message} />
         </div>
@@ -333,8 +333,8 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
     const { count, total } = stepsOf(message);
     const allDone = count != null && total != null && count >= total;
     return (
-      <div className="flex items-start gap-2 py-1.5 px-3 rounded-lg bg-spotify-gray/30 text-xs text-spotify-silver">
-        <div className={`shrink-0 w-2 h-2 mt-1 rounded-full ${allDone ? 'bg-spotify-green' : 'bg-amber-400'}`} />
+      <div className="flex items-start gap-2 py-1.5 px-3 rounded-lg bg-surface-sunken/60 text-xs text-ink-muted">
+        <div className={`shrink-0 w-2 h-2 mt-1 rounded-full ${allDone ? 'bg-success' : 'bg-warning'}`} />
         {planNumber > 0 && <span className="shrink-0 font-medium">Plan {planNumber}:</span>}
         <MarkdownContent text={safeString(message.content)} className="min-w-0 flex-1 break-words text-sm" />
       </div>
@@ -349,35 +349,35 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
     <div className={`flex items-start gap-3 ${isUser ? 'flex-row-reverse' : ''}`}>
       <div className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center ${
         isUser
-          ? 'bg-spotify-green/30'
+          ? 'bg-accent-soft'
           : isSystem
-            ? 'bg-red-500/20'
-            : 'bg-spotify-green/20'
+            ? 'bg-danger-soft'
+            : 'bg-accent-soft'
       }`}>
         {isUser ? (
-          <User size={14} className="text-spotify-green" />
+          <User size={14} className="text-accent-ink" />
         ) : isSystem ? (
-          <AlertCircle size={14} className="text-red-400" />
+          <AlertCircle size={14} className="text-danger" />
         ) : (
-          <Bot size={14} className="text-spotify-green" />
+          <Bot size={14} className="text-accent-ink" />
         )}
       </div>
-      <div role={message.metadata?.type === 'plan_error' ? 'alert' : undefined} className={`min-w-0 max-w-[85%] rounded-xl px-3 py-2 ${
+      <div role={message.metadata?.type === 'plan_error' ? 'alert' : undefined} className={`min-w-0 max-w-[85%] rounded-lg px-3 py-2 ${
         isUser
-          ? 'bg-spotify-green/20 text-spotify-white'
+          ? 'bg-accent-soft text-ink'
           : isSystem
-            ? 'bg-red-500/10 text-red-300'
-            : 'bg-spotify-gray/50 text-spotify-silver'
+            ? 'bg-danger-soft text-danger'
+            : 'bg-surface-sunken text-ink-muted'
       }`}>
         {message.messageType === 'step_result' && message.metadata?.step != null && (
-          <div className="text-[10px] mb-1 font-medium flex items-center gap-1.5">
+          <div className="text-xs mb-1 font-medium flex items-center gap-1.5">
             {message.metadata.error === true ? (
-              <span className="text-spotify-red">Step {String(message.metadata.step)} failed</span>
+              <span className="text-danger">Step {String(message.metadata.step)} failed</span>
             ) : (
-              <span className="text-spotify-green">Step {String(message.metadata.step)} result</span>
+              <span className="text-accent-ink">Step {String(message.metadata.step)} result</span>
             )}
             {message.metadata?.went_idle === true && (
-              <span className="text-amber-400">(partial — stopped, no progress)</span>
+              <span className="text-warning">(partial — stopped, no progress)</span>
             )}
           </div>
         )}
@@ -391,20 +391,20 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
         )}
         {message.messageType === 'step_result' && <StepFiles message={message} />}
         {hasRawOutput && (
-          <div className="mt-2 border-t border-spotify-gray/30 pt-1.5">
+          <div className="mt-2 border-t border-line pt-1.5">
             <button
               type="button"
               aria-expanded={showRawOutput}
               onClick={() => setShowRawOutput(!showRawOutput)}
-              className="flex min-h-[44px] md:min-h-0 items-center rounded
-                focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green gap-1 text-[11px] text-spotify-lightgray
-                hover:text-spotify-silver transition-colors"
+              className="flex min-h-[44px] md:min-h-0 items-center rounded-md
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-focus gap-1 text-xs text-ink-subtle
+                hover:text-ink-muted transition-colors"
             >
               {showRawOutput ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
               {showRawOutput ? 'Hide' : 'Show'} full output
             </button>
             {showRawOutput && (
-              <div className="mt-1.5 p-2 rounded-lg bg-spotify-black/40 max-h-[400px] overflow-y-auto text-xs text-spotify-lightgray">
+              <div className="mt-1.5 p-2 rounded-lg bg-canvas max-h-[400px] overflow-y-auto text-xs text-ink-subtle">
                 <MarkdownContent text={safeString(message.rawOutput)} />
               </div>
             )}

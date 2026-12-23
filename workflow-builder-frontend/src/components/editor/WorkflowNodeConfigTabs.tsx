@@ -238,13 +238,13 @@ export default function WorkflowNodeConfigTabs({
   return (
     <>
       <div className="flex flex-col h-full">
-        <div className="flex flex-wrap gap-2 border-b border-spotify-gray pb-3 mb-4 shrink-0">
+        <div className="flex flex-wrap gap-2 border-b border-line pb-3 mb-4 shrink-0">
           {tabs.map((t) => (
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors
-                ${tab === t.key ? 'bg-spotify-green text-white' : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white'}`}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors
+                ${tab === t.key ? 'bg-accent-soft text-accent-ink' : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'}`}
             >
               {t.label}
             </button>
@@ -270,16 +270,16 @@ export default function WorkflowNodeConfigTabs({
           {tab === 'llm' && hasLLM && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <p className="text-sm text-spotify-silver">LLM Configuration</p>
+                <p className="text-sm text-ink-muted">LLM Configuration</p>
                 <Button size="sm" variant="secondary" onClick={() => setLlmModalOpen(true)}>
                   <Cpu size={12} /> {hasModel(config.llm_config as InlineLLMConfig | undefined) ? 'Change' : 'Select'}
                 </Button>
               </div>
-              <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
+              <div className="bg-surface-sunken rounded-lg p-3 text-sm text-ink-muted">
                 <ModelSummary config={config.llm_config as InlineLLMConfig | undefined} />
               </div>
               {nodeType === 'human' && (
-                <p className="text-xs text-spotify-silver">This model only lays out what the reviewer reads. It decides nothing.</p>
+                <p className="text-xs text-ink-muted">This model only lays out what the reviewer reads. It decides nothing.</p>
               )}
             </div>
           )}
@@ -292,8 +292,8 @@ export default function WorkflowNodeConfigTabs({
               <div className="space-y-4">
                 <div className="space-y-3">
                   <div className="flex items-center gap-2">
-                    <BookOpen size={14} className="text-spotify-silver" />
-                    <p className="text-sm text-spotify-silver">Select from Prompt Library</p>
+                    <BookOpen size={14} className="text-ink-muted" />
+                    <p className="text-sm text-ink-muted">Select from Prompt Library</p>
                   </div>
                   <select
                     value={String(config.prompt_id ?? '')}
@@ -321,7 +321,7 @@ export default function WorkflowNodeConfigTabs({
                         setSaveToLibrary(false);
                       }
                     }}
-                    className="w-full bg-spotify-darkgray border border-spotify-gray rounded-md px-3 py-2 text-sm text-spotify-white focus:outline-none focus:border-spotify-green"
+                    className="w-full bg-surface border border-line-strong rounded-md px-3 py-2 text-sm text-ink focus:outline-none focus:border-focus"
                   >
                     <option value="">-- None (custom prompt) --</option>
                     {libraryPrompts.map((p) => (
@@ -331,9 +331,9 @@ export default function WorkflowNodeConfigTabs({
                 </div>
 
                 {linkedId ? (
-                  <div className="flex items-center gap-2 p-2 rounded-lg bg-spotify-green/10 border border-spotify-green/20">
-                    <BookOpen size={13} className="text-spotify-green shrink-0" />
-                    <p className="text-[11px] text-spotify-green">
+                  <div className="flex items-center gap-2 p-2 rounded-lg bg-accent-soft border border-accent/40">
+                    <BookOpen size={13} className="text-accent-ink shrink-0" />
+                    <p className="text-xs text-accent-ink">
                       Linked to library prompt: <strong>{libraryPrompts.find((p) => p.id === linkedId)?.name ?? linkedId}</strong>
                     </p>
                   </div>
@@ -344,9 +344,9 @@ export default function WorkflowNodeConfigTabs({
                         type="checkbox"
                         checked={saveToLibrary}
                         onChange={(e) => setSaveToLibrary(e.target.checked)}
-                        className="accent-spotify-green"
+                        className="accent-accent"
                       />
-                      <span className="text-xs text-spotify-silver">Save to Prompt Library on save</span>
+                      <span className="text-xs text-ink-muted">Save to Prompt Library on save</span>
                     </label>
                     {saveToLibrary && (
                       <Input
@@ -359,7 +359,7 @@ export default function WorkflowNodeConfigTabs({
                   </div>
                 )}
 
-                <p className="text-sm text-spotify-silver">Prompt Configuration</p>
+                <p className="text-sm text-ink-muted">Prompt Configuration</p>
 
                 <TextArea
                   label="Role"
@@ -397,11 +397,11 @@ export default function WorkflowNodeConfigTabs({
           {tab === 'skills' && hasSkills && (
             <div className="space-y-4">
               <div className="flex items-center gap-2 mb-2">
-                <Wrench size={14} className="text-spotify-silver" />
-                <p className="text-sm text-spotify-silver">Select tools for this agent</p>
+                <Wrench size={14} className="text-ink-muted" />
+                <p className="text-sm text-ink-muted">Select tools for this agent</p>
               </div>
               {tools.length === 0 ? (
-                <p className="text-sm text-spotify-lightgray">No tools registered. Create tools in the Tools page.</p>
+                <p className="text-sm text-ink-subtle">No tools registered. Create tools in the Tools page.</p>
               ) : (
                 <div className="space-y-1">
                   {groupedSkills.map((section) => {
@@ -411,10 +411,10 @@ export default function WorkflowNodeConfigTabs({
                     const sectionActive = section.tools.filter((t) => isToolAuthorized(t)).length;
                     const sectionEnabled = section.tools.filter((t) => enabledSkills.includes(t.id)).length;
                     return (
-                      <div key={section.key} className="rounded-lg overflow-hidden border border-spotify-gray/30">
+                      <div key={section.key} className="rounded-lg overflow-hidden border border-line">
                         <button
                           type="button"
-                          className="w-full flex items-center gap-2 py-2.5 px-4 bg-spotify-gray/60 hover:bg-spotify-gray/70 transition-colors select-none"
+                          className="w-full flex items-center gap-2 py-2.5 px-4 bg-surface-sunken hover:bg-surface-sunken transition-colors select-none"
                           onClick={() => toggleSkillSection(section.key)}
                           aria-expanded={!isCollapsed}
                           data-testid={`skill-section-header-${section.key}`}
@@ -423,18 +423,18 @@ export default function WorkflowNodeConfigTabs({
                             className="transition-transform duration-200 inline-flex"
                             style={{ transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
                           >
-                            <ChevronDown size={16} className="text-spotify-silver" />
+                            <ChevronDown size={16} className="text-ink-muted" />
                           </span>
-                          <span className="text-spotify-white font-semibold text-sm">{section.label}</span>
-                          <span className="text-xs text-spotify-lightgray ml-1">
+                          <span className="text-ink font-semibold text-sm">{section.label}</span>
+                          <span className="text-xs text-ink-subtle ml-1">
                             {sectionTotal} {sectionTotal === 1 ? 'tool' : 'tools'}
                           </span>
                           <span className="ml-auto flex items-center gap-2 text-xs font-semibold">
-                            <span className={sectionActive > 0 ? 'text-purple-400' : 'text-spotify-lightgray'}>
+                            <span className={sectionActive > 0 ? 'text-accent-ink' : 'text-ink-subtle'}>
                               Active: {sectionActive}/{sectionTotal}
                             </span>
-                            <span className="text-spotify-lightgray">|</span>
-                            <span className={sectionEnabled > 0 ? 'text-spotify-green' : 'text-spotify-lightgray'}>
+                            <span className="text-ink-subtle">|</span>
+                            <span className={sectionEnabled > 0 ? 'text-success' : 'text-ink-subtle'}>
                               Enabled: {sectionEnabled}/{sectionTotal}
                             </span>
                           </span>
@@ -449,7 +449,7 @@ export default function WorkflowNodeConfigTabs({
                               const hasGuard = approvalConfigs[tool.id]?.enabled;
 
                               return (
-                                <div key={tool.id} className="border-t border-spotify-gray/20 hover:bg-spotify-gray/20 transition-colors">
+                                <div key={tool.id} className="border-t border-line hover:bg-surface-sunken/60 transition-colors">
                                   <label className="flex items-center gap-3 px-4 py-2 cursor-pointer">
                                     <input
                                       type="checkbox"
@@ -473,19 +473,19 @@ export default function WorkflowNodeConfigTabs({
                                           updateConfig('skills', next);
                                         }
                                       }}
-                                      className="accent-spotify-green"
+                                      className="accent-accent"
                                     />
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center gap-2">
                                         <BrandIcon name={tool.source_tool || tool.name} size={14} className="shrink-0 opacity-80" />
-                                        <p className="text-sm text-spotify-white">{tool.name}</p>
+                                        <p className="text-sm text-ink">{tool.name}</p>
                                         {hasGuard && (
-                                          <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                                          <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-warning-soft text-warning border border-warning/40">
                                             Guard
                                           </span>
                                         )}
                                       </div>
-                                      <p className="text-[10px] text-spotify-lightgray truncate">{tool.description}</p>
+                                      <p className="text-xs text-ink-subtle truncate">{tool.description}</p>
                                     </div>
                                     {checked && (
                                       <GuardButton
@@ -533,8 +533,8 @@ export default function WorkflowNodeConfigTabs({
             return (
               <div className="space-y-4">
                 <div className="flex items-center gap-2 mb-2">
-                  <Database size={14} className="text-spotify-silver" />
-                  <p className="text-sm text-spotify-silver">Connect a Knowledge Graph to this agent</p>
+                  <Database size={14} className="text-ink-muted" />
+                  <p className="text-sm text-ink-muted">Connect a Knowledge Graph to this agent</p>
                 </div>
                 <Select
                   label="Knowledge Graph Store"
@@ -554,7 +554,7 @@ export default function WorkflowNodeConfigTabs({
                   ]}
                 />
                 {ragStores.length === 0 && (
-                  <p className="text-xs text-spotify-lightgray">
+                  <p className="text-xs text-ink-subtle">
                     No knowledge graphs available. Create one in the Knowledge Graphs page.
                   </p>
                 )}
@@ -572,18 +572,18 @@ export default function WorkflowNodeConfigTabs({
                         type="checkbox"
                         checked={useGraph}
                         onChange={(e) => updateRag({ use_graph: e.target.checked })}
-                        className="accent-spotify-green"
+                        className="accent-accent"
                       />
-                      <span className="text-sm text-spotify-silver">Use Graph Traversal</span>
+                      <span className="text-sm text-ink-muted">Use Graph Traversal</span>
                     </label>
                     <label className="flex items-center gap-3 p-2">
                       <input
                         type="checkbox"
                         checked={useVector}
                         onChange={(e) => updateRag({ use_vector: e.target.checked })}
-                        className="accent-spotify-green"
+                        className="accent-accent"
                       />
-                      <span className="text-sm text-spotify-silver">Use Vector Similarity</span>
+                      <span className="text-sm text-ink-muted">Use Vector Similarity</span>
                     </label>
                   </>
                 )}
@@ -595,25 +595,25 @@ export default function WorkflowNodeConfigTabs({
           {tab === 'templates' && hasTemplates && (
             <div className="space-y-4">
               <div className="flex items-center gap-2 mb-2">
-                <FileSpreadsheet size={14} className="text-spotify-silver" />
-                <p className="text-sm text-spotify-silver">Select document templates for this agent</p>
+                <FileSpreadsheet size={14} className="text-ink-muted" />
+                <p className="text-sm text-ink-muted">Select document templates for this agent</p>
               </div>
               {docTemplates.length === 0 ? (
-                <p className="text-sm text-spotify-lightgray">No templates available. Upload templates in the Settings page.</p>
+                <p className="text-sm text-ink-subtle">No templates available. Upload templates in the Settings page.</p>
               ) : (
                 <div className="space-y-2">
                   {docTemplates.map((tmpl) => {
                     const templateIds = (config.template_ids as string[]) || [];
                     const checked = templateIds.includes(tmpl.id);
                     const catColors: Record<string, string> = {
-                      presentation: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
-                      newsletter: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
-                      spreadsheet: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-                      report: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-                      other: 'bg-gray-500/15 text-spotify-lightgray border-gray-500/30',
+                      presentation: 'bg-info-soft text-info border-info/40',
+                      newsletter: 'bg-accent-soft text-accent-ink border-accent/40',
+                      spreadsheet: 'bg-success-soft text-success border-success/40',
+                      report: 'bg-warning-soft text-warning border-warning/40',
+                      other: 'bg-surface-sunken text-ink-subtle border-line',
                     };
                     return (
-                      <div key={tmpl.id} className="rounded-lg border border-transparent hover:border-spotify-gray/40">
+                      <div key={tmpl.id} className="rounded-lg border border-transparent hover:border-line">
                         <label className="flex items-center gap-3 p-2 cursor-pointer">
                           <input
                             type="checkbox"
@@ -624,18 +624,18 @@ export default function WorkflowNodeConfigTabs({
                                 : [...templateIds, tmpl.id];
                               updateConfig('template_ids', next);
                             }}
-                            className="accent-spotify-green"
+                            className="accent-accent"
                           />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2">
-                              <p className="text-sm text-spotify-white">{tmpl.name}</p>
-                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium border ${catColors[tmpl.category] || catColors.other}`}>
+                              <p className="text-sm text-ink">{tmpl.name}</p>
+                              <span className={`px-1.5 py-0.5 rounded text-xs font-medium border ${catColors[tmpl.category] || catColors.other}`}>
                                 {tmpl.category}
                               </span>
-                              <span className="text-[10px] text-spotify-lightgray uppercase">.{tmpl.file_type}</span>
+                              <span className="text-xs text-ink-subtle uppercase">.{tmpl.file_type}</span>
                             </div>
                             {tmpl.description && (
-                              <p className="text-[10px] text-spotify-lightgray truncate">{tmpl.description}</p>
+                              <p className="text-xs text-ink-subtle truncate">{tmpl.description}</p>
                             )}
                           </div>
                         </label>
@@ -685,7 +685,7 @@ export default function WorkflowNodeConfigTabs({
                         { value: 'deep_agent', label: 'Deep Agent (Planning + Subagents)' },
                       ]}
                     />
-                    <p className="text-[10px] text-spotify-lightgray mt-1">
+                    <p className="text-xs text-ink-subtle mt-1">
                       {String(config.execution_mode || 'solo') === 'plan_execute'
                         ? 'Agent creates a step-by-step plan first, then executes each step with tools.'
                         : String(config.execution_mode || 'solo') === 'crew'
@@ -732,32 +732,32 @@ export default function WorkflowNodeConfigTabs({
                     return (
                       <div className="space-y-4">
                         <div className="flex items-center justify-between">
-                          <label className="text-xs font-medium text-spotify-white flex items-center gap-1.5">
+                          <label className="text-xs font-medium text-ink flex items-center gap-1.5">
                             <Users size={13} />
                             Team Members ({crewMembers.length})
                           </label>
                           <button
                             type="button"
                             onClick={addMember}
-                            className="flex items-center gap-1 px-2 py-1 text-[11px] rounded bg-spotify-green/15 text-spotify-green hover:bg-spotify-green/25 transition-colors"
+                            className="flex items-center gap-1 px-2 py-1 text-xs rounded-md bg-accent-soft text-accent-ink hover:bg-accent-soft transition-colors"
                           >
                             <Plus size={12} /> Add Member
                           </button>
                         </div>
                         {crewMembers.length === 0 && (
-                          <p className="text-[11px] text-spotify-lightgray italic">No team members yet. Add at least one member to use crew mode.</p>
+                          <p className="text-xs text-ink-subtle italic">No team members yet. Add at least one member to use crew mode.</p>
                         )}
                         {crewMembers.map((member, idx) => {
                           const memberToolIds = new Set(member.tools || []);
                           const availableTools = tools.filter((t) => agentSkills.includes(t.id));
                           return (
-                            <div key={member._uid ?? `member-${idx}`} className="p-3 rounded-lg border border-spotify-gray/40 bg-spotify-gray/20 space-y-2">
+                            <div key={member._uid ?? `member-${idx}`} className="p-3 rounded-lg border border-line bg-surface-sunken/60 space-y-2">
                               <div className="flex items-center justify-between">
-                                <span className="text-[11px] font-medium text-spotify-silver">Member {idx + 1}</span>
+                                <span className="text-xs font-medium text-ink-muted">Member {idx + 1}</span>
                                 <button
                                   type="button"
                                   onClick={() => removeMember(idx)}
-                                  className="p-1 rounded text-spotify-silver hover:text-red-400 transition-colors"
+                                  className="p-1 rounded-md text-ink-muted hover:text-danger transition-colors"
                                   title="Remove member"
                                 >
                                   <Trash2 size={13} />
@@ -767,7 +767,7 @@ export default function WorkflowNodeConfigTabs({
                               <TextArea label="Role" placeholder="Describe this member's expertise and responsibilities..." value={member.role} onChange={(e) => updateMember(idx, { role: e.target.value })} rows={2} />
                               {availableTools.length > 0 && (
                                 <div>
-                                  <label className="text-[11px] font-medium text-spotify-silver mb-1 block">Tool Subset</label>
+                                  <label className="text-xs font-medium text-ink-muted mb-1 block">Tool Subset</label>
                                   <div className="flex flex-wrap gap-1.5">
                                     {availableTools.map((tool) => {
                                       const selected = memberToolIds.has(tool.id);
@@ -781,10 +781,10 @@ export default function WorkflowNodeConfigTabs({
                                               : [...(member.tools || []), tool.id];
                                             updateMember(idx, { tools: nextTools });
                                           }}
-                                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] border transition-colors ${
+                                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs border transition-colors ${
                                             selected
-                                              ? 'bg-spotify-green/20 text-spotify-green border-spotify-green/40'
-                                              : 'bg-spotify-gray/30 text-spotify-silver border-spotify-gray/40 hover:border-spotify-silver/40'
+                                              ? 'bg-accent-soft text-accent-ink border-accent/40'
+                                              : 'bg-surface-sunken/60 text-ink-muted border-line hover:border-ink-subtle'
                                           }`}
                                         >
                                           <BrandIcon name={tool.source_tool || tool.name} size={10} className="shrink-0 opacity-80" />
@@ -793,7 +793,7 @@ export default function WorkflowNodeConfigTabs({
                                       );
                                     })}
                                   </div>
-                                  <p className="text-[9px] text-spotify-lightgray mt-1">
+                                  <p className="text-xs text-ink-subtle mt-1">
                                     {memberToolIds.size === 0
                                       ? 'No tools selected — member will have access to all agent tools.'
                                       : `${memberToolIds.size} tool(s) selected`}
@@ -844,29 +844,29 @@ export default function WorkflowNodeConfigTabs({
                     return (
                       <div className="space-y-4">
                         <div className="flex items-center justify-between">
-                          <label className="text-xs font-medium text-spotify-white flex items-center gap-1.5">
+                          <label className="text-xs font-medium text-ink flex items-center gap-1.5">
                             <Users size={13} />
                             Perspectives ({perspectives.length})
                           </label>
                           <button
                             type="button"
                             onClick={addPerspective}
-                            className="flex items-center gap-1 px-2 py-1 text-[11px] rounded bg-spotify-green/15 text-spotify-green hover:bg-spotify-green/25 transition-colors"
+                            className="flex items-center gap-1 px-2 py-1 text-xs rounded-md bg-accent-soft text-accent-ink hover:bg-accent-soft transition-colors"
                           >
                             <Plus size={12} /> Add Perspective
                           </button>
                         </div>
                         {perspectives.length === 0 && (
-                          <p className="text-[11px] text-spotify-lightgray italic">No perspectives yet. Add at least two perspectives to use debate mode.</p>
+                          <p className="text-xs text-ink-subtle italic">No perspectives yet. Add at least two perspectives to use debate mode.</p>
                         )}
                         {perspectives.map((perspective, idx) => (
-                          <div key={perspective._uid ?? `perspective-${idx}`} className="p-3 rounded-lg border border-spotify-gray/40 bg-spotify-gray/20 space-y-2">
+                          <div key={perspective._uid ?? `perspective-${idx}`} className="p-3 rounded-lg border border-line bg-surface-sunken/60 space-y-2">
                             <div className="flex items-center justify-between">
-                              <span className="text-[11px] font-medium text-spotify-silver">Perspective {idx + 1}</span>
+                              <span className="text-xs font-medium text-ink-muted">Perspective {idx + 1}</span>
                               <button
                                 type="button"
                                 onClick={() => removePerspective(idx)}
-                                className="p-1 rounded text-spotify-silver hover:text-red-400 transition-colors"
+                                className="p-1 rounded-md text-ink-muted hover:text-danger transition-colors"
                                 title="Remove perspective"
                               >
                                 <Trash2 size={13} />
@@ -907,58 +907,58 @@ export default function WorkflowNodeConfigTabs({
                     };
                     return (
                       <div className="space-y-3">
-                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
+                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={deepCfg.enable_subagents !== false}
                             onChange={(e) => updateDeepConfig({ enable_subagents: e.target.checked })}
-                            className="accent-spotify-green"
+                            className="accent-accent"
                           />
                           <div>
-                            <span className="text-sm font-medium text-spotify-white">Enable Subagents</span>
-                            <p className="text-[10px] text-spotify-lightgray mt-0.5">
+                            <span className="text-sm font-medium text-ink">Enable Subagents</span>
+                            <p className="text-xs text-ink-subtle mt-0.5">
                               Allow delegation of focused subtasks to isolated subagents.
                             </p>
                           </div>
                         </label>
-                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
+                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={deepCfg.enable_filesystem !== false}
                             onChange={(e) => updateDeepConfig({ enable_filesystem: e.target.checked })}
-                            className="accent-spotify-green"
+                            className="accent-accent"
                           />
                           <div>
-                            <span className="text-sm font-medium text-spotify-white">Enable Filesystem Tools</span>
-                            <p className="text-[10px] text-spotify-lightgray mt-0.5">
+                            <span className="text-sm font-medium text-ink">Enable Filesystem Tools</span>
+                            <p className="text-xs text-ink-subtle mt-0.5">
                               Let the deep agent use virtual file operations for context management.
                             </p>
                           </div>
                         </label>
-                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
+                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={deepCfg.enable_memory !== false}
                             onChange={(e) => updateDeepConfig({ enable_memory: e.target.checked })}
-                            className="accent-spotify-green"
+                            className="accent-accent"
                           />
                           <div>
-                            <span className="text-sm font-medium text-spotify-white">Enable Memory</span>
-                            <p className="text-[10px] text-spotify-lightgray mt-0.5">
+                            <span className="text-sm font-medium text-ink">Enable Memory</span>
+                            <p className="text-xs text-ink-subtle mt-0.5">
                               Inject cross-run memories into the agent&apos;s virtual filesystem for learning from past runs.
                             </p>
                           </div>
                         </label>
-                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
+                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={deepCfg.enable_skills === true}
                             onChange={(e) => updateDeepConfig({ enable_skills: e.target.checked })}
-                            className="accent-spotify-green"
+                            className="accent-accent"
                           />
                           <div>
-                            <span className="text-sm font-medium text-spotify-white">Progressive Skill Loading</span>
-                            <p className="text-[10px] text-spotify-lightgray mt-0.5">
+                            <span className="text-sm font-medium text-ink">Progressive Skill Loading</span>
+                            <p className="text-xs text-ink-subtle mt-0.5">
                               Load tool instructions on-demand as SDK skills instead of injecting all into the system prompt.
                             </p>
                           </div>
@@ -1011,20 +1011,20 @@ export default function WorkflowNodeConfigTabs({
                   {isFieldVisible(currentMode, 'max_llm_retries') && (
                     <div>
                       <Input label="Max LLM Retries" type="number" placeholder="3" value={String(config.max_llm_retries ?? 3)} onChange={(e) => updateConfig('max_llm_retries', Math.max(1, parseInt(e.target.value) || 3))} />
-                      <p className="text-xs text-spotify-silver mt-1">How often the agent tries to go on when the model's tool calls cannot be read. The first try asks the model three times.</p>
+                      <p className="text-xs text-ink-muted mt-1">How often the agent tries to go on when the model's tool calls cannot be read. The first try asks the model three times.</p>
                     </div>
                   )}
                   {isFieldVisible(currentMode, 'parallel_tool_calls') && (
-                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
+                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={config.parallel_tool_calls !== false}
                         onChange={(e) => updateConfig('parallel_tool_calls', e.target.checked)}
-                        className="accent-spotify-green"
+                        className="accent-accent"
                       />
                       <div>
-                        <span className="text-sm font-medium text-spotify-white">Parallel Tool Calls</span>
-                        <p className="text-[10px] text-spotify-lightgray mt-0.5">
+                        <span className="text-sm font-medium text-ink">Parallel Tool Calls</span>
+                        <p className="text-xs text-ink-subtle mt-0.5">
                           Execute multiple tool calls from a single LLM response in parallel. Disable for tools with ordering dependencies.
                         </p>
                       </div>
@@ -1041,13 +1041,13 @@ export default function WorkflowNodeConfigTabs({
                           ...Object.entries(STRATEGY_LABELS).map(([k, v]) => ({ value: k, label: v })),
                         ]}
                       />
-                      <p className="text-[10px] text-spotify-lightgray mt-1">
+                      <p className="text-xs text-ink-subtle mt-1">
                         Appends a reasoning instruction to the system prompt, guiding how the LLM approaches the task.
                       </p>
                     </div>
                   )}
                   {isFieldVisible(currentMode, 'pdf_ocr_mode') && (
-                    <div className="pt-3 border-t border-spotify-gray/40">
+                    <div className="pt-3 border-t border-line">
                       <Select
                         label="PDF Processing"
                         value={String(config.pdf_ocr_mode || 'paddleocr')}
@@ -1060,7 +1060,7 @@ export default function WorkflowNodeConfigTabs({
                           { value: 'llm_ocr', label: 'LLM Vision' },
                         ]}
                       />
-                      <p className="text-[10px] text-spotify-lightgray mt-1">
+                      <p className="text-xs text-ink-subtle mt-1">
                         {String(config.pdf_ocr_mode || 'paddleocr') === 'paddleocr'
                           ? 'PaddleOCR reads the visual layout of the PDF. Best for invoices, scanned documents, and complex layouts.'
                           : String(config.pdf_ocr_mode) === 'auto'
@@ -1078,7 +1078,7 @@ export default function WorkflowNodeConfigTabs({
               {nodeType === 'router' && (
                 <div className="space-y-4">
                   {!connectedIds && (
-                    <p className="text-sm text-spotify-white">
+                    <p className="text-sm text-ink">
                       Add this step and draw its arrows first. Then open it again and choose where each answer goes.
                     </p>
                   )}
@@ -1095,11 +1095,11 @@ export default function WorkflowNodeConfigTabs({
               )}
               {nodeType === 'human' && (
                 <div className="space-y-3">
-                  <p className="text-sm text-spotify-silver">
+                  <p className="text-sm text-ink-muted">
                     The run waits here. The reviewer sees what the steps before produced and reads your question from the
                     General tab. Someone with the role below answers in the app or in Slack; without a role, any builder can.
                   </p>
-                  <p className="text-sm text-spotify-silver">
+                  <p className="text-sm text-ink-muted">
                     The Approved and Rejected arrows on the canvas decide what follows, and a comment on a rejection goes
                     along to the next step. Without an arrow for an answer, the run ends there.
                   </p>
@@ -1123,14 +1123,14 @@ export default function WorkflowNodeConfigTabs({
               {nodeType === 'trigger' && (
                 <div className="space-y-3">
                   <div>
-                    <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Trigger Service</p>
-                    <span className="inline-flex items-center gap-2 text-sm text-amber-400 font-medium bg-amber-500/10 px-3 py-1 rounded-full">
+                    <p className="text-xs text-ink-subtle mb-1">Trigger Service</p>
+                    <span className="inline-flex items-center gap-2 text-sm text-warning font-medium bg-warning-soft px-3 py-1 rounded-full">
                       {String(config.trigger_service || 'chat').charAt(0).toUpperCase() + String(config.trigger_service || 'chat').slice(1)}
                     </span>
                   </div>
-                  <p className="text-xs text-spotify-lightgray">
+                  <p className="text-xs text-ink-subtle">
                     This node marks the workflow as accepting{' '}
-                    <strong className="text-spotify-silver">
+                    <strong className="text-ink-muted">
                       {String(config.trigger_service || 'chat')}
                     </strong>{' '}
                     triggers. Set up the bots under Channels in the sidebar.
@@ -1144,7 +1144,7 @@ export default function WorkflowNodeConfigTabs({
         <div className="shrink-0 max-h-24 overflow-y-auto pt-2 empty:hidden"><SaveError text={saveError} /></div>
 
         {/* Save footer */}
-        <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4 shrink-0">
+        <div className="flex justify-end gap-3 pt-4 border-t border-line mt-4 shrink-0">
           {onCancel && (
             <Button variant="secondary" onClick={onCancel}>Cancel</Button>
           )}

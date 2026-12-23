@@ -58,11 +58,11 @@ describe('SettingsSidebar', () => {
     expect(screen.queryByText('Settings')).not.toBeInTheDocument();
   });
 
-  it('still renders four clickable buttons when collapsed', () => {
+  it('still renders five clickable buttons when collapsed', () => {
     renderSidebar({ collapsed: true });
     const navButtons = screen.getAllByRole('button');
-    // 4 nav items + 1 toggle button = 5
-    expect(navButtons.length).toBe(5);
+    // 5 nav items + 1 toggle button = 6
+    expect(navButtons.length).toBe(6);
   });
 
   it('calls onToggleCollapse when toggle button is clicked', () => {
@@ -80,24 +80,25 @@ describe('SettingsSidebar', () => {
   it('highlights the active section', () => {
     renderSidebar({ activeSection: 'password' });
     const passwordButton = screen.getByText('Change Password').closest('button');
-    expect(passwordButton?.className).toContain('bg-spotify-gray');
-    expect(passwordButton?.className).toContain('text-spotify-white');
+    expect(passwordButton?.className).toContain('bg-accent-soft');
+    expect(passwordButton?.className).toContain('text-ink');
   });
 
   it('does not highlight inactive sections', () => {
     renderSidebar({ activeSection: 'password' });
     const profileButton = screen.getByText('Profile').closest('button');
-    expect(profileButton?.className).toContain('text-spotify-silver');
-    expect(profileButton?.className).not.toContain('bg-spotify-gray text-spotify-white');
+    expect(profileButton?.className).toContain('text-ink-muted');
+    expect(profileButton?.className).not.toContain('bg-accent-soft');
   });
 
   it('shows tooltip titles on nav items when collapsed', () => {
     renderSidebar({ collapsed: true });
     const buttons = screen.getAllByRole('button');
     const navButtons = buttons.filter((btn) => btn.getAttribute('title'));
-    expect(navButtons).toHaveLength(4);
+    expect(navButtons).toHaveLength(5);
     expect(navButtons.map((b) => b.getAttribute('title'))).toEqual([
       'Profile',
+      'Appearance',
       'Connected Accounts',
       'Change Password',
       'Two-Factor Auth',

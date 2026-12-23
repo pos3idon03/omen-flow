@@ -61,21 +61,21 @@ export default function SummaryCards({ summary, loading }: Props) {
       {cards.map((c) => (
         <div
           key={c.key}
-          className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-4 min-w-0 flex flex-col gap-2"
+          className="bg-surface border border-line rounded-lg p-4 min-w-0 flex flex-col gap-2"
         >
-          <div className="flex items-center gap-2 text-spotify-lightgray text-xs uppercase tracking-wider">
+          <div className="flex items-center gap-2 text-ink-subtle text-xs">
             <c.icon size={14} />
             <span>{c.label}</span>
           </div>
           {loading ? (
-            <span className="text-xl font-bold text-spotify-white/30 animate-pulse">-</span>
+            <span className="text-xl font-semibold text-ink animate-pulse">-</span>
           ) : (
             <>
-              <span className="text-xl font-bold text-spotify-white break-words">
+              <span className="text-xl font-semibold text-ink break-words">
                 {summary ? c.format(summary) : '-'}
               </span>
               {'subtitle' in c && c.subtitle && summary && c.subtitle(summary) && (
-                <span className="text-[10px] text-spotify-lightgray">
+                <span className="text-xs text-ink-subtle">
                   {c.subtitle(summary)}
                 </span>
               )}

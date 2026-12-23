@@ -17,11 +17,11 @@ interface Props {
 }
 
 const NODE_TYPE_COLORS: Record<string, string> = {
-  agent: '#34d399',
-  supervisor: '#a78bfa',
-  human: '#38bdf8',
+  agent: 'rgb(var(--node-agent))',
+  supervisor: 'rgb(var(--accent))',
+  human: 'rgb(var(--node-human))',
 };
-const DEFAULT_COLOR = '#9ca3af';
+const DEFAULT_COLOR = 'rgb(var(--ink-subtle))';
 
 function colorForNodeType(nodeType: string): string {
   return NODE_TYPE_COLORS[nodeType] || DEFAULT_COLOR;
@@ -45,18 +45,18 @@ function CustomTooltip({ active, payload, label }: any) {
   const item = payload[0]?.payload as AgentUsage | undefined;
   if (!item) return null;
   return (
-    <div className="bg-[#282828] border border-[#404040] rounded-lg p-3 text-xs">
-      <p className="text-white font-medium mb-1">{label}</p>
+    <div className="tip !p-3 text-xs">
+      <p className="text-ink font-medium mb-1">{label}</p>
       {item.node_type && (
-        <p className="text-[#b3b3b3] capitalize">Type: {item.node_type}</p>
+        <p className="text-ink-muted capitalize">Type: {item.node_type}</p>
       )}
-      <p className="text-[#b3b3b3]">Tokens: {formatTokens(item.total_tokens)}</p>
-      <p className="text-[#b3b3b3]">Runs: {item.run_count}</p>
+      <p className="text-ink-muted">Tokens: {formatTokens(item.total_tokens)}</p>
+      <p className="text-ink-muted">Runs: {item.run_count}</p>
       {item.total_cost > 0 && (
         <>
-          <p className="text-[#b3b3b3]">Cost: {formatCost(item.total_cost)}</p>
-          <p className="text-[#b3b3b3] pl-2">Prompt: {formatCost(item.prompt_tokens_cost)}</p>
-          <p className="text-[#b3b3b3] pl-2">Completion: {formatCost(item.completion_tokens_cost)}</p>
+          <p className="text-ink-muted">Cost: {formatCost(item.total_cost)}</p>
+          <p className="text-ink-muted pl-2">Prompt: {formatCost(item.prompt_tokens_cost)}</p>
+          <p className="text-ink-muted pl-2">Completion: {formatCost(item.completion_tokens_cost)}</p>
         </>
       )}
     </div>
@@ -72,7 +72,7 @@ function Legend({ types }: { types: string[] }) {
             className="inline-block w-3 h-3 rounded-sm"
             style={{ backgroundColor: colorForNodeType(t) }}
           />
-          <span className="text-[11px] text-spotify-silver capitalize">{t}</span>
+          <span className="text-xs text-ink-muted capitalize">{t}</span>
         </div>
       ))}
     </div>
@@ -84,12 +84,12 @@ export default function TopAgentsChart({ data, loading }: Props) {
 
   if (loading) {
     return (
-      <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6 flex-1">
-        <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider mb-4">
+      <div className="bg-surface border border-line rounded-lg p-6 flex-1">
+        <h3 className="text-sm font-semibold text-ink mb-4">
           Top 10 Agents
         </h3>
         <div className="flex items-center justify-center py-16">
-          <Loader2 className="animate-spin text-spotify-green" size={24} />
+          <Loader2 className="animate-spin text-accent-ink" size={24} />
         </div>
       </div>
     );
@@ -97,38 +97,38 @@ export default function TopAgentsChart({ data, loading }: Props) {
 
   if (data.length === 0) {
     return (
-      <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6 flex-1">
-        <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider mb-4">
+      <div className="bg-surface border border-line rounded-lg p-6 flex-1">
+        <h3 className="text-sm font-semibold text-ink mb-4">
           Top 10 Agents
         </h3>
-        <p className="text-spotify-silver text-sm text-center py-8">No data retrieved</p>
+        <p className="text-ink-muted text-sm text-center py-8">No data retrieved</p>
       </div>
     );
   }
 
   return (
-    <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6 flex-1">
-      <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider mb-4">
+    <div className="bg-surface border border-line rounded-lg p-6 flex-1">
+      <h3 className="text-sm font-semibold text-ink mb-4">
         Top 10 Agents
       </h3>
       {nodeTypes.length > 0 && <Legend types={nodeTypes} />}
       <ResponsiveContainer width="100%" height={Math.max(200, data.length * 50)}>
         <BarChart data={data} layout="vertical" margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#333" horizontal={false} />
+          <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--line))" horizontal={false} />
           <XAxis
             type="number"
             tickFormatter={formatTokens}
-            tick={{ fill: '#a7a7a7', fontSize: 11 }}
-            stroke="#333"
+            tick={{ fill: 'rgb(var(--ink-subtle))', fontSize: 11 }}
+            stroke="rgb(var(--line))"
           />
           <YAxis
             type="category"
             dataKey="agent_name"
             width={150}
-            tick={{ fill: '#a7a7a7', fontSize: 11 }}
-            stroke="#333"
+            tick={{ fill: 'rgb(var(--ink-subtle))', fontSize: 11 }}
+            stroke="rgb(var(--line))"
           />
-          <Tooltip content={<CustomTooltip />} />
+          <Tooltip cursor={{ fill: 'rgb(var(--surface-sunken))' }} content={<CustomTooltip />} />
           <Bar dataKey="total_tokens" radius={[0, 4, 4, 0]}>
             {data.map((item, idx) => (
               <Cell key={idx} fill={colorForNodeType(item.node_type)} />

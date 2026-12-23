@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
+import Pop from '../shared/Pop';
+import { ThemeButton } from '../shared/ThemeToggle';
 import ChannelsSidebar from '../channels/ChannelsSidebar';
 import { useMediaQuery, MOBILE_QUERY } from '../../hooks/useMediaQuery';
 
@@ -71,10 +73,10 @@ const sidebarEntries: SidebarEntry[] = [
 
 const allCategoryLabels = sidebarEntries.filter(isCategory).map((c) => c.label);
 
-const LINK_BASE = 'flex items-center gap-3 px-4 py-2 mx-2 rounded-md transition-colors text-sm font-semibold';
-const CHILD_LINK_BASE = 'flex items-center gap-3 pl-[46px] pr-4 py-2 mx-2 rounded-md transition-colors text-sm font-semibold';
-const LINK_ACTIVE = 'bg-spotify-gray text-spotify-white';
-const LINK_INACTIVE = 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50';
+const LINK_BASE = 'flex items-center gap-3 px-4 py-2 mx-2 rounded-md transition-colors text-sm font-medium';
+const CHILD_LINK_BASE = 'flex items-center gap-3 pl-[46px] pr-4 py-2 mx-2 rounded-md transition-colors text-sm font-medium';
+const LINK_ACTIVE = 'bg-accent-soft text-ink [&>svg]:text-accent-ink';
+const LINK_INACTIVE = 'text-ink-muted hover:text-ink hover:bg-surface-sunken';
 
 function NavItemLink({ item, sidebarOpen }: { item: NavItem; sidebarOpen: boolean }) {
   return (
@@ -130,7 +132,7 @@ function CollapsedGroup({ category, hasActiveChild }: { category: NavCategory; h
         onClick={(e) => (at && e.detail === 0 ? close() : open())}
         aria-expanded={!!at}
         className={`flex items-center justify-center w-full py-2.5 mx-0 px-0 transition-colors ${
-          hasActiveChild ? 'text-spotify-white' : 'text-spotify-silver hover:text-spotify-white'
+          hasActiveChild ? 'text-ink' : 'text-ink-muted hover:text-ink'
         }`}
         title={category.label}
       >
@@ -138,8 +140,8 @@ function CollapsedGroup({ category, hasActiveChild }: { category: NavCategory; h
       </button>
       {at && (
         <div className="fixed z-50 pl-2" style={at}>
-          <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg shadow-lg py-2 min-w-[180px]">
-            <span className="block px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
+          <Pop className="menu min-w-[180px] origin-top-left">
+            <span className="block px-2.5 py-1.5 text-xs font-semibold text-ink-subtle">
               {category.label}
             </span>
             {category.items.map((item) => (
@@ -148,18 +150,14 @@ function CollapsedGroup({ category, hasActiveChild }: { category: NavCategory; h
                 to={item.to}
                 onClick={close}
                 className={({ isActive }) =>
-                  `flex items-center gap-2 px-3 py-2 text-sm transition-colors ${
-                    isActive
-                      ? 'text-spotify-white bg-spotify-gray'
-                      : 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50'
-                  }`
+                  `menu-item ${isActive ? LINK_ACTIVE : ''}`
                 }
               >
                 <item.icon size={16} className="shrink-0" />
                 <span>{item.label}</span>
               </NavLink>
             ))}
-          </div>
+          </Pop>
         </div>
       )}
     </div>
@@ -181,7 +179,7 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
         aria-expanded={expanded}
         className={`${LINK_BASE} w-[calc(100%-1rem)] text-left ${
           hasActiveChild
-            ? 'text-spotify-white'
+            ? 'text-ink'
             : LINK_INACTIVE
         }`}
       >
@@ -189,7 +187,7 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
         <span className="flex-1 truncate">{category.label}</span>
         <ChevronDown
           size={14}
-          className={`shrink-0 text-spotify-lightgray transition-transform duration-200 ${
+          className={`shrink-0 text-ink-subtle transition-transform duration-200 ${
             expanded ? '' : '-rotate-90'
           }`}
         />
@@ -256,16 +254,16 @@ export default function Sidebar() {
   return (
     <aside
       id="app-sidebar"
-      className={`h-dvh bg-spotify-black flex flex-col border-r border-spotify-gray shrink-0 transition-all duration-200
-        max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-72 max-md:max-w-[85vw] max-md:shadow-2xl
+      className={`h-dvh bg-surface flex flex-col border-r border-line shrink-0 transition-all duration-200
+        max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-72 max-md:max-w-[85vw] max-md:shadow-modal
         ${mobileNavOpen ? 'max-md:translate-x-0' : 'max-md:-translate-x-full max-md:invisible'}
         ${open ? 'md:w-64' : 'md:w-16'}`}
     >
-      <div className="flex items-center gap-3 px-4 h-16 border-b border-spotify-gray">
+      <div className="flex items-center gap-3 px-4 h-16 border-b border-line">
         {open && (
           <Link
             to="/observability"
-            className="font-display font-bold text-lg tracking-wider whitespace-nowrap text-spotify-white hover:text-spotify-green transition-colors"
+            className="font-semibold text-lg whitespace-nowrap text-ink hover:text-accent-ink transition-colors"
           >
             OMEN AWB
           </Link>
@@ -274,7 +272,7 @@ export default function Sidebar() {
           type="button"
           onClick={toggle}
           aria-label={isMobile ? 'Close the menu' : open ? 'Collapse the sidebar' : 'Expand the sidebar'}
-          className="ml-auto p-1 -m-1 text-spotify-silver hover:text-spotify-white transition-colors"
+          className="ml-auto p-1 -m-1 text-ink-muted hover:text-ink transition-colors"
         >
           {isMobile ? <X size={20} /> : open ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
         </button>
@@ -298,14 +296,14 @@ export default function Sidebar() {
         <ChannelsSidebar collapsed={!open} />
       </nav>
 
-      <div className="px-4 py-4 border-t border-spotify-gray space-y-2">
+      <div className="px-4 py-4 border-t border-line space-y-2">
         {user && (
           <div className={`flex items-center gap-2 ${open ? '' : 'justify-center'}`} title={user.email}>
-            <div className="w-7 h-7 rounded-full bg-spotify-gray flex items-center justify-center shrink-0">
-              <User size={14} className="text-spotify-silver" />
+            <div className="w-7 h-7 rounded-full bg-surface-sunken flex items-center justify-center shrink-0">
+              <User size={14} className="text-ink-muted" />
             </div>
             {open && (
-              <span className="text-xs font-medium text-spotify-silver truncate">
+              <span className="text-xs font-medium text-ink-muted truncate">
                 {user.username}
               </span>
             )}
@@ -315,14 +313,17 @@ export default function Sidebar() {
           type="button"
           onClick={handleLogout}
           title={open ? undefined : 'Sign out'}
-          className={`flex items-center gap-2 w-full rounded-md px-2 py-2 text-sm text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors ${
+          className={`flex items-center gap-2 w-full rounded-md px-2 py-2 text-sm text-ink-muted hover:text-ink hover:bg-surface-sunken transition-colors ${
             open ? '' : 'justify-center'
           }`}
         >
           <LogOut size={18} />
           {open && <span>Sign out</span>}
         </button>
-        {open && <p className="text-xs text-spotify-lightgray">v1.0.0</p>}
+        <div className={`flex items-center ${open ? 'justify-between px-2' : 'justify-center'}`}>
+          {open && <p className="text-xs text-ink-subtle">v1.0.0</p>}
+          <ThemeButton />
+        </div>
       </div>
     </aside>
   );

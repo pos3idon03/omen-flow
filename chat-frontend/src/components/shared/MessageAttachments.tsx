@@ -36,7 +36,7 @@ function AttachmentChip({ att }: { att: Attachment }) {
     setRefreshing(false);
   };
 
-  const look = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border';
+  const look = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border';
   const content = (
     <>
       <Icon size={10} className="shrink-0" aria-hidden />
@@ -44,7 +44,7 @@ function AttachmentChip({ att }: { att: Attachment }) {
     </>
   );
 
-  if (!isStored) return <span className={`${look} bg-black/15 border-white/15`}>{content}</span>;
+  if (!isStored) return <span className={`${look} bg-canvas border-line`}>{content}</span>;
 
   return (
     <button
@@ -53,7 +53,7 @@ function AttachmentChip({ att }: { att: Attachment }) {
       aria-disabled={refreshing}
       aria-label={`Download ${att.original_name}`}
       title={`Download ${att.original_name}`}
-      className={`${look} bg-spotify-green/15 border-spotify-green/30 hover:bg-spotify-green/25 transition-colors [@media(pointer:coarse)]:min-h-11 focus:outline-none focus-visible:ring-2 focus-visible:ring-current`}
+      className={`${look} bg-accent-soft border-accent/40 hover:bg-accent-soft transition-colors [@media(pointer:coarse)]:min-h-11 focus:outline-none focus-visible:ring-2 focus-visible:ring-current`}
     >
       {content}
       {refreshing
@@ -69,7 +69,7 @@ export default function MessageAttachments({ attachments }: MessageAttachmentsPr
   return (
     <div className="mb-1.5">
       {attachments.length > 1 && (
-        <p className="text-[10px] opacity-70 mb-1">
+        <p className="text-xs opacity-70 mb-1">
           <Paperclip size={9} className="inline mr-0.5 -mt-px" />
           {attachments.length} files attached
         </p>

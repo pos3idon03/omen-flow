@@ -127,27 +127,27 @@ describe('SummaryCard', () => {
   it('applies success styling when status is "success"', () => {
     const { container } = render(<SummaryCard label="Faith" value="90%" status="success" />);
     const wrapper = container.firstElementChild!;
-    expect(wrapper.className).toContain('bg-eval-success-bg');
-    expect(wrapper.className).toContain('border-green-200');
+    expect(wrapper.className).toContain('bg-success-soft');
+    expect(wrapper.className).toContain('border-success/40');
   });
 
   it('applies error styling when status is "error"', () => {
     const { container } = render(<SummaryCard label="Faith" value="0.0%" status="error" />);
     const wrapper = container.firstElementChild!;
-    expect(wrapper.className).toContain('bg-eval-error-bg');
-    expect(wrapper.className).toContain('border-red-200');
+    expect(wrapper.className).toContain('bg-danger-soft');
+    expect(wrapper.className).toContain('border-danger/40');
   });
 
   it('applies warning styling when status is "warning"', () => {
     const { container } = render(<SummaryCard label="Latency" value="17.7s" status="warning" />);
     const wrapper = container.firstElementChild!;
-    expect(wrapper.className).toContain('border-orange-200');
+    expect(wrapper.className).toContain('border-warning/40');
   });
 
   it('applies neutral styling by default', () => {
     const { container } = render(<SummaryCard label="MRR" value="0.500" />);
     const wrapper = container.firstElementChild!;
-    expect(wrapper.className).toContain('bg-spotify-gray/30');
+    expect(wrapper.className).toContain('bg-surface-sunken/60');
     expect(wrapper.className).toContain('border-transparent');
   });
 
@@ -196,7 +196,7 @@ describe('PipelineResult', () => {
     const { container } = render(<PipelineResult label="GraphRAG" data={data} />);
     const pre = container.querySelector('pre');
     expect(pre).toBeInTheDocument();
-    expect(pre!.className).toContain('bg-gray-900');
+    expect(pre!.className).toContain('bg-canvas');
     const code = pre!.querySelector('code');
     expect(code).toBeInTheDocument();
     expect(code!.className).toContain('font-mono');
@@ -214,14 +214,14 @@ describe('PipelineResult', () => {
     const data = makePipelineData({ faithfulness: 0.9 });
     const { container } = render(<PipelineResult label="GraphRAG" data={data} />);
     const answerP = container.querySelector('p.text-sm');
-    expect(answerP!.className).toContain('bg-eval-success-bg');
+    expect(answerP!.className).toContain('bg-success-soft');
   });
 
   it('applies default background when faithfulness is low', () => {
     const data = makePipelineData({ faithfulness: 0.1 });
     const { container } = render(<PipelineResult label="GraphRAG" data={data} />);
     const answerP = container.querySelector('p.text-sm');
-    expect(answerP!.className).toContain('bg-spotify-black/30');
+    expect(answerP!.className).toContain('bg-canvas');
   });
 });
 
@@ -242,7 +242,7 @@ function makeComparisonItem(overrides: Partial<EvaluationResultItem> = {}): Eval
 describe('ComparisonCard', () => {
   it('renders the question header with correct zone background', () => {
     const { container } = render(<ComparisonCard item={makeComparisonItem()} index={0} />);
-    const header = container.querySelector('.bg-eval-zone');
+    const header = container.querySelector('.bg-surface-sunken');
     expect(header).toBeInTheDocument();
     expect(header!.textContent).toContain('Q1: What is the meaning of life?');
   });
@@ -253,23 +253,22 @@ describe('ComparisonCard', () => {
     expect(screen.getByText('The meaning of life is 42.')).toBeInTheDocument();
   });
 
-  it('renders ground truth box with eval-ground background', () => {
+  it('renders ground truth box on the ground of the page', () => {
     const { container } = render(<ComparisonCard item={makeComparisonItem()} index={0} />);
-    const gtBox = container.querySelector('.bg-eval-ground');
+    const gtBox = [...container.querySelectorAll('.bg-canvas')].find((box) => box.textContent?.includes('The meaning of life is 42.'));
     expect(gtBox).toBeInTheDocument();
   });
 
   it('does not render ground truth box when expected_answer is empty', () => {
     const item = makeComparisonItem({ expected_answer: '' });
-    const { container } = render(<ComparisonCard item={item} index={0} />);
-    expect(container.querySelector('.bg-eval-ground')).not.toBeInTheDocument();
+    render(<ComparisonCard item={item} index={0} />);
     expect(screen.queryByText('Reference Answer')).not.toBeInTheDocument();
   });
 
   it('renders distinct tinted columns for GraphRAG and VectorRAG', () => {
     const { container } = render(<ComparisonCard item={makeComparisonItem()} index={0} />);
-    expect(container.querySelector('.bg-eval-graph-tint')).toBeInTheDocument();
-    expect(container.querySelector('.bg-eval-vector-tint')).toBeInTheDocument();
+    expect(container.querySelector('.bg-info-soft')).toBeInTheDocument();
+    expect(container.querySelector('.bg-warning-soft')).toBeInTheDocument();
   });
 
   it('renders both pipeline labels', () => {
@@ -331,11 +330,10 @@ describe('EvaluationTab UI changes', () => {
     expect(screen.getByText('Run Evaluation')).toBeInTheDocument();
   });
 
-  it('renders synthetic label with black text color', async () => {
+  it('renders synthetic label in the colour of the theme', async () => {
     await renderAndWait();
     const badge = screen.getByText('synthetic');
-    expect(badge.className).toContain('text-black');
-    expect(badge.className).not.toContain('text-purple-300');
+    expect(badge.className).toContain('text-accent-ink');
   });
 
   it('uses textarea elements for question and answer fields', async () => {

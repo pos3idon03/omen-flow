@@ -92,14 +92,14 @@ export default function ConnectedAccounts() {
   if (!bots) {
     return error ? (
       <div className="space-y-3">
-        <p role="alert" className="text-sm text-spotify-red">{error}</p>
+        <p role="alert" className="text-sm text-danger">{error}</p>
         <Button variant="secondary" className="min-h-[44px]" onClick={() => { setError(''); void load(); }}>
           Try again
         </Button>
       </div>
     ) : (
-      <p role="status" className="flex items-center gap-2 py-8 text-sm text-spotify-silver">
-        <Loader2 size={18} className="animate-spin text-spotify-green" aria-hidden /> Loading your bots...
+      <p role="status" className="flex items-center gap-2 py-8 text-sm text-ink-muted">
+        <Loader2 size={18} className="animate-spin text-accent-ink" aria-hidden /> Loading your bots...
       </p>
     );
   }
@@ -108,7 +108,7 @@ export default function ConnectedAccounts() {
     <div className="space-y-4">
       {error && (
         <div className="flex flex-wrap items-center gap-3">
-          <p role="alert" className="text-sm text-spotify-red">This list may be out of date: {error}</p>
+          <p role="alert" className="text-sm text-danger">This list may be out of date: {error}</p>
           <Button variant="secondary" size="sm" onClick={() => void load()}>Try again</Button>
         </div>
       )}

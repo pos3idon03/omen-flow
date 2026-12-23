@@ -30,30 +30,30 @@ export default function ImportPreviewModal({
   return (
     <Modal open={open} onClose={onClose} title="Import Preview" size="wide">
       <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-2 text-spotify-silver text-sm">
+        <div className="flex items-center gap-2 text-ink-muted text-sm">
           <FileJson size={16} />
           <span>
             Schema v{bundle.schema_version}
             {bundle.source_instance && (
-              <> &middot; from <span className="text-spotify-white">{bundle.source_instance}</span></>
+              <> &middot; from <span className="text-ink">{bundle.source_instance}</span></>
             )}
           </span>
         </div>
 
         {wfCount > 0 && (
           <div>
-            <h3 className="text-sm font-semibold text-spotify-white mb-2 flex items-center gap-1.5">
-              <GitBranch size={14} className="text-spotify-green" />
+            <h3 className="text-sm font-semibold text-ink mb-2 flex items-center gap-1.5">
+              <GitBranch size={14} className="text-accent-ink" />
               Workflows ({wfCount})
             </h3>
             <div className="space-y-1 max-h-40 overflow-y-auto">
               {bundle.workflows.map((wf) => (
                 <div
                   key={wf.id}
-                  className="text-xs bg-spotify-gray/30 rounded px-3 py-1.5 flex justify-between"
+                  className="text-xs bg-surface-sunken/60 rounded px-3 py-1.5 flex justify-between"
                 >
-                  <span className="text-spotify-white">{wf.name}</span>
-                  <span className="text-spotify-lightgray">
+                  <span className="text-ink">{wf.name}</span>
+                  <span className="text-ink-subtle">
                     {wf.nodes.length} nodes &middot; {wf.edges.length} edges
                   </span>
                 </div>
@@ -64,19 +64,19 @@ export default function ImportPreviewModal({
 
         {agCount > 0 && (
           <div>
-            <h3 className="text-sm font-semibold text-spotify-white mb-2 flex items-center gap-1.5">
-              <Bot size={14} className="text-spotify-green" />
+            <h3 className="text-sm font-semibold text-ink mb-2 flex items-center gap-1.5">
+              <Bot size={14} className="text-accent-ink" />
               Agents ({agCount})
             </h3>
             <div className="space-y-1 max-h-40 overflow-y-auto">
               {bundle.agents.map((ag) => (
                 <div
                   key={ag.id}
-                  className="text-xs bg-spotify-gray/30 rounded px-3 py-1.5"
+                  className="text-xs bg-surface-sunken/60 rounded px-3 py-1.5"
                 >
-                  <span className="text-spotify-white">{ag.name}</span>
+                  <span className="text-ink">{ag.name}</span>
                   {ag.description && (
-                    <span className="text-spotify-lightgray ml-2">
+                    <span className="text-ink-subtle ml-2">
                       &mdash; {ag.description}
                     </span>
                   )}

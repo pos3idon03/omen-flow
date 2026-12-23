@@ -35,7 +35,7 @@ function ReviewerAnswers({ message }: { message: ChatMessage }) {
         metadata={metadata}
         fallback={<RequestText text={question?.text || message.content} metadata={metadata} />}
       />
-      {approval?.status === 'pending' && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
+      {approval?.status === 'pending' && <p className="text-sm text-ink">{whoAnswers(approval)}</p>}
     </WaitingForReviewer>
   );
 }
@@ -65,11 +65,11 @@ export default function InterruptPrompt({ message }: { message: ChatMessage }) {
     <div
       role="group"
       aria-label="Your decision"
-      className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"
+      className="space-y-3 rounded-lg border border-warning/40 bg-warning-soft p-3"
     >
       {aboutTool && <RequestText text={message.content} metadata={metadata} />}
       {!aboutTool && metadata?.note && <ActionReview metadata={metadata} />}
-      <p className="text-sm text-spotify-white">
+      <p className="text-sm text-ink">
         {isShown ? 'Approve or reject this, or type what should change.' : 'This has to be loaded again before it can be approved.'}
       </p>
       <div className="flex flex-wrap gap-2">

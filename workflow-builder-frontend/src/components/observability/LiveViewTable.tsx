@@ -13,19 +13,19 @@ interface Props {
 const STATUS_CONFIG: Record<LiveRunStatus, { label: string; className: string }> = {
   running: {
     label: 'Running',
-    className: 'bg-spotify-green/20 text-spotify-green',
+    className: 'bg-accent-soft text-accent-ink',
   },
   to_be_approved: {
     label: 'To be approved',
-    className: 'bg-yellow-500/20 text-yellow-400',
+    className: 'bg-warning-soft text-warning',
   },
   interrupted: {
     label: 'Interrupted',
-    className: 'bg-orange-500/20 text-orange-400',
+    className: 'bg-warning-soft text-warning',
   },
   error: {
     label: 'Error',
-    className: 'bg-spotify-red/20 text-spotify-red',
+    className: 'bg-danger-soft text-danger',
   },
 };
 
@@ -78,13 +78,13 @@ function ElapsedCell({ startedAt }: { startedAt: string | null }) {
 
 export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop }: Props) {
   return (
-    <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6">
+    <div className="bg-surface border border-line rounded-lg p-6">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider">
+        <h3 className="text-sm font-semibold text-ink">
           Live Workflow Runs
         </h3>
         {runs.length > 0 && (
-          <span className="text-[10px] text-spotify-lightgray">
+          <span className="text-xs text-ink-subtle">
             {runs.length} active
           </span>
         )}
@@ -92,12 +92,12 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
 
       {loading && runs.length === 0 && (
         <div className="flex items-center justify-center py-8">
-          <Loader2 className="animate-spin text-spotify-green" size={20} />
+          <Loader2 className="animate-spin text-accent-ink" size={20} />
         </div>
       )}
 
       {!loading && runs.length === 0 && (
-        <p className="text-spotify-silver text-sm text-center py-6">
+        <p className="text-ink-muted text-sm text-center py-6">
           No workflows currently running
         </p>
       )}
@@ -106,14 +106,14 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
         <div className="overflow-x-auto">
           <table className="table-cards w-full text-sm text-left">
             <thead>
-              <tr className="border-b border-spotify-gray text-spotify-lightgray text-[10px] uppercase tracking-wider">
+              <tr className="border-b border-line text-ink-subtle text-xs">
                 <th className="py-2 px-4">Workflow Name</th>
                 <th className="py-2 px-4">DateTime Started</th>
                 <th className="py-2 px-4">Running For</th>
                 <th className="py-2 px-4">Current Step</th>
                 <th className="py-2 px-4">Status</th>
                 {/* Stays in sight when the table scrolls sideways. */}
-                {onForceStop && <th className="sticky right-0 bg-spotify-darkgray py-2 px-4">Actions</th>}
+                {onForceStop && <th className="sticky right-0 bg-surface py-2 px-4">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -122,37 +122,37 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
                 return (
                   <tr
                     key={run.thread_id}
-                    className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
+                    className="border-b border-line hover:bg-surface-sunken/60 transition-colors"
                   >
                     <td className="py-3 px-4 max-w-[18rem]">
-                      <span className="text-spotify-white font-medium [overflow-wrap:anywhere]">
+                      <span className="text-ink font-medium [overflow-wrap:anywhere]">
                         {run.workflow_name || 'Unknown workflow'}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver">
+                    <td className="py-3 px-4 text-xs text-ink-muted">
                       {formatDateTime(run.started_at)}
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver">
+                    <td className="py-3 px-4 text-xs text-ink-muted">
                       <ElapsedCell startedAt={run.started_at} />
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver">
+                    <td className="py-3 px-4 text-xs text-ink-muted">
                       {run.current_step || '—'}
                     </td>
                     <td className="py-3 px-4">
                       <StatusBadge status={run.status} />
                       {run.reason === 'step_limit' && (
-                        <p className="mt-1 text-xs text-spotify-silver">Stopped at its step limit</p>
+                        <p className="mt-1 text-xs text-ink-muted">Stopped at its step limit</p>
                       )}
                     </td>
                     {onForceStop && (
-                      <td className="sticky right-0 bg-spotify-darkgray py-3 px-4">
+                      <td className="sticky right-0 bg-surface py-3 px-4">
                         <button
                           onClick={() => onForceStop(run.thread_id)}
                           disabled={isStopping}
                           title="Force stop this workflow run"
                           aria-label={`${isStopping ? 'Stopping' : 'Stop'} ${run.workflow_name || 'this run'}`}
-                          className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded
-                            bg-spotify-red/15 text-spotify-red hover:bg-spotify-red/30
+                          className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-md
+                            bg-danger-soft text-danger hover:bg-danger-soft
                             disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                         >
                           {isStopping ? (

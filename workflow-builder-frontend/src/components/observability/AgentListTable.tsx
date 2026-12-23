@@ -52,13 +52,13 @@ export default function AgentListTable({ agents, total, loading }: Props) {
   const paged = sortedItems.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   return (
-    <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6">
+    <div className="bg-surface border border-line rounded-lg p-6">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider">
+        <h3 className="text-sm font-semibold text-ink">
           Agents
         </h3>
         {total > 0 && (
-          <span className="text-[10px] text-spotify-lightgray">
+          <span className="text-xs text-ink-subtle">
             {total} total
           </span>
         )}
@@ -66,12 +66,12 @@ export default function AgentListTable({ agents, total, loading }: Props) {
 
       {loading && agents.length === 0 && (
         <div className="flex items-center justify-center py-8">
-          <Loader2 className="animate-spin text-spotify-green" size={20} />
+          <Loader2 className="animate-spin text-accent-ink" size={20} />
         </div>
       )}
 
       {!loading && agents.length === 0 && (
-        <p className="text-spotify-silver text-sm text-center py-6">
+        <p className="text-ink-muted text-sm text-center py-6">
           No data retrieved
         </p>
       )}
@@ -81,7 +81,7 @@ export default function AgentListTable({ agents, total, loading }: Props) {
           <div className="overflow-x-auto">
             <table className="table-cards w-full text-sm text-left">
               <thead>
-                <tr className="border-b border-spotify-gray text-spotify-lightgray text-[10px] uppercase tracking-wider">
+                <tr className="border-b border-line text-ink-subtle text-xs">
                   <th className="py-2 px-4">Agent</th>
                   {SORTABLE_COLUMNS.map((col) => (
                     <SortableHeader
@@ -98,34 +98,34 @@ export default function AgentListTable({ agents, total, loading }: Props) {
               </thead>
               <tbody>
                 {paged.map((agent) => (
-                  <tr key={agent.agent_name} className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors">
+                  <tr key={agent.agent_name} className="border-b border-line hover:bg-surface-sunken/60 transition-colors">
                     <td className="py-3 px-4">
-                      <span className="text-spotify-white font-medium">
+                      <span className="text-ink font-medium">
                         {agent.agent_name || 'Unknown agent'}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver">
+                    <td className="py-3 px-4 text-xs text-ink-muted">
                       {agent.total_runs}
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver">
+                    <td className="py-3 px-4 text-xs text-ink-muted">
                       {formatTokens(agent.prompt_tokens)}
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver whitespace-nowrap">
+                    <td className="py-3 px-4 text-xs text-ink-muted whitespace-nowrap">
                       {cachedTokens(agent) ?? '–'}
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver">
+                    <td className="py-3 px-4 text-xs text-ink-muted">
                       {formatTokens(agent.completion_tokens)}
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver">
+                    <td className="py-3 px-4 text-xs text-ink-muted">
                       {formatTokens(agent.total_tokens)}
                     </td>
-                    <td className="py-3 px-4 text-xs text-spotify-silver">
+                    <td className="py-3 px-4 text-xs text-ink-muted">
                       {formatCost(agent.total_cost)}
                     </td>
                     <td className="py-3 px-4">
                       <Link
                         to={`/observability/agents/${encodeURIComponent(agent.agent_name)}`}
-                        className="text-xs text-spotify-green hover:underline"
+                        className="text-xs text-accent-ink hover:underline"
                       >
                         View details
                       </Link>
@@ -143,11 +143,11 @@ export default function AgentListTable({ agents, total, loading }: Props) {
                 aria-label="Previous page"
                 onClick={() => setPage(page - 1)}
                 disabled={page === 0}
-                className="p-1 text-spotify-silver hover:text-spotify-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                className="p-1 text-ink-muted hover:text-ink disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
               >
                 <ChevronLeft size={18} />
               </button>
-              <span className="text-xs text-spotify-lightgray">
+              <span className="text-xs text-ink-subtle">
                 Page {page + 1} of {totalPages}
               </span>
               <button
@@ -155,7 +155,7 @@ export default function AgentListTable({ agents, total, loading }: Props) {
                 aria-label="Next page"
                 onClick={() => setPage(page + 1)}
                 disabled={page >= totalPages - 1}
-                className="p-1 text-spotify-silver hover:text-spotify-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                className="p-1 text-ink-muted hover:text-ink disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
               >
                 <ChevronRight size={18} />
               </button>

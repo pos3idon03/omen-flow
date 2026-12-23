@@ -81,12 +81,12 @@ export default function VoiceRecorder({ onRecorded, disabled }: VoiceRecorderPro
       onClick={firstPress(recording ? stop : start)}
       aria-label={recording ? `Stop recording, ${fmt(elapsed)}` : undefined}
       className={`inline-flex min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 justify-center items-center gap-1.5 px-3 py-1.5
-        rounded-full text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green
-        transition-all duration-150 active:scale-95 disabled:opacity-50 disabled:pointer-events-none
+        rounded-md text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-focus
+        transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none
         ${
           recording
-            ? 'bg-spotify-red text-white animate-pulse'
-            : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-line/30'
+            ? 'bg-danger-fill text-on-danger animate-pulse'
+            : 'bg-surface-sunken text-ink-muted hover:text-ink hover:bg-line'
         }`}
     >
       {recording ? (

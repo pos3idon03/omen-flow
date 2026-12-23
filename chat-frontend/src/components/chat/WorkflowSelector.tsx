@@ -8,11 +8,11 @@ export default function WorkflowSelector() {
 
   return (
     <div className="space-y-1">
-      <label className="text-xs text-spotify-silver font-medium">Workflow</label>
+      <label className="text-xs text-ink-muted font-medium">Workflow</label>
       <select
         value={selectedWorkflowId ?? ''}
         onChange={(e) => setSelectedWorkflowId(e.target.value || null)}
-        className="spotify-input w-full text-sm"
+        className="field w-full text-sm"
       >
         <option value="">Select a workflow...</option>
         {workflows.map((wf) => (
@@ -22,7 +22,7 @@ export default function WorkflowSelector() {
         ))}
       </select>
       {selectedWorkflowId && (
-        <p className="text-[11px] text-spotify-lightgray">
+        <p className="text-xs text-ink-subtle">
           {workflows.find((w) => w.id === selectedWorkflowId)?.description}
         </p>
       )}

@@ -31,7 +31,7 @@ export default function MessageAttachments({ attachments }: MessageAttachmentsPr
   return (
     <div className="mb-1.5">
       {attachments.length > 1 && (
-        <p className="text-[10px] text-spotify-lightgray mb-1">
+        <p className="text-xs text-ink-subtle mb-1">
           <Paperclip size={9} className="inline mr-0.5 -mt-px" />
           {attachments.length} files attached
         </p>
@@ -42,7 +42,7 @@ export default function MessageAttachments({ attachments }: MessageAttachmentsPr
           return (
             <span
               key={i}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-spotify-black/30 text-spotify-silver border border-white/10"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-canvas text-ink-muted border border-line"
             >
               <Icon size={10} className="shrink-0" />
               {truncateName(att.original_name)}
@@ -68,12 +68,12 @@ function FileDownload({ file }: { file: Attachment }) {
   };
 
   return (
-    <li className="rounded-lg border border-spotify-gray bg-spotify-black px-3 py-2">
+    <li className="rounded-lg border border-line bg-canvas px-3 py-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Icon size={16} aria-hidden className="shrink-0 text-spotify-silver" />
+        <Icon size={16} aria-hidden className="shrink-0 text-ink-muted" />
         <div className="min-w-0 flex-1 basis-32">
-          <p className="text-sm text-spotify-white [overflow-wrap:anywhere]"><VisibleText text={file.original_name} /></p>
-          <p className="text-xs text-spotify-lightgray">{fileTypeLabel(file)}</p>
+          <p className="text-sm text-ink [overflow-wrap:anywhere]"><VisibleText text={file.original_name} /></p>
+          <p className="text-xs text-ink-subtle">{fileTypeLabel(file)}</p>
         </div>
         {isStored && (
           <Button
@@ -83,7 +83,7 @@ function FileDownload({ file }: { file: Attachment }) {
             onClick={download}
             aria-label={`Download ${file.original_name}`}
             aria-disabled={isBusy}
-            className="shrink-0 aria-disabled:opacity-50 [@media(pointer:coarse)]:min-h-11 focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+            className="shrink-0 aria-disabled:opacity-50 [@media(pointer:coarse)]:min-h-11 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {isBusy
               ? <Loader2 size={12} aria-hidden className="animate-spin motion-reduce:animate-none" />
@@ -92,9 +92,9 @@ function FileDownload({ file }: { file: Attachment }) {
           </Button>
         )}
       </div>
-      {!isStored && <p className="mt-1 text-xs text-spotify-silver">This file cannot be downloaded: it is not in the storage of the app.</p>}
-      {state === 'gone' && <p role="alert" className="mt-1 text-xs text-spotify-red">This file is no longer there, or you may not open it.</p>}
-      {state === 'failed' && <p role="alert" className="mt-1 text-xs text-spotify-red">The file could not be downloaded. Try again.</p>}
+      {!isStored && <p className="mt-1 text-xs text-ink-muted">This file cannot be downloaded: it is not in the storage of the app.</p>}
+      {state === 'gone' && <p role="alert" className="mt-1 text-xs text-danger">This file is no longer there, or you may not open it.</p>}
+      {state === 'failed' && <p role="alert" className="mt-1 text-xs text-danger">The file could not be downloaded. Try again.</p>}
     </li>
   );
 }

@@ -271,10 +271,10 @@ describe('ApprovalSummary', () => {
     expect(pill?.textContent?.trim()).toMatch(/^\d+$/);
   });
 
-  it('applies hover shadow classes to section headers', () => {
+  it('applies a hover look to section headers', () => {
     renderWithRouter();
     const header = screen.getByTestId('section-header-toGive');
-    expect(header.className).toContain('hover:shadow-md');
+    expect(header.className).toContain('hover:bg-surface-sunken');
   });
 
   it('refetches approvals on focus and visible tab changes', async () => {

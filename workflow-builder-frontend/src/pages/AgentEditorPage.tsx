@@ -154,7 +154,7 @@ function AgentEditor({ id }: { id?: string }) {
       <>
         <TopBar title="Agent Editor" />
         <div className="flex items-center justify-center h-64">
-          <Loader2 className="animate-spin text-spotify-green" size={32} />
+          <Loader2 className="animate-spin text-accent-ink" size={32} />
         </div>
       </>
     );
@@ -221,9 +221,9 @@ function AgentEditor({ id }: { id?: string }) {
           <div
             onMouseDown={handleMouseDown}
             className={`h-2 flex items-center justify-center cursor-row-resize shrink-0 transition-colors
-              ${dragging ? 'bg-spotify-green/30' : 'bg-spotify-gray hover:bg-spotify-gray/80'}`}
+              ${dragging ? 'bg-accent-soft' : 'bg-surface-sunken hover:bg-surface-sunken'}`}
           >
-            <GripHorizontal size={14} className="text-spotify-lightgray" />
+            <GripHorizontal size={14} className="text-ink-subtle" />
           </div>
 
           <div

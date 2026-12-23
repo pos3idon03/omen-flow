@@ -21,21 +21,21 @@ export default function WorkflowProgressBar({
   const overdue = elapsed > expectedDuration;
 
   const barColor = overdue
-    ? 'bg-amber-500'
+    ? 'bg-warning'
     : ratio > 0.8
-      ? 'bg-amber-400'
-      : 'bg-spotify-green';
+      ? 'bg-warning'
+      : 'bg-accent';
 
   return (
     <div className="space-y-1">
-      <div className="w-full bg-spotify-gray rounded-full h-1 overflow-hidden">
+      <div className="w-full bg-surface-sunken rounded-full h-1 overflow-hidden">
         <div
           className={`${barColor} h-1 rounded-full transition-all duration-500 ease-out`}
           style={{ width: `${overdue ? 100 : pct}%` }}
         />
       </div>
       {overdue && (
-        <p className="text-[9px] text-amber-400">
+        <p className="text-xs text-warning">
           Taking longer than usual…
         </p>
       )}

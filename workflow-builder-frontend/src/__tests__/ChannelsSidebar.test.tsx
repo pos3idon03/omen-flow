@@ -74,7 +74,7 @@ describe('ChannelsSidebar', () => {
 
     const toggle = screen.getByTitle('Activate');
     expect(toggle).toBeInTheDocument();
-    expect(toggle).toHaveClass('bg-spotify-line/40');
+    expect(toggle).toHaveClass('bg-line-strong');
   });
 
   it('shows toggle in active state when channel is active', () => {
@@ -86,7 +86,7 @@ describe('ChannelsSidebar', () => {
 
     const toggle = screen.getByTitle('Deactivate');
     expect(toggle).toBeInTheDocument();
-    expect(toggle).toHaveClass('bg-spotify-green');
+    expect(toggle).toHaveClass('bg-accent');
   });
 
   it('calls activateChannel when toggling an inactive channel', async () => {

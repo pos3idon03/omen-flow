@@ -43,13 +43,13 @@ export default function ResetPasswordPage() {
         title="Invalid Link"
         subtitle="This password reset link is not valid."
       >
-        <h1 className="text-2xl font-semibold text-spotify-white mb-4">Invalid Reset Link</h1>
-        <p className="text-sm text-spotify-silver mb-6">
+        <h1 className="text-2xl font-semibold text-ink mb-4">Invalid Reset Link</h1>
+        <p className="text-sm text-ink-muted mb-6">
           The reset link is missing or malformed. Please request a new one.
         </p>
         <Link
           to="/forgot-password"
-          className="inline-block w-full text-center py-2 rounded bg-spotify-green text-white font-medium hover:opacity-90"
+          className="btn btn-primary btn-lg w-full"
         >
           Request New Reset Link
         </Link>
@@ -62,23 +62,23 @@ export default function ResetPasswordPage() {
       title="Set New Password"
       subtitle="Choose a strong password for your account."
     >
-      <h1 className="text-2xl font-semibold text-spotify-white mb-1">Reset Password</h1>
+      <h1 className="text-2xl font-semibold text-ink mb-1">Reset Password</h1>
 
       {success ? (
         <>
-          <p className="text-sm text-spotify-silver mb-6">
+          <p className="text-sm text-ink-muted mb-6">
             Your password has been reset successfully.
           </p>
           <Link
             to="/signin"
-            className="inline-block w-full text-center py-2 rounded bg-spotify-green text-white font-medium hover:opacity-90"
+            className="btn btn-primary btn-lg w-full"
           >
             Sign In
           </Link>
         </>
       ) : (
         <>
-          <p className="text-sm text-spotify-silver mb-6">Enter your new password below.</p>
+          <p className="text-sm text-ink-muted mb-6">Enter your new password below.</p>
           <form onSubmit={handleSubmit} className="space-y-4">
             <Input
               label="New Password"
@@ -98,7 +98,7 @@ export default function ResetPasswordPage() {
               minLength={8}
               required
             />
-            {error && <p className="text-sm text-spotify-red">{error}</p>}
+            {error && <p className="text-sm text-danger">{error}</p>}
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? 'Resetting…' : 'Reset Password'}
             </Button>

@@ -1,10 +1,11 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import type { RAGStoreDetail, GraphSample } from '../../types/rag';
 import { useCanBuild } from '../../hooks/useRole';
 import * as ragApi from '../../api/rag';
 import { useUIStore } from '../../stores/uiStore';
 import { useExtractionProgress } from '../../hooks/useExtractionProgress';
 import Button from '../shared/Button';
+import { themeColor, useTheme } from '../../theme/theme';
 import { RefreshCw, Loader2, Network, Square } from 'lucide-react';
 
 interface Props {
@@ -12,14 +13,25 @@ interface Props {
   onRefresh?: () => void;
 }
 
+/** Names of colours of theme.css. The canvas takes the colour itself, in the theme that is shown. */
 const NODE_COLORS: Record<string, string> = {
-  Person: '#1DB954',
-  Organization: '#F59B23',
-  Location: '#4A9EF5',
-  Event: '#E22134',
-  Concept: '#9B59B6',
-  Entity: '#B3B3B3',
+  Person: 'node-agent',
+  Organization: 'node-human',
+  Location: 'node-router',
+  Event: 'danger',
+  Concept: 'accent',
+  Entity: 'ink-subtle',
 };
+
+/** Read once for a theme: reading the page's style for each node of each frame is slow. */
+function usePaint() {
+  const theme = useTheme((s) => s.theme);
+  return useMemo(() => {
+    const names = ['ink', 'ink-subtle', 'line-strong', 'surface', ...Object.values(NODE_COLORS)];
+    const paint = Object.fromEntries(names.map((name) => [name, themeColor(name)]));
+    return { theme, paint, ofType: (type: string) => paint[NODE_COLORS[type] || NODE_COLORS.Entity] };
+  }, [theme]);
+}
 
 const DOCUMENT_STAGE_LABELS: Record<string, string> = {
   downloading: 'downloading',
@@ -114,10 +126,11 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
   const liveTripleCount =
     progress.graphProgress?.tripleCount ?? store.triple_count;
 
+  const { theme, paint, ofType } = usePaint();
   const nodeCanvasObject = useCallback((node: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
     const label = node.label || node.id;
     const fontSize = 12 / globalScale;
-    const nodeColor = NODE_COLORS[node.type] || NODE_COLORS.Entity;
+    const nodeColor = ofType(node.type);
 
     ctx.beginPath();
     ctx.arc(node.x, node.y, 5, 0, 2 * Math.PI);
@@ -127,9 +140,9 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
     ctx.font = `${fontSize}px Sans-Serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = paint.ink;
     ctx.fillText(label.slice(0, 25), node.x, node.y + 10);
-  }, []);
+  }, [paint, ofType]);
 
   const linkCanvasObject = useCallback((link: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
     const start = link.source;
@@ -139,7 +152,7 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(end.x, end.y);
-    ctx.strokeStyle = '#535353';
+    ctx.strokeStyle = paint['line-strong'];
     ctx.lineWidth = 0.5;
     ctx.stroke();
 
@@ -149,10 +162,10 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
       const fontSize = 9 / globalScale;
       ctx.font = `${fontSize}px Sans-Serif`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#535353';
+      ctx.fillStyle = paint['ink-subtle'];
       ctx.fillText(link.label, midX, midY - 3);
     }
-  }, []);
+  }, [paint]);
 
   const [graphSize, setGraphSize] = useState(800);
 
@@ -171,11 +184,11 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <div className="text-sm text-spotify-silver">
-            <span className="text-spotify-white font-medium">{liveTripleCount}</span> triples
+          <div className="text-sm text-ink-muted">
+            <span className="text-ink font-medium">{liveTripleCount}</span> triples
           </div>
-          <div className="text-sm text-spotify-silver">
-            <span className="text-spotify-white font-medium">{store.document_count}</span> documents
+          <div className="text-sm text-ink-muted">
+            <span className="text-ink font-medium">{store.document_count}</span> documents
           </div>
           {isProcessing && <ExtractionStatusLine progress={progress} />}
         </div>
@@ -193,15 +206,15 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
 
       {isProcessing && (
         <div className="space-y-1">
-          <div className="w-full bg-spotify-gray rounded-full h-2">
+          <div className="w-full bg-surface-sunken rounded-full h-2">
             <div
               className={`h-2 rounded-full transition-all duration-500 ${
-                progressPercent > 0 ? 'bg-spotify-green' : 'bg-spotify-green animate-pulse'
+                progressPercent > 0 ? 'bg-accent' : 'bg-accent animate-pulse'
               }`}
               style={{ width: progressPercent > 0 ? `${progressPercent}%` : '5%' }}
             />
           </div>
-          <div className="flex justify-between text-xs text-spotify-lightgray">
+          <div className="flex justify-between text-xs text-ink-subtle">
             <span>
               {progress.phase === 'graph_building'
                 ? 'Building graph'
@@ -216,19 +229,21 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
 
       <div
         ref={containerRef}
-        className="bg-spotify-darkgray border border-spotify-gray rounded-xl overflow-hidden"
+        className="bg-surface border border-line rounded-lg overflow-hidden"
         style={{ height: graphSize }}
       >
         {loading ? (
           <div className="flex items-center justify-center h-full">
-            <Loader2 className="animate-spin text-spotify-green" size={32} />
+            <Loader2 className="animate-spin text-accent-ink" size={32} />
           </div>
         ) : graphData && graphData.nodes.length > 0 && ForceGraph ? (
           <ForceGraph
+            // It draws its picture once and then rests: drawn anew when the theme changes.
+            key={theme}
             graphData={graphData}
             width={graphSize}
             height={graphSize}
-            backgroundColor="#121212"
+            backgroundColor={paint.surface}
             nodeCanvasObject={nodeCanvasObject}
             linkCanvasObject={linkCanvasObject}
             nodeRelSize={5}
@@ -242,8 +257,8 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
           <FallbackCanvas data={graphData} width={graphSize} height={graphSize} />
         ) : (
           <div className="flex flex-col items-center justify-center h-full text-center">
-            <Network size={48} className="text-spotify-lightgray mb-3" />
-            <p className="text-spotify-silver text-sm">
+            <Network size={48} className="text-ink-subtle mb-3" />
+            <p className="text-ink-muted text-sm">
               {store.status === 'draft' && canBuild
                 ? 'Run extraction to generate the knowledge graph.'
                 : store.status === 'processing'
@@ -260,8 +275,8 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
             const count = graphData.nodes.filter((n) => n.type === type).length;
             if (count === 0) return null;
             return (
-              <div key={type} className="flex items-center gap-1.5 text-xs text-spotify-silver">
-                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: color }} />
+              <div key={type} className="flex items-center gap-1.5 text-xs text-ink-muted">
+                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: `rgb(var(--${color}))` }} />
                 {type} ({count})
               </div>
             );
@@ -270,20 +285,20 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
       )}
 
       {store.neo4j_database && (
-        <div className="bg-spotify-gray/30 rounded-lg p-4">
-          <h4 className="text-sm font-medium text-spotify-white mb-2">Database Details</h4>
+        <div className="bg-surface-sunken/60 rounded-lg p-4">
+          <h4 className="text-sm font-medium text-ink mb-2">Database Details</h4>
           <div className="grid grid-cols-2 gap-2 text-sm">
-            <div className="text-spotify-lightgray">Neo4j Database:</div>
-            <div className="text-spotify-silver font-mono">{store.neo4j_database}</div>
-            <div className="text-spotify-lightgray">Status:</div>
+            <div className="text-ink-subtle">Neo4j Database:</div>
+            <div className="text-ink-muted font-mono">{store.neo4j_database}</div>
+            <div className="text-ink-subtle">Status:</div>
             <div className={`capitalize ${
-              store.status === 'ready' ? 'text-spotify-green' :
-              store.status === 'error' ? 'text-spotify-red' :
-              'text-spotify-silver'
+              store.status === 'ready' ? 'text-success' :
+              store.status === 'error' ? 'text-danger' :
+              'text-ink-muted'
             }`}>{store.status}</div>
           </div>
           {store.error_message && (
-            <p className="mt-2 text-xs text-spotify-red">{store.error_message}</p>
+            <p className="mt-2 text-xs text-danger">{store.error_message}</p>
           )}
         </div>
       )}
@@ -314,7 +329,7 @@ function ExtractionStatusLine({
   }
 
   return (
-    <div className="flex items-center gap-2 text-spotify-yellow text-sm">
+    <div className="flex items-center gap-2 text-warning text-sm">
       <Loader2 size={14} className="animate-spin" />
       <span className="truncate max-w-md">{text}</span>
     </div>
@@ -323,6 +338,7 @@ function ExtractionStatusLine({
 
 function FallbackCanvas({ data, width, height }: { data: GraphSample; width: number; height: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { paint, ofType } = usePaint();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -335,7 +351,7 @@ function FallbackCanvas({ data, width, height }: { data: GraphSample; width: num
     canvas.height = height * dpr;
     ctx.scale(dpr, dpr);
 
-    ctx.fillStyle = '#121212';
+    ctx.fillStyle = paint.surface;
     ctx.fillRect(0, 0, width, height);
 
     const positions: Record<string, { x: number; y: number }> = {};
@@ -349,7 +365,7 @@ function FallbackCanvas({ data, width, height }: { data: GraphSample; width: num
     });
 
     ctx.lineWidth = 0.5;
-    ctx.strokeStyle = '#535353';
+    ctx.strokeStyle = paint['line-strong'];
     for (const link of data.links) {
       const src = positions[link.source];
       const tgt = positions[link.target];
@@ -365,14 +381,14 @@ function FallbackCanvas({ data, width, height }: { data: GraphSample; width: num
       if (!pos) continue;
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, 6, 0, 2 * Math.PI);
-      ctx.fillStyle = NODE_COLORS[node.type] || NODE_COLORS.Entity;
+      ctx.fillStyle = ofType(node.type);
       ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = paint.ink;
       ctx.font = '10px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(node.label.slice(0, 20), pos.x, pos.y + 16);
     }
-  }, [data, width, height]);
+  }, [data, width, height, paint, ofType]);
 
   return <canvas ref={canvasRef} style={{ width: '100%', height: '100%' }} />;
 }

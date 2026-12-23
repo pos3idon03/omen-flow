@@ -18,13 +18,13 @@ export default function StepWaits({ waiting, stopping, onStop, onLeave }: StepWa
   const approval = [...toGive, ...toReceive].find((a) => a.thread_id === waiting.threadId);
   return (
     <WaitingForReviewer goesOnHere canLeave stopping={stopping} onStop={onStop} onLeave={onLeave}>
-      <p className="text-sm text-spotify-white break-words">
+      <p className="text-sm text-ink break-words">
         {waiting.step != null && `Step ${waiting.step}: `}{waiting.agentName || 'The agent'} waits for an approval.
       </p>
       {approval && (
         <>
           <ActionReview metadata={approval.metadata ?? null} />
-          <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>
+          <p className="text-sm text-ink">{whoAnswers(approval)}</p>
         </>
       )}
     </WaitingForReviewer>

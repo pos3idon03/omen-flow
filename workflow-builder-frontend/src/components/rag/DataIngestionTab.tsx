@@ -12,10 +12,10 @@ interface Props {
 }
 
 const DOC_STATUS_ICON: Record<string, React.ReactNode> = {
-  uploaded: <FileText size={14} className="text-spotify-silver" />,
-  processing: <Loader2 size={14} className="animate-spin text-spotify-yellow" />,
-  indexed: <CheckCircle size={14} className="text-spotify-green" />,
-  error: <AlertCircle size={14} className="text-spotify-red" />,
+  uploaded: <FileText size={14} className="text-ink-muted" />,
+  processing: <Loader2 size={14} className="animate-spin text-warning" />,
+  indexed: <CheckCircle size={14} className="text-success" />,
+  error: <AlertCircle size={14} className="text-danger" />,
 };
 
 export default function DataIngestionTab({ store, onRefresh }: Props) {
@@ -66,8 +66,8 @@ export default function DataIngestionTab({ store, onRefresh }: Props) {
     <div className="space-y-6">
       {canBuild && (
         <div>
-          <h3 className="text-lg font-semibold text-spotify-white mb-2">Upload Documents</h3>
-          <p className="text-sm text-spotify-silver mb-4">
+          <h3 className="text-lg font-semibold text-ink mb-2">Upload Documents</h3>
+          <p className="text-sm text-ink-muted mb-4">
             Choose or drop PDFs, Markdown files, or CSVs to build your knowledge graph.
           </p>
 
@@ -75,24 +75,24 @@ export default function DataIngestionTab({ store, onRefresh }: Props) {
             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
             onDragLeave={() => setDragOver(false)}
             onDrop={handleDrop}
-            className={`relative block border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${
+            className={`relative block border-2 border-dashed rounded-lg p-10 text-center transition-colors cursor-pointer ${
               dragOver
-                ? 'border-spotify-green bg-spotify-green/5'
-                : 'border-spotify-gray hover:border-spotify-line'
-            } has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-spotify-green`}
+                ? 'border-accent bg-accent-soft'
+                : 'border-line hover:border-line-strong'
+            } has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus`}
           >
             {uploading ? (
               <div className="flex flex-col items-center gap-2">
-                <Loader2 className="animate-spin text-spotify-green" size={32} />
-                <p className="text-sm text-spotify-silver">Uploading...</p>
+                <Loader2 className="animate-spin text-accent-ink" size={32} />
+                <p className="text-sm text-ink-muted">Uploading...</p>
               </div>
             ) : (
               <div className="flex flex-col items-center gap-2">
-                <Upload size={32} className="text-spotify-lightgray" />
-                <p className="text-spotify-silver">
-                  Drop files here or <span className="text-spotify-green">browse</span>
+                <Upload size={32} className="text-ink-subtle" />
+                <p className="text-ink-muted">
+                  Drop files here or <span className="text-accent-ink">browse</span>
                 </p>
-                <p className="text-xs text-spotify-lightgray">
+                <p className="text-xs text-ink-subtle">
                   Supported: PDF, Word, Excel, PowerPoint, CSV, Markdown, Images (max 50 MB)
                 </p>
               </div>
@@ -115,24 +115,24 @@ export default function DataIngestionTab({ store, onRefresh }: Props) {
       )}
 
       <div>
-        <h3 className="text-lg font-semibold text-spotify-white mb-4">
+        <h3 className="text-lg font-semibold text-ink mb-4">
           Documents ({store.documents.length})
         </h3>
 
         {store.documents.length === 0 ? (
-          <p className="text-spotify-silver text-sm">No documents uploaded yet.</p>
+          <p className="text-ink-muted text-sm">No documents uploaded yet.</p>
         ) : (
           <div className="space-y-2">
             {store.documents.map((doc) => (
               <div
                 key={doc.id}
-                className="flex items-center justify-between bg-spotify-gray/30 rounded-lg px-4 py-3"
+                className="flex items-center justify-between bg-surface-sunken/60 rounded-lg px-4 py-3"
               >
                 <div className="flex items-center gap-3">
                   {DOC_STATUS_ICON[doc.status] || DOC_STATUS_ICON.uploaded}
                   <div>
-                    <p className="text-sm text-spotify-white font-medium">{doc.filename}</p>
-                    <p className="text-xs text-spotify-lightgray">
+                    <p className="text-sm text-ink font-medium">{doc.filename}</p>
+                    <p className="text-xs text-ink-subtle">
                       {doc.file_size ? `${(doc.file_size / 1024).toFixed(1)} KB` : ''}{' '}
                       {doc.chunk_count > 0 && `· ${doc.chunk_count} chunks`}{' '}
                       · {doc.status}

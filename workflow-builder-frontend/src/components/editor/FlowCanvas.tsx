@@ -68,23 +68,24 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
         snapToGrid
         snapGrid={[20, 20]}
         proOptions={{ hideAttribution: true }}
-        className="bg-spotify-black"
+        className="bg-canvas"
       >
         <Background
           variant={BackgroundVariant.Dots}
           gap={20}
           size={1}
-          color="#282828"
+          color="rgb(var(--line-strong) / 0.5)"
         />
         <Controls
-          className="!bg-spotify-darkgray !border-spotify-gray !rounded-lg !shadow-xl
-            [&>button]:!bg-spotify-darkgray [&>button]:!border-spotify-gray
-            [&>button]:!text-spotify-silver [&>button:hover]:!bg-spotify-gray"
+          className="!bg-surface !border-line !rounded-lg !shadow-float
+            [&>button]:!bg-surface [&>button]:!border-line
+            [&>button]:!text-ink-muted [&>button:hover]:!bg-surface-sunken"
         />
         <MiniMap
           nodeColor={(n) => NODE_TYPE_COLORS[n.type as NodeType]}
-          maskColor="rgba(18, 18, 18, 0.8)"
-          className="!bg-spotify-darkgray !border-spotify-gray !rounded-lg max-xl:hidden"
+          maskColor="rgb(var(--surface-sunken) / 0.8)"
+          bgColor="rgb(var(--surface))"
+          className="!bg-surface !border-line !rounded-lg max-xl:hidden"
         />
       </ReactFlow>
     </div>

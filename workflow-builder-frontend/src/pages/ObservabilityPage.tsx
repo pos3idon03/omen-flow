@@ -83,28 +83,28 @@ export default function ObservabilityPage() {
       <TopBar title="Observability">
         {activeTab === 'overview' && (
           <div className="flex items-center gap-3">
-            <label className="flex items-center gap-1.5 text-xs text-spotify-silver">
+            <label className="flex items-center gap-1.5 text-xs text-ink-muted">
               From
               <input
                 type="date"
                 value={startDate}
                 onChange={(e) => setDateRange(e.target.value, endDate)}
-                className="bg-spotify-gray border border-spotify-gray text-spotify-white text-xs rounded px-2 py-1.5 focus:outline-none focus:border-spotify-green"
+                className="bg-surface border border-line-strong text-ink text-xs rounded-md px-2 py-1.5 focus:outline-none focus:border-focus"
               />
             </label>
-            <label className="flex items-center gap-1.5 text-xs text-spotify-silver">
+            <label className="flex items-center gap-1.5 text-xs text-ink-muted">
               To
               <input
                 type="date"
                 value={endDate}
                 onChange={(e) => setDateRange(startDate, e.target.value)}
-                className="bg-spotify-gray border border-spotify-gray text-spotify-white text-xs rounded px-2 py-1.5 focus:outline-none focus:border-spotify-green"
+                className="bg-surface border border-line-strong text-ink text-xs rounded-md px-2 py-1.5 focus:outline-none focus:border-focus"
               />
             </label>
             <button
               onClick={handleUpdate}
               disabled={anyLoading}
-              className="flex items-center gap-1.5 bg-spotify-green hover:bg-spotify-green/80 disabled:opacity-50 text-black text-xs font-semibold rounded px-3 py-1.5 transition-colors"
+              className="btn btn-primary btn-sm"
             >
               {anyLoading ? (
                 <Loader2 className="animate-spin" size={14} />
@@ -117,7 +117,7 @@ export default function ObservabilityPage() {
         )}
       </TopBar>
 
-      <div className="border-b border-spotify-gray">
+      <div className="border-b border-line">
         <div className="flex gap-0 px-6">
           {TABS.map((tab) => (
             <button
@@ -125,8 +125,8 @@ export default function ObservabilityPage() {
               onClick={() => setActiveTab(tab.id)}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
                 activeTab === tab.id
-                  ? 'border-spotify-green text-spotify-white'
-                  : 'border-transparent text-spotify-silver hover:text-spotify-white'
+                  ? 'border-accent text-ink'
+                  : 'border-transparent text-ink-muted hover:text-ink'
               }`}
             >
               {tab.label}
@@ -138,8 +138,8 @@ export default function ObservabilityPage() {
       {activeTab === 'overview' && (
         <div className="flex-1 overflow-y-auto p-4 md:p-6 flex flex-col gap-6">
           {error && (
-            <div className="bg-spotify-red/10 border border-spotify-red/30 rounded-lg p-4">
-              <p className="text-sm text-spotify-red">{error}</p>
+            <div className="bg-danger-soft border border-danger/40 rounded-lg p-4">
+              <p className="text-sm text-danger">{error}</p>
             </div>
           )}
 

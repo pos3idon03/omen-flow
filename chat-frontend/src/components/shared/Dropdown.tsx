@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { ChevronDown, Search, Check, Loader2 } from 'lucide-react';
+import Pop from './Pop';
 
 export interface DropdownOption {
   value: string;
@@ -172,7 +173,7 @@ export default function Dropdown({
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       {label && (
-        <span className="block text-xs font-medium text-spotify-silver mb-1">
+        <span className="block text-xs font-medium text-ink-muted mb-1">
           {label}
         </span>
       )}
@@ -185,45 +186,42 @@ export default function Dropdown({
         onKeyDown={handleTriggerKeyDown}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl
-          bg-spotify-black border text-sm text-left
-          transition-all duration-150 outline-none
-          ${open ? 'border-spotify-green ring-1 ring-spotify-green/30' : 'border-spotify-gray'}
-          ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-spotify-line'}
-          focus:border-spotify-green focus:ring-1 focus:ring-spotify-green/30`}
+        className={`w-full flex items-center gap-2 px-3 py-2 rounded-md
+          bg-surface border text-sm text-left
+          transition-colors outline-none
+          ${open ? 'border-focus ring-1 ring-focus' : 'border-line-strong'}
+          ${disabled ? 'bg-surface-sunken text-ink-subtle cursor-not-allowed' : 'cursor-pointer hover:border-ink-muted'}
+          focus:border-focus focus:ring-1 focus:ring-focus`}
       >
         {icon && (
-          <span className="shrink-0 text-spotify-lightgray">{icon}</span>
+          <span className="shrink-0 text-ink-subtle">{icon}</span>
         )}
 
         <span
-          className={`flex-1 truncate ${selectedOption ? 'text-spotify-white' : 'text-spotify-lightgray'}`}
+          className={`flex-1 truncate ${selectedOption ? 'text-ink' : 'text-ink-subtle'}`}
         >
           {selectedOption?.label ?? placeholder}
         </span>
 
         {loading ? (
-          <Loader2 size={14} className="shrink-0 text-spotify-lightgray animate-spin" />
+          <Loader2 size={14} className="shrink-0 text-ink-subtle animate-spin" />
         ) : (
           <ChevronDown
             size={14}
-            className={`shrink-0 text-spotify-silver transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+            className={`shrink-0 text-ink-muted transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
           />
         )}
       </button>
 
       {open && (
-        <div
+        <Pop
           role="listbox"
           onKeyDown={handlePanelKeyDown}
-          className="absolute left-0 right-0 mt-1 z-50 rounded-xl bg-spotify-black border border-spotify-gray
-            shadow-lg overflow-hidden animate-fadeIn"
-          style={{ animationDuration: '0.15s' }}
+          className="menu absolute left-0 right-0 mt-1 origin-top overflow-hidden"
         >
           {showSearch && (
-            <div className="sticky top-0 z-10 bg-spotify-black border-b border-spotify-gray px-3 py-2 flex items-center gap-2
-              focus-within:border-spotify-green">
-              <Search size={14} className="shrink-0 text-spotify-lightgray" />
+            <div className="mb-1 flex items-center gap-2 border-b border-line px-2.5 py-2 focus-within:border-focus">
+              <Search size={14} className="shrink-0 text-ink-subtle" />
               <input
                 ref={searchRef}
                 type="text"
@@ -231,7 +229,7 @@ export default function Dropdown({
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handlePanelKeyDown}
                 placeholder={searchPlaceholder}
-                className="flex-1 bg-transparent text-sm text-spotify-white placeholder-spotify-lightgray outline-none"
+                className="flex-1 bg-transparent text-sm text-ink placeholder-ink-subtle outline-none"
               />
             </div>
           )}
@@ -239,10 +237,10 @@ export default function Dropdown({
           <div ref={listRef} className="max-h-[240px] overflow-y-auto">
             {loading && filtered.length === 0 ? (
               <div className="flex items-center justify-center py-6">
-                <Loader2 size={20} className="text-spotify-green animate-spin" />
+                <Loader2 size={20} className="text-accent-ink animate-spin" />
               </div>
             ) : filtered.length === 0 ? (
-              <div className="px-3 py-4 text-center text-sm text-spotify-lightgray">
+              <div className="px-3 py-4 text-center text-sm text-ink-subtle">
                 {emptyMessage}
               </div>
             ) : (
@@ -258,31 +256,28 @@ export default function Dropdown({
                     aria-selected={isSelected}
                     onClick={() => select(opt.value)}
                     onMouseEnter={() => setHighlightIndex(i)}
-                    className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left transition-colors duration-100 outline-none
-                      focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-spotify-green
-                      ${isSelected ? 'bg-spotify-lavender' : isHighlighted ? 'bg-spotify-darkgray' : ''}
-                      ${!isSelected && !isHighlighted ? 'hover:bg-spotify-darkgray' : ''}`}
+                    className={`menu-item ${isSelected ? 'bg-accent-soft hover:bg-accent-soft' : isHighlighted ? 'bg-surface-sunken' : ''}`}
                   >
                     {opt.icon && (
-                      <span className="shrink-0 text-spotify-lightgray">{opt.icon}</span>
+                      <span className="shrink-0 text-ink-subtle">{opt.icon}</span>
                     )}
                     <span className="flex-1 truncate">
-                      <span className="text-spotify-white">{opt.label}</span>
+                      <span className="text-ink">{opt.label}</span>
                       {opt.sublabel && (
-                        <span className="ml-1.5 text-xs text-spotify-lightgray">
+                        <span className="ml-1.5 text-xs text-ink-subtle">
                           {opt.sublabel}
                         </span>
                       )}
                     </span>
                     {isSelected && (
-                      <Check size={14} className="shrink-0 text-spotify-green" />
+                      <Check size={14} className="shrink-0 text-accent-ink" />
                     )}
                   </button>
                 );
               })
             )}
           </div>
-        </div>
+        </Pop>
       )}
     </div>
   );

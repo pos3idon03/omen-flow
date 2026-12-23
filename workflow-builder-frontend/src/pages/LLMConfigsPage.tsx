@@ -251,14 +251,14 @@ export default function LLMConfigsPage() {
 
         {loading && configs.length === 0 && (
           <div className="flex items-center justify-center h-64">
-            <Loader2 className="animate-spin text-spotify-green" size={32} />
+            <Loader2 className="animate-spin text-accent-ink" size={32} />
           </div>
         )}
 
         <div className="overflow-x-auto">
           <table className="table-cards w-full text-sm text-left">
             <thead>
-              <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+              <tr className="border-b border-line text-ink-subtle text-xs">
                 <SortableHeader label="Vendor" sortKey="vendor_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
                 <SortableHeader label="Model" sortKey="name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
                 <SortableHeader label="Type" sortKey="type" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
@@ -273,33 +273,33 @@ export default function LLMConfigsPage() {
             </thead>
             <tbody>
               {sortedItems.map((c) => (
-                <tr key={c.id} className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors">
-                  <td className="py-3 px-4 text-spotify-white font-medium">
+                <tr key={c.id} className="border-b border-line hover:bg-surface-sunken/60 transition-colors">
+                  <td className="py-3 px-4 text-ink font-medium">
                     <span className="flex items-center gap-2">
                       <BrandIcon vendor={c.vendor_name} size={16} className="shrink-0 opacity-80" />
                       {c.vendor_name}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-spotify-silver">{c.name}</td>
+                  <td className="py-3 px-4 text-ink-muted">{c.name}</td>
                   <td className="py-3 px-4">
-                    <span className="px-2 py-0.5 rounded-full text-xs bg-spotify-gray text-spotify-silver">{c.type}</span>
+                    <span className="px-2 py-0.5 rounded-full text-xs bg-surface-sunken text-ink-muted">{c.type}</span>
                   </td>
                   <td className="py-3 px-4">
-                    <span className={`px-2 py-0.5 rounded-full text-xs ${c.status === 'production' ? 'bg-spotify-green/20 text-spotify-green' : 'bg-spotify-gray text-spotify-silver'}`}>
+                    <span className={`px-2 py-0.5 rounded-full text-xs ${c.status === 'production' ? 'bg-success-soft text-success' : 'bg-surface-sunken text-ink-muted'}`}>
                       {c.status}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-spotify-silver">{c.temperature}</td>
-                  <td className="py-3 px-4 text-spotify-silver">{c.max_tokens}</td>
+                  <td className="py-3 px-4 text-ink-muted">{c.temperature}</td>
+                  <td className="py-3 px-4 text-ink-muted">{c.max_tokens}</td>
                   <td className="py-3 px-4">
-                    <span className={`text-xs ${c.has_api_key ? 'text-spotify-green' : 'text-spotify-lightgray'}`}>
+                    <span className={`text-xs ${c.has_api_key ? 'text-accent-ink' : 'text-ink-subtle'}`}>
                       {c.has_api_key ? 'Set' : 'Default'}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-spotify-silver text-xs truncate max-w-[200px]" title={c.base_url || ''}>
+                  <td className="py-3 px-4 text-ink-muted text-xs truncate max-w-[200px]" title={c.base_url || ''}>
                     {c.base_url || '—'}
                   </td>
-                  <td className="py-3 px-4 text-spotify-silver text-xs truncate max-w-[220px]" title={c.notes || ''}>
+                  <td className="py-3 px-4 text-ink-muted text-xs truncate max-w-[220px]" title={c.notes || ''}>
                     {c.notes?.trim() ? c.notes : '—'}
                   </td>
                   {canBuild && (
@@ -326,7 +326,7 @@ export default function LLMConfigsPage() {
                         >
                           {deletingId === c.id
                             ? <Loader2 size={12} className="animate-spin" />
-                            : <Trash2 size={12} className="text-red-400" />}
+                            : <Trash2 size={12} className="text-danger" />}
                         </Button>
                       </div>
                     </td>
@@ -339,7 +339,7 @@ export default function LLMConfigsPage() {
 
         {!loading && configs.length === 0 && (
           <div className="flex flex-col items-center justify-center h-64">
-            <p className="text-spotify-silver mb-4">No LLM configurations yet.</p>
+            <p className="text-ink-muted mb-4">No LLM configurations yet.</p>
             {canBuild && <Button onClick={openCreate}><Plus size={16} /> Create Config</Button>}
           </div>
         )}
@@ -356,15 +356,15 @@ export default function LLMConfigsPage() {
       >
         <div className="space-y-4">
           {!hasVendorCatalog && (
-            <div className="rounded-lg border border-spotify-gray bg-spotify-gray/30 p-4">
-              <p className="text-sm text-spotify-silver">
+            <div className="rounded-lg border border-line bg-surface-sunken/60 p-4">
+              <p className="text-sm text-ink-muted">
                 Add at least one entry in `LLM Vendors` before creating an LLM config.
               </p>
             </div>
           )}
           {vendorCatalogError && (
-            <div className="rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-4">
-              <p className="text-sm text-spotify-red">{vendorCatalogError}</p>
+            <div className="rounded-lg border border-danger/40 bg-danger-soft p-4">
+              <p className="text-sm text-danger">{vendorCatalogError}</p>
             </div>
           )}
           <Select
@@ -413,7 +413,7 @@ export default function LLMConfigsPage() {
           {vendorName.toLowerCase() === TYPESAFE ? (
             <div className="space-y-1.5">
               <Input label="Base URL" placeholder="Empty for api.typesafe.ai" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-              <p className="text-xs text-spotify-lightgray">
+              <p className="text-xs text-ink-subtle">
                 Empty asks TypeSafe. Enter the address of another host of the System One API, such as Azure AI Foundry, to
                 ask it there; it then needs its own API key. Choose this config in Settings → Decision Models.
               </p>
@@ -452,17 +452,17 @@ export default function LLMConfigsPage() {
               aria-describedby="llm-key-reason llm-save-error"
             />
             {needsKey && (
-              <p id="llm-key-reason" className="text-sm text-spotify-silver break-words">
+              <p id="llm-key-reason" className="text-sm text-ink-muted break-words">
                 The saved key belongs to {editingConfig.vendor_name}
                 {editingConfig.base_url ? ` at ${editingConfig.base_url}` : ''}, so it is not sent to another vendor or
                 address. Enter the key for the new one, or remove the saved key.
               </p>
             )}
             {hasSavedKey && !copyFromConfigId && (
-              <label className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+              <label className="flex items-center gap-2 text-sm text-ink-muted cursor-pointer">
                 <input
                   type="checkbox"
-                  className="accent-spotify-green"
+                  className="accent-accent"
                   checked={removeKey}
                   onChange={(e) => {
                     setRemoveKey(e.target.checked);
@@ -473,7 +473,7 @@ export default function LLMConfigsPage() {
               </label>
             )}
             {saveError && (
-              <p id="llm-save-error" role="alert" className="text-sm text-spotify-red break-words">{saveError}</p>
+              <p id="llm-save-error" role="alert" className="text-sm text-danger break-words">{saveError}</p>
             )}
           </div>
           <div className="flex justify-end gap-3 pt-2">
@@ -487,8 +487,8 @@ export default function LLMConfigsPage() {
 
       <Modal open={!!confirmDeleteConfig} onClose={() => setConfirmDeleteConfig(null)} title="Delete LLM Config">
         <div className="space-y-4">
-          <p className="text-sm text-spotify-silver">
-            Are you sure you want to delete <span className="text-spotify-white font-medium">{confirmDeleteConfig?.vendor_name} / {confirmDeleteConfig?.name}</span>? This action cannot be undone.
+          <p className="text-sm text-ink-muted">
+            Are you sure you want to delete <span className="text-ink font-medium">{confirmDeleteConfig?.vendor_name} / {confirmDeleteConfig?.name}</span>? This action cannot be undone.
           </p>
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={() => setConfirmDeleteConfig(null)}>Cancel</Button>

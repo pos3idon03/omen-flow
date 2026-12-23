@@ -254,13 +254,13 @@ export default function AgentConfigTabs({
     <>
       <div className="flex flex-col h-full">
         {/* Tab bar */}
-        <div className="flex flex-wrap gap-2 border-b border-spotify-gray pb-3 mb-4 shrink-0">
+        <div className="flex flex-wrap gap-2 border-b border-line pb-3 mb-4 shrink-0">
           {TABS.map((t) => (
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors
-                ${tab === t.key ? 'bg-spotify-green text-white' : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white'}`}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors
+                ${tab === t.key ? 'bg-accent-soft text-accent-ink' : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'}`}
             >
               {t.label}
             </button>
@@ -281,12 +281,12 @@ export default function AgentConfigTabs({
           {tab === 'llm' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <p className="text-sm text-spotify-silver">LLM Configuration</p>
+                <p className="text-sm text-ink-muted">LLM Configuration</p>
                 <Button size="sm" variant="secondary" onClick={() => setLlmModalOpen(true)}>
                   <Cpu size={12} /> {hasModel(config.llm_config as InlineLLMConfig | undefined) ? 'Change' : 'Select'}
                 </Button>
               </div>
-              <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
+              <div className="bg-surface-sunken rounded-lg p-3 text-sm text-ink-muted">
                 <ModelSummary config={config.llm_config as InlineLLMConfig | undefined} />
               </div>
             </div>
@@ -301,8 +301,8 @@ export default function AgentConfigTabs({
               <div className="space-y-4">
                 <div className="space-y-3">
                   <div className="flex items-center gap-2">
-                    <BookOpen size={14} className="text-spotify-silver" />
-                    <p className="text-sm text-spotify-silver">Select from Prompt Library</p>
+                    <BookOpen size={14} className="text-ink-muted" />
+                    <p className="text-sm text-ink-muted">Select from Prompt Library</p>
                   </div>
                   <select
                     value={String(config.prompt_id ?? '')}
@@ -326,7 +326,7 @@ export default function AgentConfigTabs({
                         });
                       }
                     }}
-                    className="w-full bg-spotify-darkgray border border-spotify-gray rounded-md px-3 py-2 text-sm text-spotify-white focus:outline-none focus:border-spotify-green"
+                    className="w-full bg-surface border border-line-strong rounded-md px-3 py-2 text-sm text-ink focus:outline-none focus:border-focus"
                   >
                     <option value="">-- None (custom prompt) --</option>
                     {libraryPrompts.map((p) => (
@@ -342,9 +342,9 @@ export default function AgentConfigTabs({
                         type="checkbox"
                         checked={saveToLibrary}
                         onChange={(e) => setSaveToLibrary(e.target.checked)}
-                        className="accent-spotify-green"
+                        className="accent-accent"
                       />
-                      <span className="text-sm text-spotify-silver">Save to Prompt Library</span>
+                      <span className="text-sm text-ink-muted">Save to Prompt Library</span>
                     </label>
                     {saveToLibrary && (
                       <Input
@@ -358,14 +358,14 @@ export default function AgentConfigTabs({
                 )}
 
                 {promptId && (
-                  <div className="flex items-center gap-2 p-2 rounded-lg bg-spotify-green/10 border border-spotify-green/20">
-                    <p className="text-xs text-spotify-green">
+                  <div className="flex items-center gap-2 p-2 rounded-lg bg-accent-soft border border-accent/40">
+                    <p className="text-xs text-accent-ink">
                       Linked to library prompt. Changes will update the library entry on save.
                     </p>
                   </div>
                 )}
 
-                <p className="text-sm text-spotify-silver font-medium">Prompt Configuration</p>
+                <p className="text-sm text-ink-muted font-medium">Prompt Configuration</p>
 
                 <TextArea
                   label="Role"
@@ -403,11 +403,11 @@ export default function AgentConfigTabs({
           {tab === 'skills' && (
             <div className="space-y-4">
               <div className="flex items-center gap-2 mb-2">
-                <Wrench size={14} className="text-spotify-silver" />
-                <p className="text-sm text-spotify-silver">Select tools for this agent</p>
+                <Wrench size={14} className="text-ink-muted" />
+                <p className="text-sm text-ink-muted">Select tools for this agent</p>
               </div>
               {tools.length === 0 ? (
-                <p className="text-sm text-spotify-lightgray">No tools registered. Create tools in the Tools page.</p>
+                <p className="text-sm text-ink-subtle">No tools registered. Create tools in the Tools page.</p>
               ) : (
                 <div className="space-y-1">
                   {groupedSkills.map((section) => {
@@ -417,28 +417,28 @@ export default function AgentConfigTabs({
                     const sectionActive = section.tools.filter((t) => isToolAuthorized(t)).length;
                     const sectionEnabled = section.tools.filter((t) => enabledSkills.includes(t.id)).length;
                     return (
-                      <div key={section.key} className="rounded-lg overflow-hidden border border-spotify-gray/30">
+                      <div key={section.key} className="rounded-lg overflow-hidden border border-line">
                         <button
                           type="button"
-                          className="w-full flex items-center gap-2 py-2.5 px-4 bg-spotify-gray/60 hover:bg-spotify-gray/70 transition-colors select-none"
+                          className="w-full flex items-center gap-2 py-2.5 px-4 bg-surface-sunken hover:bg-surface-sunken transition-colors select-none"
                           onClick={() => toggleSkillSection(section.key)}
                         >
                           <span
                             className="transition-transform duration-200 inline-flex"
                             style={{ transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
                           >
-                            <ChevronDown size={16} className="text-spotify-silver" />
+                            <ChevronDown size={16} className="text-ink-muted" />
                           </span>
-                          <span className="text-spotify-white font-semibold text-sm">{section.label}</span>
-                          <span className="text-xs text-spotify-lightgray ml-1">
+                          <span className="text-ink font-semibold text-sm">{section.label}</span>
+                          <span className="text-xs text-ink-subtle ml-1">
                             {sectionTotal} {sectionTotal === 1 ? 'tool' : 'tools'}
                           </span>
                           <span className="ml-auto flex items-center gap-2 text-xs font-semibold">
-                            <span className={sectionActive > 0 ? 'text-purple-400' : 'text-spotify-lightgray'}>
+                            <span className={sectionActive > 0 ? 'text-accent-ink' : 'text-ink-subtle'}>
                               Active: {sectionActive}/{sectionTotal}
                             </span>
-                            <span className="text-spotify-lightgray">|</span>
-                            <span className={sectionEnabled > 0 ? 'text-spotify-green' : 'text-spotify-lightgray'}>
+                            <span className="text-ink-subtle">|</span>
+                            <span className={sectionEnabled > 0 ? 'text-success' : 'text-ink-subtle'}>
                               Enabled: {sectionEnabled}/{sectionTotal}
                             </span>
                           </span>
@@ -453,7 +453,7 @@ export default function AgentConfigTabs({
                               const hasGuard = approvalConfigs[tool.id]?.enabled;
 
                               return (
-                                <div key={tool.id} className="border-t border-spotify-gray/20 hover:bg-spotify-gray/20 transition-colors">
+                                <div key={tool.id} className="border-t border-line hover:bg-surface-sunken/60 transition-colors">
                                   <label className="flex items-center gap-3 px-4 py-2 cursor-pointer">
                                     <input
                                       type="checkbox"
@@ -477,17 +477,17 @@ export default function AgentConfigTabs({
                                           updateConfig('skills', nextSkills);
                                         }
                                       }}
-                                      className="accent-spotify-green"
+                                      className="accent-accent"
                                     />
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center gap-2">
                                         <BrandIcon name={tool.source_tool || tool.name} size={14} className="shrink-0 opacity-80" />
-                                        <p className="text-sm text-spotify-white">{tool.name}</p>
+                                        <p className="text-sm text-ink">{tool.name}</p>
                                         {hasGuard && (
-                                          <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/30">Guard</span>
+                                          <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-warning-soft text-warning border border-warning/40">Guard</span>
                                         )}
                                       </div>
-                                      <p className="text-[10px] text-spotify-lightgray truncate">{tool.description}</p>
+                                      <p className="text-xs text-ink-subtle truncate">{tool.description}</p>
                                     </div>
                                     {checked && (
                                       <GuardButton
@@ -546,8 +546,8 @@ export default function AgentConfigTabs({
             return (
               <div className="space-y-6">
                 <div className="flex items-center gap-2 mb-2">
-                  <Shield size={14} className="text-spotify-silver" />
-                  <p className="text-sm text-spotify-silver">PII Guardrails</p>
+                  <Shield size={14} className="text-ink-muted" />
+                  <p className="text-sm text-ink-muted">PII Guardrails</p>
                 </div>
 
                 <Toggle
@@ -559,7 +559,7 @@ export default function AgentConfigTabs({
 
                 {piiCfg.enabled && (
                   <>
-                    <div className="border-t border-spotify-gray pt-4">
+                    <div className="border-t border-line pt-4">
                       <Select
                         label="Strategy"
                         options={PII_STRATEGY_OPTIONS}
@@ -570,8 +570,8 @@ export default function AgentConfigTabs({
                       />
                     </div>
 
-                    <div className="border-t border-spotify-gray pt-4">
-                      <p className="text-sm text-spotify-silver font-medium mb-3">
+                    <div className="border-t border-line pt-4">
+                      <p className="text-sm text-ink-muted font-medium mb-3">
                         PII types to detect
                       </p>
                       <div className="grid grid-cols-2 gap-2">
@@ -586,8 +586,8 @@ export default function AgentConfigTabs({
                       </div>
                     </div>
 
-                    <div className="border-t border-spotify-gray pt-4 space-y-2">
-                      <p className="text-sm text-spotify-silver font-medium mb-3">
+                    <div className="border-t border-line pt-4 space-y-2">
+                      <p className="text-sm text-ink-muted font-medium mb-3">
                         Scan direction
                       </p>
                       <Toggle
@@ -611,11 +611,11 @@ export default function AgentConfigTabs({
                       />
                     </div>
 
-                    <div className="border-t border-spotify-gray pt-4">
-                      <p className="text-sm text-spotify-silver font-medium mb-3">
+                    <div className="border-t border-line pt-4">
+                      <p className="text-sm text-ink-muted font-medium mb-3">
                         Whitelisted emails
                       </p>
-                      <p className="text-xs text-spotify-silver mb-2">
+                      <p className="text-xs text-ink-muted mb-2">
                         Emails that should not be flagged as PII
                       </p>
                       <div className="flex gap-2">
@@ -646,12 +646,12 @@ export default function AgentConfigTabs({
                             <span
                               key={email}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full
-                                bg-spotify-gray text-spotify-white text-xs"
+                                bg-surface-sunken text-ink text-xs"
                             >
                               {email}
                               <button
                                 onClick={() => removeWhitelistedEmail(email)}
-                                className="text-spotify-silver hover:text-spotify-white transition-colors"
+                                className="text-ink-muted hover:text-ink transition-colors"
                               >
                                 <X size={12} />
                               </button>
@@ -670,25 +670,25 @@ export default function AgentConfigTabs({
           {tab === 'templates' && (
             <div className="space-y-4">
               <div className="flex items-center gap-2 mb-2">
-                <FileSpreadsheet size={14} className="text-spotify-silver" />
-                <p className="text-sm text-spotify-silver">Select document templates for this agent</p>
+                <FileSpreadsheet size={14} className="text-ink-muted" />
+                <p className="text-sm text-ink-muted">Select document templates for this agent</p>
               </div>
               {docTemplates.length === 0 ? (
-                <p className="text-sm text-spotify-lightgray">No templates available. Upload templates in the Settings page.</p>
+                <p className="text-sm text-ink-subtle">No templates available. Upload templates in the Settings page.</p>
               ) : (
                 <div className="space-y-2">
                   {docTemplates.map((tmpl) => {
                     const templateIds = (config.template_ids as string[]) || [];
                     const checked = templateIds.includes(tmpl.id);
                     const catColors: Record<string, string> = {
-                      presentation: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
-                      newsletter: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
-                      spreadsheet: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-                      report: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-                      other: 'bg-gray-500/15 text-spotify-lightgray border-gray-500/30',
+                      presentation: 'bg-info-soft text-info border-info/40',
+                      newsletter: 'bg-accent-soft text-accent-ink border-accent/40',
+                      spreadsheet: 'bg-success-soft text-success border-success/40',
+                      report: 'bg-warning-soft text-warning border-warning/40',
+                      other: 'bg-surface-sunken text-ink-subtle border-line',
                     };
                     return (
-                      <div key={tmpl.id} className="rounded-lg border border-transparent hover:border-spotify-gray/40">
+                      <div key={tmpl.id} className="rounded-lg border border-transparent hover:border-line">
                         <label className="flex items-center gap-3 p-2 cursor-pointer">
                           <input
                             type="checkbox"
@@ -699,18 +699,18 @@ export default function AgentConfigTabs({
                                 : [...templateIds, tmpl.id];
                               updateConfig('template_ids', next);
                             }}
-                            className="accent-spotify-green"
+                            className="accent-accent"
                           />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2">
-                              <p className="text-sm text-spotify-white">{tmpl.name}</p>
-                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium border ${catColors[tmpl.category] || catColors.other}`}>
+                              <p className="text-sm text-ink">{tmpl.name}</p>
+                              <span className={`px-1.5 py-0.5 rounded text-xs font-medium border ${catColors[tmpl.category] || catColors.other}`}>
                                 {tmpl.category}
                               </span>
-                              <span className="text-[10px] text-spotify-lightgray uppercase">.{tmpl.file_type}</span>
+                              <span className="text-xs text-ink-subtle uppercase">.{tmpl.file_type}</span>
                             </div>
                             {tmpl.description && (
-                              <p className="text-[10px] text-spotify-lightgray truncate">{tmpl.description}</p>
+                              <p className="text-xs text-ink-subtle truncate">{tmpl.description}</p>
                             )}
                           </div>
                         </label>
@@ -743,8 +743,8 @@ export default function AgentConfigTabs({
             return (
               <div className="space-y-4">
                 <div className="flex items-center gap-2 mb-2">
-                  <Database size={14} className="text-spotify-silver" />
-                  <p className="text-sm text-spotify-silver">Connect a Knowledge Graph to this agent</p>
+                  <Database size={14} className="text-ink-muted" />
+                  <p className="text-sm text-ink-muted">Connect a Knowledge Graph to this agent</p>
                 </div>
                 <Select
                   label="Knowledge Graph Store"
@@ -764,7 +764,7 @@ export default function AgentConfigTabs({
                   ]}
                 />
                 {ragStores.length === 0 && (
-                  <p className="text-xs text-spotify-lightgray">
+                  <p className="text-xs text-ink-subtle">
                     No knowledge graphs available. Create one in the Knowledge Graphs page.
                   </p>
                 )}
@@ -782,18 +782,18 @@ export default function AgentConfigTabs({
                         type="checkbox"
                         checked={useGraph}
                         onChange={(e) => updateRag({ use_graph: e.target.checked })}
-                        className="accent-spotify-green"
+                        className="accent-accent"
                       />
-                      <span className="text-sm text-spotify-silver">Use Graph Traversal</span>
+                      <span className="text-sm text-ink-muted">Use Graph Traversal</span>
                     </label>
                     <label className="flex items-center gap-3 p-2">
                       <input
                         type="checkbox"
                         checked={useVector}
                         onChange={(e) => updateRag({ use_vector: e.target.checked })}
-                        className="accent-spotify-green"
+                        className="accent-accent"
                       />
-                      <span className="text-sm text-spotify-silver">Use Vector Similarity</span>
+                      <span className="text-sm text-ink-muted">Use Vector Similarity</span>
                     </label>
                   </>
                 )}
@@ -837,7 +837,7 @@ export default function AgentConfigTabs({
                     { value: 'deep_agent', label: 'Deep Agent (Planning + Subagents)' },
                   ]}
                 />
-                <p className="text-[10px] text-spotify-lightgray mt-1">
+                <p className="text-xs text-ink-subtle mt-1">
                   {String(config.execution_mode || 'solo') === 'plan_execute'
                     ? 'Agent creates a step-by-step plan first, then executes each step with tools.'
                     : String(config.execution_mode || 'solo') === 'crew'
@@ -884,30 +884,30 @@ export default function AgentConfigTabs({
                 return (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-medium text-spotify-white flex items-center gap-1.5">
+                      <label className="text-xs font-medium text-ink flex items-center gap-1.5">
                         <Users size={13} /> Team Members ({crewMembers.length})
                       </label>
-                      <button type="button" onClick={addMember} className="flex items-center gap-1 px-2 py-1 text-[11px] rounded bg-spotify-green/15 text-spotify-green hover:bg-spotify-green/25 transition-colors">
+                      <button type="button" onClick={addMember} className="flex items-center gap-1 px-2 py-1 text-xs rounded-md bg-accent-soft text-accent-ink hover:bg-accent-soft transition-colors">
                         <Plus size={12} /> Add Member
                       </button>
                     </div>
                     {crewMembers.length === 0 && (
-                      <p className="text-[11px] text-spotify-lightgray italic">No team members yet.</p>
+                      <p className="text-xs text-ink-subtle italic">No team members yet.</p>
                     )}
                     {crewMembers.map((member, idx) => {
                       const memberToolIds = new Set(member.tools || []);
                       const availableTools = tools.filter((t) => agentSkills.includes(t.id));
                       return (
-                        <div key={member._uid ?? `member-${idx}`} className="p-3 rounded-lg border border-spotify-gray/40 bg-spotify-gray/20 space-y-2">
+                        <div key={member._uid ?? `member-${idx}`} className="p-3 rounded-lg border border-line bg-surface-sunken/60 space-y-2">
                           <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-medium text-spotify-silver">Member {idx + 1}</span>
-                            <button type="button" onClick={() => removeMember(idx)} className="p-1 rounded text-spotify-silver hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
+                            <span className="text-xs font-medium text-ink-muted">Member {idx + 1}</span>
+                            <button type="button" onClick={() => removeMember(idx)} className="p-1 rounded-md text-ink-muted hover:text-danger transition-colors"><Trash2 size={13} /></button>
                           </div>
                           <Input label="Name" placeholder="e.g. Researcher" value={member.name} onChange={(e) => updateMember(idx, { name: e.target.value })} />
                           <TextArea label="Role" placeholder="Describe this member's expertise..." value={member.role} onChange={(e) => updateMember(idx, { role: e.target.value })} rows={2} />
                           {availableTools.length > 0 && (
                             <div>
-                              <label className="text-[11px] font-medium text-spotify-silver mb-1 block">Tool Subset</label>
+                              <label className="text-xs font-medium text-ink-muted mb-1 block">Tool Subset</label>
                               <div className="flex flex-wrap gap-1.5">
                                 {availableTools.map((tool) => {
                                   const selected = memberToolIds.has(tool.id);
@@ -915,7 +915,7 @@ export default function AgentConfigTabs({
                                     <button key={tool.id} type="button" onClick={() => {
                                       const nextTools = selected ? (member.tools || []).filter((t) => t !== tool.id) : [...(member.tools || []), tool.id];
                                       updateMember(idx, { tools: nextTools });
-                                    }} className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] border transition-colors ${selected ? 'bg-spotify-green/20 text-spotify-green border-spotify-green/40' : 'bg-spotify-gray/30 text-spotify-silver border-spotify-gray/40 hover:border-spotify-silver/40'}`}>
+                                    }} className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs border transition-colors ${selected ? 'bg-accent-soft text-accent-ink border-accent/40' : 'bg-surface-sunken/60 text-ink-muted border-line hover:border-ink-subtle'}`}>
                                       <BrandIcon name={tool.source_tool || tool.name} size={10} className="shrink-0 opacity-80" />
                                       {tool.name}
                                     </button>
@@ -952,21 +952,21 @@ export default function AgentConfigTabs({
                 return (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-medium text-spotify-white flex items-center gap-1.5">
+                      <label className="text-xs font-medium text-ink flex items-center gap-1.5">
                         <Users size={13} /> Perspectives ({perspectives.length})
                       </label>
-                      <button type="button" onClick={addPerspective} className="flex items-center gap-1 px-2 py-1 text-[11px] rounded bg-spotify-green/15 text-spotify-green hover:bg-spotify-green/25 transition-colors">
+                      <button type="button" onClick={addPerspective} className="flex items-center gap-1 px-2 py-1 text-xs rounded-md bg-accent-soft text-accent-ink hover:bg-accent-soft transition-colors">
                         <Plus size={12} /> Add Perspective
                       </button>
                     </div>
                     {perspectives.length === 0 && (
-                      <p className="text-[11px] text-spotify-lightgray italic">No perspectives yet.</p>
+                      <p className="text-xs text-ink-subtle italic">No perspectives yet.</p>
                     )}
                     {perspectives.map((perspective, idx) => (
-                      <div key={perspective._uid ?? `perspective-${idx}`} className="p-3 rounded-lg border border-spotify-gray/40 bg-spotify-gray/20 space-y-2">
+                      <div key={perspective._uid ?? `perspective-${idx}`} className="p-3 rounded-lg border border-line bg-surface-sunken/60 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-medium text-spotify-silver">Perspective {idx + 1}</span>
-                          <button type="button" onClick={() => removePerspective(idx)} className="p-1 rounded text-spotify-silver hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
+                          <span className="text-xs font-medium text-ink-muted">Perspective {idx + 1}</span>
+                          <button type="button" onClick={() => removePerspective(idx)} className="p-1 rounded-md text-ink-muted hover:text-danger transition-colors"><Trash2 size={13} /></button>
                         </div>
                         <Input label="Name" placeholder="e.g. Optimist" value={perspective.name} onChange={(e) => updatePerspective(idx, { name: e.target.value })} />
                         <TextArea label="Stance" placeholder="Describe this perspective's position..." value={perspective.stance} onChange={(e) => updatePerspective(idx, { stance: e.target.value })} rows={2} />
@@ -986,32 +986,32 @@ export default function AgentConfigTabs({
                 };
                 return (
                   <div className="space-y-3">
-                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
-                      <input type="checkbox" checked={deepCfg.enable_subagents !== false} onChange={(e) => updateDeepConfig({ enable_subagents: e.target.checked })} className="accent-spotify-green" />
+                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
+                      <input type="checkbox" checked={deepCfg.enable_subagents !== false} onChange={(e) => updateDeepConfig({ enable_subagents: e.target.checked })} className="accent-accent" />
                       <div>
-                        <span className="text-sm font-medium text-black">Enable Subagents</span>
-                        <p className="text-[10px] text-gray-600 mt-0.5">Allow delegation of focused subtasks to isolated subagents.</p>
+                        <span className="text-sm font-medium text-ink">Enable Subagents</span>
+                        <p className="text-xs text-ink-muted mt-0.5">Allow delegation of focused subtasks to isolated subagents.</p>
                       </div>
                     </label>
-                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
-                      <input type="checkbox" checked={deepCfg.enable_filesystem !== false} onChange={(e) => updateDeepConfig({ enable_filesystem: e.target.checked })} className="accent-spotify-green" />
+                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
+                      <input type="checkbox" checked={deepCfg.enable_filesystem !== false} onChange={(e) => updateDeepConfig({ enable_filesystem: e.target.checked })} className="accent-accent" />
                       <div>
-                        <span className="text-sm font-medium text-black">Enable Filesystem Tools</span>
-                        <p className="text-[10px] text-gray-600 mt-0.5">Let the deep agent use virtual file operations for context management.</p>
+                        <span className="text-sm font-medium text-ink">Enable Filesystem Tools</span>
+                        <p className="text-xs text-ink-muted mt-0.5">Let the deep agent use virtual file operations for context management.</p>
                       </div>
                     </label>
-                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
-                      <input type="checkbox" checked={deepCfg.enable_memory !== false} onChange={(e) => updateDeepConfig({ enable_memory: e.target.checked })} className="accent-spotify-green" />
+                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
+                      <input type="checkbox" checked={deepCfg.enable_memory !== false} onChange={(e) => updateDeepConfig({ enable_memory: e.target.checked })} className="accent-accent" />
                       <div>
-                        <span className="text-sm font-medium text-black">Enable Memory</span>
-                        <p className="text-[10px] text-gray-600 mt-0.5">Inject cross-run memories into the agent&apos;s virtual filesystem for learning from past runs.</p>
+                        <span className="text-sm font-medium text-ink">Enable Memory</span>
+                        <p className="text-xs text-ink-muted mt-0.5">Inject cross-run memories into the agent&apos;s virtual filesystem for learning from past runs.</p>
                       </div>
                     </label>
-                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
-                      <input type="checkbox" checked={deepCfg.enable_skills === true} onChange={(e) => updateDeepConfig({ enable_skills: e.target.checked })} className="accent-spotify-green" />
+                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
+                      <input type="checkbox" checked={deepCfg.enable_skills === true} onChange={(e) => updateDeepConfig({ enable_skills: e.target.checked })} className="accent-accent" />
                       <div>
-                        <span className="text-sm font-medium text-black">Progressive Skill Loading</span>
-                        <p className="text-[10px] text-gray-600 mt-0.5">Load tool instructions on-demand as SDK skills instead of injecting all into the system prompt.</p>
+                        <span className="text-sm font-medium text-ink">Progressive Skill Loading</span>
+                        <p className="text-xs text-ink-muted mt-0.5">Load tool instructions on-demand as SDK skills instead of injecting all into the system prompt.</p>
                       </div>
                     </label>
                     <Input label="Max Subagent Depth" type="number" placeholder="2" value={String(deepCfg.max_subagent_depth ?? 2)} onChange={(e) => updateDeepConfig({ max_subagent_depth: Math.max(1, Math.min(5, parseInt(e.target.value, 10) || 2)) })} />
@@ -1053,18 +1053,18 @@ export default function AgentConfigTabs({
               {isFieldVisible(currentMode, 'max_llm_retries') && (
                 <div>
                   <Input label="Max LLM Retries" type="number" placeholder="3" value={String(config.max_llm_retries ?? 3)} onChange={(e) => updateConfig('max_llm_retries', Math.max(1, parseInt(e.target.value) || 3))} />
-                  <p className="text-xs text-spotify-silver mt-1">How often the agent tries to go on when the model's tool calls cannot be read. The first try asks the model three times.</p>
+                  <p className="text-xs text-ink-muted mt-1">How often the agent tries to go on when the model's tool calls cannot be read. The first try asks the model three times.</p>
                 </div>
               )}
               {isFieldVisible(currentMode, 'summary_max_len') && (
                 <Input label="Summary Max Length" type="number" placeholder="500" value={String(config.summary_max_len ?? 500)} onChange={(e) => updateConfig('summary_max_len', Math.max(100, parseInt(e.target.value) || 500))} />
               )}
               {isFieldVisible(currentMode, 'parallel_tool_calls') && (
-                <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
-                  <input type="checkbox" checked={config.parallel_tool_calls !== false} onChange={(e) => updateConfig('parallel_tool_calls', e.target.checked)} className="accent-spotify-green" />
+                <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-sunken/60 cursor-pointer">
+                  <input type="checkbox" checked={config.parallel_tool_calls !== false} onChange={(e) => updateConfig('parallel_tool_calls', e.target.checked)} className="accent-accent" />
                   <div>
-                    <span className="text-sm font-medium text-black">Parallel Tool Calls</span>
-                    <p className="text-[10px] text-spotify-lightgray mt-0.5">
+                    <span className="text-sm font-medium text-ink">Parallel Tool Calls</span>
+                    <p className="text-xs text-ink-subtle mt-0.5">
                       Execute multiple tool calls from a single LLM response in parallel. Disable for tools with ordering dependencies.
                     </p>
                   </div>
@@ -1081,13 +1081,13 @@ export default function AgentConfigTabs({
                       ...Object.entries(STRATEGY_LABELS).map(([k, v]) => ({ value: k, label: v })),
                     ]}
                   />
-                  <p className="text-[10px] text-spotify-lightgray mt-1">
+                  <p className="text-xs text-ink-subtle mt-1">
                     Appends a reasoning instruction to the system prompt, guiding how the LLM approaches the task.
                   </p>
                 </div>
               )}
               {isFieldVisible(currentMode, 'pdf_ocr_mode') && (
-                <div className="pt-3 border-t border-spotify-gray/40">
+                <div className="pt-3 border-t border-line">
                   <Select
                     label="PDF Processing"
                     value={String(config.pdf_ocr_mode || 'paddleocr')}
@@ -1100,7 +1100,7 @@ export default function AgentConfigTabs({
                       { value: 'llm_ocr', label: 'LLM Vision' },
                     ]}
                   />
-                  <p className="text-[10px] text-spotify-lightgray mt-1">
+                  <p className="text-xs text-ink-subtle mt-1">
                     {String(config.pdf_ocr_mode || 'paddleocr') === 'paddleocr'
                       ? 'PaddleOCR reads the visual layout of the PDF. Best for invoices, scanned documents, and complex layouts.'
                       : String(config.pdf_ocr_mode) === 'auto'
@@ -1120,7 +1120,7 @@ export default function AgentConfigTabs({
         <div className="shrink-0 max-h-24 overflow-y-auto pt-2 empty:hidden"><SaveError text={saveError} /></div>
 
         {/* Save button */}
-        <div className="flex justify-end pt-4 border-t border-spotify-gray mt-4 shrink-0">
+        <div className="flex justify-end pt-4 border-t border-line mt-4 shrink-0">
           {canBuild ? (
             <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || saving}>
               <Save size={14} />

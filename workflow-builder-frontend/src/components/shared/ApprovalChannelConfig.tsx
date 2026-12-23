@@ -34,17 +34,17 @@ export default function ApprovalChannelConfig({ value, onChange }: ApprovalChann
   const botField = () => {
     if (bots.length === 0 && !chosen) {
       if (channelsLoading) {
-        return <p role="status" className="text-sm text-spotify-silver">Loading Slack bots...</p>;
+        return <p role="status" className="text-sm text-ink-muted">Loading Slack bots...</p>;
       }
       if (channelsError) {
         return (
-          <p role="alert" className="text-sm text-spotify-red">
+          <p role="alert" className="text-sm text-danger">
             The Slack bots could not be loaded: {channelsError}
           </p>
         );
       }
       return (
-        <p className="text-sm text-spotify-silver">Add a shared Slack bot under Channels first.</p>
+        <p className="text-sm text-ink-muted">Add a shared Slack bot under Channels first.</p>
       );
     }
     return (
@@ -85,10 +85,10 @@ export default function ApprovalChannelConfig({ value, onChange }: ApprovalChann
           { value: 'slack', label: 'Slack' },
         ]}
       />
-      <div className="space-y-3 pl-2 border-l-2 border-spotify-green/30">
+      <div className="space-y-3 pl-2 border-l-2 border-accent/40">
         {channel === 'slack' && (
           <>
-            <p className="text-sm text-spotify-silver">Anyone in this Slack channel can approve.</p>
+            <p className="text-sm text-ink-muted">Anyone in this Slack channel can approve.</p>
             {botField()}
             <Input
               label="Slack Channel ID"
@@ -108,7 +108,7 @@ export default function ApprovalChannelConfig({ value, onChange }: ApprovalChann
           ]}
         />
         {channel === 'slack' && (
-          <p className="text-xs text-spotify-silver">They can also approve in the app.</p>
+          <p className="text-xs text-ink-muted">They can also approve in the app.</p>
         )}
       </div>
     </div>

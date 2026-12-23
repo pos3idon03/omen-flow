@@ -85,16 +85,16 @@ export default function ApprovalColumn({
   return (
     <div className="flex flex-col h-full min-h-0">
       {!hideTitle && (
-        <h3 className="text-sm font-semibold text-spotify-white mb-3 flex items-center gap-2">
+        <h3 className="text-sm font-semibold text-ink mb-3 flex items-center gap-2">
           {title}
-          <span className="text-xs font-normal text-spotify-lightgray">
+          <span className="text-xs font-normal text-ink-subtle">
             ({approvals.length})
           </span>
         </h3>
       )}
       <div ref={cardContainerRef} className={`space-y-2 ${useFixedPageSize ? '' : 'flex-1 min-h-0 overflow-y-auto'}`}>
         {approvals.length === 0 ? (
-          <p className="text-xs text-spotify-lightgray py-4 text-center">{emptyText}</p>
+          <p className="text-xs text-ink-subtle py-4 text-center">{emptyText}</p>
         ) : (
           visibleApprovals.map((a) => (
             <ApprovalCard
@@ -109,12 +109,12 @@ export default function ApprovalColumn({
         )}
       </div>
       {approvals.length > pageSize && (
-        <div className="mt-3 shrink-0 flex items-center justify-between text-xs text-spotify-lightgray">
+        <div className="mt-3 shrink-0 flex items-center justify-between text-xs text-ink-subtle">
           <button
             type="button"
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             disabled={currentPage === 1}
-            className="px-2 py-1 rounded border border-spotify-line/30 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="btn btn-secondary btn-md"
           >
             Prev
           </button>
@@ -125,7 +125,7 @@ export default function ApprovalColumn({
             type="button"
             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
             disabled={currentPage === totalPages}
-            className="px-2 py-1 rounded border border-spotify-line/30 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="btn btn-secondary btn-md"
           >
             Next
           </button>

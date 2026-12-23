@@ -40,64 +40,64 @@ export default function ChangePasswordForm() {
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
       <div className="relative">
-        <label htmlFor="current-password" className="block text-xs text-spotify-silver mb-1">Current Password</label>
+        <label htmlFor="current-password" className="block text-xs text-ink-muted mb-1">Current Password</label>
         <input
           id="current-password"
           type={showCurrent ? 'text' : 'password'}
           value={currentPassword}
           onChange={(e) => setCurrentPassword(e.target.value)}
-          className="spotify-input w-full pr-10"
+          className="field w-full pr-10"
           required
         />
         <button
           type="button"
           aria-label={showCurrent ? 'Hide the current password' : 'Show the current password'}
-          className="absolute right-0 bottom-0 flex h-[42px] w-10 items-center justify-center rounded-xl text-spotify-silver
-            hover:text-spotify-white focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+          className="absolute right-0 bottom-0 flex h-[42px] w-10 items-center justify-center rounded-md text-ink-muted
+            hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           onClick={() => setShowCurrent(!showCurrent)}
         >
           {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
       </div>
       <div className="relative">
-        <label htmlFor="new-password" className="block text-xs text-spotify-silver mb-1">New Password</label>
+        <label htmlFor="new-password" className="block text-xs text-ink-muted mb-1">New Password</label>
         <input
           id="new-password"
           type={showNew ? 'text' : 'password'}
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
-          className="spotify-input w-full pr-10"
+          className="field w-full pr-10"
           minLength={8}
           required
         />
         <button
           type="button"
           aria-label={showNew ? 'Hide the new password' : 'Show the new password'}
-          className="absolute right-0 bottom-0 flex h-[42px] w-10 items-center justify-center rounded-xl text-spotify-silver
-            hover:text-spotify-white focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+          className="absolute right-0 bottom-0 flex h-[42px] w-10 items-center justify-center rounded-md text-ink-muted
+            hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           onClick={() => setShowNew(!showNew)}
         >
           {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
       </div>
       <div>
-        <label htmlFor="confirm-new-password" className="block text-xs text-spotify-silver mb-1">Confirm New Password</label>
+        <label htmlFor="confirm-new-password" className="block text-xs text-ink-muted mb-1">Confirm New Password</label>
         <input
           id="confirm-new-password"
           type="password"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
-          className="spotify-input w-full"
+          className="field w-full"
           minLength={8}
           required
         />
       </div>
-      {error && <p role="alert" className="text-xs text-spotify-red">{error}</p>}
-      {success && <p role="status" className="text-xs text-green-700">Password updated successfully!</p>}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      {success && <p role="status" className="text-xs text-success">Password updated successfully!</p>}
       <button
         type="submit"
         disabled={loading}
-        className="px-4 py-2 rounded bg-spotify-green text-white text-sm font-medium hover:opacity-90 disabled:opacity-50"
+        className="btn btn-primary btn-md"
       >
         {loading ? 'Updating…' : 'Update Password'}
       </button>

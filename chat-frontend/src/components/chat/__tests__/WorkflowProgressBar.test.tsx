@@ -10,7 +10,7 @@ describe('WorkflowProgressBar', () => {
     const { container } = render(
       <WorkflowProgressBar startedAt={startedAt} expectedDuration={60_000} />,
     );
-    const bar = container.querySelector('.rounded-full.h-1:not(.bg-spotify-gray)');
+    const bar = container.querySelector('.rounded-full.h-1:not(.bg-surface-sunken)');
     expect(bar).toBeInTheDocument();
   });
 

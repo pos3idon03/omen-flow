@@ -37,8 +37,8 @@ export default function ChatView() {
 
   if (isLoading) {
     return (
-      <div role="status" className="flex-1 flex items-center justify-center bg-white">
-        <Loader2 size={28} className="text-spotify-green animate-spin motion-reduce:animate-none" aria-hidden />
+      <div role="status" className="flex-1 flex items-center justify-center bg-canvas">
+        <Loader2 size={28} className="text-accent-ink animate-spin motion-reduce:animate-none" aria-hidden />
         <span className="sr-only">Loading the conversation...</span>
       </div>
     );
@@ -46,17 +46,17 @@ export default function ChatView() {
 
   const failedLoad = loadError && (
     <div role="alert" className="flex flex-wrap items-center justify-center gap-3 px-5 py-3 text-sm">
-      <p className="text-spotify-red break-words">This conversation could not be loaded. {loadError}</p>
+      <p className="text-danger break-words">This conversation could not be loaded. {loadError}</p>
       <Button size="sm" variant="secondary" onClick={() => void reloadHistory()}>Try again</Button>
     </div>
   );
   // Nobody knows here what was asked last, so nothing can be sent.
-  if (isEmpty && failedLoad) return <div className="flex-1 flex items-center justify-center bg-white">{failedLoad}</div>;
+  if (isEmpty && failedLoad) return <div className="flex-1 flex items-center justify-center bg-surface">{failedLoad}</div>;
 
   const shownNotice = notice && notice.conversationId === activeId && (
     <p
       role={notice.failed ? 'alert' : 'status'}
-      className={`shrink-0 px-5 pt-3 text-sm break-words ${notice.failed ? 'text-spotify-red' : 'text-spotify-silver'}`}
+      className={`shrink-0 px-5 pt-3 text-sm break-words ${notice.failed ? 'text-danger' : 'text-ink-muted'}`}
     >
       {notice.text}
       {notice.planId && (
@@ -64,7 +64,7 @@ export default function ChatView() {
           {' '}
           <Link
             to={`/deep-agent/${notice.planId}`}
-            className="font-medium text-spotify-green underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+            className="font-medium text-accent-ink underline rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             Open the plan
           </Link>
@@ -75,19 +75,19 @@ export default function ChatView() {
 
   if (isWelcome && hasJobPosition) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col items-center overflow-y-auto bg-white px-4">
+      <div className="flex-1 min-h-0 flex flex-col items-center overflow-y-auto bg-canvas px-4">
         <div className="flex-1" />
-        <div className="animate-fadeIn shrink-0 text-center mb-4">
+        <div className="animate-rise shrink-0 text-center mb-4">
           {displayName && (
-            <h1 className="text-xl font-semibold text-spotify-silver mb-1">
+            <h1 className="text-xl font-semibold text-ink-muted mb-1">
               Hi {displayName}
             </h1>
           )}
-          <p className="text-3xl font-light text-spotify-white">
+          <p className="text-3xl font-light text-ink">
             Where should we start?
           </p>
         </div>
-        <div className="w-full max-w-[720px] shrink-0 animate-fadeIn" style={{ animationDelay: '0.15s' }}>
+        <div className="w-full max-w-[720px] shrink-0 animate-rise" style={{ animationDelay: '0.15s' }}>
           {shownNotice}
           <ChatInput disabled={!canSend} />
         </div>
@@ -98,13 +98,13 @@ export default function ChatView() {
 
   if (isWelcome && !hasJobPosition) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-white px-4">
-        <div className="animate-fadeIn text-center">
-          <MessageSquare size={48} className="mx-auto text-spotify-gray mb-4" />
-          <h2 className="text-lg font-semibold text-spotify-silver mb-2">
+      <div className="flex-1 flex flex-col items-center justify-center bg-canvas px-4">
+        <div className="animate-rise text-center">
+          <MessageSquare size={48} className="mx-auto text-line-strong mb-4" />
+          <h2 className="text-lg font-semibold text-ink-muted mb-2">
             No conversation selected
           </h2>
-          <p className="text-sm text-spotify-lightgray max-w-md">
+          <p className="text-sm text-ink-subtle max-w-md">
             Select a conversation from the list or start a new one by choosing a position from the sidebar.
           </p>
         </div>
@@ -113,12 +113,12 @@ export default function ChatView() {
   }
 
   return (
-    <div className="flex-1 flex flex-col overflow-hidden bg-white">
+    <div className="flex-1 flex flex-col overflow-hidden bg-surface">
       {failedLoad}
       <MessageList>{question && !running && <InterruptPrompt key={question.id} message={question} />}</MessageList>
 
       {proposal && !running && (
-        <div className="min-h-[96px] max-h-[60%] overflow-y-auto border-t border-spotify-gray">
+        <div className="min-h-[96px] max-h-[60%] overflow-y-auto border-t border-line">
           <WorkflowConfirmation key={proposal.id} proposal={proposal.proposal!} />
         </div>
       )}

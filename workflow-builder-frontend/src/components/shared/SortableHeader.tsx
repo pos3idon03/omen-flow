@@ -20,16 +20,16 @@ export default function SortableHeader({
 
   return (
     <th
-      className="py-3 px-4 cursor-pointer select-none group hover:text-spotify-white transition-colors"
+      className="py-3 px-4 cursor-pointer select-none group hover:text-ink transition-colors"
       onClick={() => onSort(sortKey)}
     >
       <span className="inline-flex items-center gap-1">
         {label}
         {isActive ? (
           direction === 'asc' ? (
-            <ChevronUp size={14} className="text-spotify-green" />
+            <ChevronUp size={14} className="text-accent-ink" />
           ) : (
-            <ChevronDown size={14} className="text-spotify-green" />
+            <ChevronDown size={14} className="text-accent-ink" />
           )
         ) : (
           <ChevronsUpDown

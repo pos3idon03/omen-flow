@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Info } from 'lucide-react';
+import Pop from './Pop';
 
 interface InfoTooltipProps {
   text: string;
@@ -10,7 +11,6 @@ export default function InfoTooltip({ text, size = 14 }: InfoTooltipProps) {
   const [visible, setVisible] = useState(false);
   const [position, setPosition] = useState<'bottom' | 'top'>('bottom');
   const iconRef = useRef<HTMLSpanElement>(null);
-  const tooltipRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!visible || !iconRef.current) return;
@@ -28,16 +28,15 @@ export default function InfoTooltip({ text, size = 14 }: InfoTooltipProps) {
     >
       <Info
         size={size}
-        className="text-spotify-lightgray hover:text-spotify-green transition-colors cursor-help"
+        className="text-ink-subtle hover:text-accent-ink transition-colors cursor-help"
       />
       {visible && (
-        <div
-          ref={tooltipRef}
-          className={`absolute z-50 w-64 px-3 py-2 text-xs leading-relaxed text-spotify-silver bg-spotify-darkgray border border-spotify-gray rounded-lg shadow-lg whitespace-pre-line
+        <Pop
+          className={`tip absolute w-64 px-3 py-2 font-normal leading-relaxed text-ink-muted whitespace-pre-line
             ${position === 'bottom' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} left-1/2 -translate-x-1/2`}
         >
           {text}
-        </div>
+        </Pop>
       )}
     </span>
   );

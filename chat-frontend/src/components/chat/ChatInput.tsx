@@ -100,15 +100,15 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
   else if (question) placeholder = 'Type your answer...';
 
   return (
-    <div className="px-4 pb-4 pt-2 low:pb-2 bg-spotify-black">
+    <div className="px-4 pb-4 pt-2 low:pb-2 bg-canvas">
       {failure && (
-        <p role="alert" className="px-1 pb-2 text-sm text-spotify-red break-words">
+        <p role="alert" className="px-1 pb-2 text-sm text-danger break-words">
           This was not sent. {failure} Your message is still here, so you can try again.
         </p>
       )}
-      <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3 low:py-1
+      <div className="rounded-lg border border-line-strong bg-surface shadow-card px-4 py-3 low:py-1
         flat:flex flat:flex-wrap flat:items-center flat:gap-3
-        has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
+        transition-colors has-[textarea:focus-visible]:border-focus has-[textarea:focus-visible]:ring-1 has-[textarea:focus-visible]:ring-focus">
         <PendingFiles files={pendingFiles} onRetry={retryFile} onRemove={removeFile} heldId={heldId} />
 
         <textarea
@@ -124,7 +124,7 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
           rows={1}
           disabled={busy}
           className="w-full flat:w-0 flat:flex-1 resize-none min-h-[40px] max-h-[min(160px,25dvh)] py-2 px-1
-            bg-transparent text-spotify-white placeholder-spotify-lightgray
+            bg-transparent text-ink placeholder-ink-subtle
             focus:outline-none text-sm"
         />
 
@@ -147,10 +147,7 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
                 type="button"
                 onClick={firstPress(stopExecution)}
                 disabled={stopping}
-                className="shrink-0 min-w-[44px] h-11 md:min-w-[36px] md:h-9 px-3 flex items-center justify-center gap-1.5
-                  rounded-full bg-spotify-red text-white text-sm font-medium hover:brightness-110
-                  active:scale-95 disabled:opacity-60 disabled:pointer-events-none transition-all duration-150
-                  focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2"
+                className="btn btn-secondary btn-md h-11 shrink-0 md:h-9"
               >
                 <Square size={14} aria-hidden /> {stopping ? 'Stopping...' : 'Stop'}
               </button>
@@ -161,12 +158,7 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
                 onClick={handleSend}
                 disabled={!canSend}
                 aria-describedby={failedCount > 0 ? heldId : undefined}
-                className="shrink-0 w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-full
-                  bg-spotify-green text-white
-                  hover:bg-spotify-green-light active:scale-95
-                  disabled:opacity-50 disabled:pointer-events-none
-                  transition-opacity duration-200
-                  focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2"
+                className="btn btn-primary h-11 w-11 shrink-0 p-0 md:h-9 md:w-9"
               >
                 {anyUploading || starting ? (
                   <Loader2 size={16} className="animate-spin motion-reduce:animate-none" />

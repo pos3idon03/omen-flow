@@ -71,16 +71,16 @@ export default function QuestionStepper({ questions, onSubmit, disabled = false 
     >
       <fieldset key={index} disabled={disabled} className="min-w-0">
         <legend className="mb-3">
-          <span id={`${id}-q`} ref={headingRef} tabIndex={-1} className="block rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green">
+          <span id={`${id}-q`} ref={headingRef} tabIndex={-1} className="block rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
             {questions.length > 1 && (
-              <span className="block text-[11px] font-medium text-amber-400">
+              <span className="block text-xs font-medium text-warning">
                 Question {index + 1} of {questions.length}
               </span>
             )}
-            <span className="block text-sm text-spotify-white break-words">{question}</span>
+            <span className="block text-sm text-ink break-words">{question}</span>
           </span>
           {choices.length > 0 && (
-            <span id={`${id}-hint`} className="mt-1 block text-xs text-spotify-silver">
+            <span id={`${id}-hint`} className="mt-1 block text-xs text-ink-muted">
               {multi ? 'Choose one or more' : 'Choose one'}
             </span>
           )}
@@ -96,10 +96,10 @@ export default function QuestionStepper({ questions, onSubmit, disabled = false 
             <label
               // toQuestions offers each option once; the index only guards other callers.
               key={`${i}-${option}`}
-              className="flex min-h-[44px] md:min-h-[36px] cursor-pointer items-center gap-3 rounded-lg border border-spotify-gray px-3 py-2
-                text-sm text-spotify-white transition-colors hover:border-spotify-silver
-                has-[:checked]:border-spotify-green has-[:checked]:bg-spotify-green/10
-                has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-spotify-green"
+              className="flex min-h-[44px] md:min-h-[36px] cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2
+                text-sm text-ink transition-colors hover:border-ink-subtle
+                has-[:checked]:border-accent has-[:checked]:bg-accent-soft
+                has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus"
             >
               <input
                 type={multi ? 'checkbox' : 'radio'}
@@ -107,7 +107,7 @@ export default function QuestionStepper({ questions, onSubmit, disabled = false 
                 value={option}
                 checked={answer.picked.includes(option)}
                 onChange={() => change({ picked: !multi ? [option] : toggle(answer.picked, option) })}
-                className="h-4 w-4 shrink-0 accent-spotify-green focus:outline-none"
+                className="h-4 w-4 shrink-0 accent-accent focus:outline-none"
               />
               <span className="min-w-0 break-words">{option === OTHER ? 'Other' : option}</span>
             </label>
@@ -127,7 +127,7 @@ export default function QuestionStepper({ questions, onSubmit, disabled = false 
                 }
               }}
               placeholder="Type your answer"
-              className="spotify-input min-h-[44px] w-full resize-y text-sm"
+              className="field min-h-[44px] w-full resize-y text-sm"
             />
           )}
         </div>
@@ -144,7 +144,7 @@ export default function QuestionStepper({ questions, onSubmit, disabled = false 
               moved.current = true;
               setIndex(index - 1);
             }}
-            className="focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+            className="focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             Back
           </Button>
@@ -153,7 +153,7 @@ export default function QuestionStepper({ questions, onSubmit, disabled = false 
           type="submit"
           size="sm"
           disabled={!canGo}
-          className="focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+          className="focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {isLast ? 'Submit' : 'Next'}
         </Button>

@@ -151,7 +151,7 @@ export default function AddChannelModal({
     return (
       <Modal open={open} onClose={close} title={connected.name}>
         <SlackSetup channel={connected} />
-        <div className="flex justify-end pt-4 border-t border-spotify-gray mt-4">
+        <div className="flex justify-end pt-4 border-t border-line mt-4">
           <Button onClick={close}>Done</Button>
         </div>
       </Modal>
@@ -171,8 +171,8 @@ export default function AddChannelModal({
         <div className="space-y-4">
           {isEdit ? (
             <div>
-              <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Type</p>
-              <span className="inline-flex items-center gap-2 text-sm text-spotify-white font-medium bg-spotify-gray px-3 py-1 rounded-full capitalize">
+              <p className="text-xs text-ink-subtle mb-1">Type</p>
+              <span className="inline-flex items-center gap-2 text-sm text-ink font-medium bg-surface-sunken px-3 py-1 rounded-full capitalize">
                 {existingChannel?.channel_type}
               </span>
             </div>
@@ -189,7 +189,7 @@ export default function AddChannelModal({
             />
           )}
 
-          <p className="text-sm text-spotify-silver">
+          <p className="text-sm text-ink-muted">
             A shared bot answers everybody who can write to it, and runs workflows for them.
           </p>
 
@@ -216,7 +216,7 @@ export default function AddChannelModal({
                 value={secrets[field.key] ?? ''}
                 onChange={(e) => setSecrets((prev) => ({ ...prev, [field.key]: e.target.value }))}
               />
-              <p className="text-xs text-spotify-silver">{field.hint}</p>
+              <p className="text-xs text-ink-muted">{field.hint}</p>
             </div>
           ))}
 
@@ -234,13 +234,13 @@ export default function AddChannelModal({
                 })),
               ]}
             />
-            <p className="text-xs text-spotify-silver">
+            <p className="text-xs text-ink-muted">
               The LLM used by the routing agent to decide which workflow(s) to trigger.
             </p>
           </div>
 
           {error && (
-            <div role="alert" className="rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-3 text-sm text-spotify-red">
+            <div role="alert" className="rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm text-danger">
               <p>{error}</p>
               {createdId && (
                 <p className="mt-1">The channel is saved but not connected. Correct the details and try again.</p>
@@ -249,7 +249,7 @@ export default function AddChannelModal({
           )}
         </div>
 
-        <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4">
+        <div className="flex justify-end gap-3 pt-4 border-t border-line mt-4">
           <Button type="button" variant="secondary" onClick={close}>
             Cancel
           </Button>

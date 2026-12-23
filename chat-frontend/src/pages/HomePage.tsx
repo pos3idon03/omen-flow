@@ -42,7 +42,7 @@ export default function HomePage() {
   if (user && !user.platform_role) {
     return (
       <div className="flex h-full items-center justify-center p-8">
-        <div className="max-w-md text-center text-spotify-silver text-sm leading-relaxed">
+        <div className="max-w-md text-center text-ink-muted text-sm leading-relaxed">
           Your account does not have a platform role yet. Ask an administrator to assign you in
           Roles Management so you can use chat.
         </div>
@@ -68,18 +68,18 @@ export default function HomePage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="flex min-h-full flex-col items-center justify-center px-4 py-6 md:px-8">
-        <div className="animate-fadeIn text-center w-full max-w-2xl">
+        <div className="animate-rise text-center w-full max-w-2xl">
           {displayName && (
-            <h1 className="text-2xl font-semibold text-spotify-white mb-2">
+            <h1 className="text-2xl font-semibold text-ink mb-2">
               Welcome back, {displayName}
             </h1>
           )}
-          <p className="text-spotify-silver mb-4 low:mb-2">What can I help you with?</p>
+          <p className="text-ink-muted mb-4 low:mb-2">What can I help you with?</p>
 
           <div
             role="radiogroup"
             aria-label="Who answers"
-            className="inline-flex gap-1 mb-2 p-1 rounded-full border border-spotify-gray bg-spotify-darkgray"
+            className="inline-flex gap-1 mb-2 p-1 rounded-md bg-surface-sunken"
           >
             {(Object.keys(ANSWERERS) as Answerer[]).map((id) => (
               <label key={id} className="relative cursor-pointer">
@@ -91,9 +91,9 @@ export default function HomePage() {
                   className="peer sr-only"
                 />
                 <span
-                  className="flex min-h-[44px] items-center rounded-full px-4 text-sm font-medium text-spotify-silver
-                    hover:text-spotify-white transition-colors peer-checked:bg-spotify-green peer-checked:text-white
-                    peer-focus-visible:ring-2 peer-focus-visible:ring-spotify-green peer-focus-visible:ring-offset-2"
+                  className="flex min-h-[44px] items-center rounded-sm px-4 text-sm font-medium text-ink-muted ring-line-strong
+                    hover:text-ink transition-colors peer-checked:bg-surface peer-checked:text-ink peer-checked:ring-1
+                    peer-focus-visible:ring-2 peer-focus-visible:ring-focus"
                 >
                   {ANSWERERS[id]}
                 </span>
@@ -106,12 +106,12 @@ export default function HomePage() {
             <ChatInput newThreadAgentId={GENERAL_ASSISTANT_ID} autoFocus={!!newThread} />
           </div>
           {answerer === 'complex' && (isPlanBeside ? (
-            <p role="status" className="py-4 text-sm text-spotify-silver">
+            <p role="status" className="py-4 text-sm text-ink-muted">
               A complex task still has a plan that is not over.{' '}
               <Link
                 to={`/deep-agent/${planId}`}
-                className="inline-flex min-h-[44px] md:min-h-0 items-center font-medium text-spotify-green underline rounded
-                  focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+                className="inline-flex min-h-[44px] md:min-h-0 items-center font-medium text-accent-ink underline rounded-md
+                  focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 Open the plan
               </Link>
@@ -121,32 +121,32 @@ export default function HomePage() {
           <div className="mx-auto mt-6 grid max-w-lg grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               onClick={() => navigate('/threads')}
-              className="flex flex-col items-center gap-1 p-3 rounded-xl border border-spotify-gray
-                hover:border-spotify-green hover:bg-spotify-lavender transition-all group"
+              className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-surface
+                hover:border-line-strong transition-colors group"
             >
-              <MessageSquare size={20} className="text-spotify-lightgray group-hover:text-spotify-green transition-colors" />
-              <span className="text-sm font-medium text-spotify-white">Threads</span>
-              <span className="text-[11px] text-spotify-lightgray">View past conversations</span>
+              <MessageSquare size={20} className="text-ink-subtle group-hover:text-accent-ink transition-colors" />
+              <span className="text-sm font-medium text-ink">Threads</span>
+              <span className="text-xs text-ink-subtle">View past conversations</span>
             </button>
 
             <button
               onClick={() => navigate('/approvals')}
-              className="flex flex-col items-center gap-1 p-3 rounded-xl border border-spotify-gray
-                hover:border-spotify-green hover:bg-spotify-lavender transition-all group"
+              className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-surface
+                hover:border-line-strong transition-colors group"
             >
-              <ClipboardCheck size={20} className="text-spotify-lightgray group-hover:text-spotify-green transition-colors" />
-              <span className="text-sm font-medium text-spotify-white">Approvals</span>
-              <span className="text-[11px] text-spotify-lightgray">Review pending items</span>
+              <ClipboardCheck size={20} className="text-ink-subtle group-hover:text-accent-ink transition-colors" />
+              <span className="text-sm font-medium text-ink">Approvals</span>
+              <span className="text-xs text-ink-subtle">Review pending items</span>
             </button>
 
             <button
               onClick={() => {}}
-              className="flex flex-col items-center gap-1 p-3 rounded-xl border border-spotify-gray
-                bg-spotify-darkgray cursor-default"
+              className="flex flex-col items-center gap-1 p-3 rounded-md border border-line
+                bg-surface cursor-default"
             >
-              <Briefcase size={20} className="text-spotify-lightgray" />
-              <span className="text-sm font-medium text-spotify-white">Positions</span>
-              <span className="text-[11px] text-spotify-lightgray">Select from sidebar</span>
+              <Briefcase size={20} className="text-ink-subtle" />
+              <span className="text-sm font-medium text-ink">Positions</span>
+              <span className="text-xs text-ink-subtle">Select from sidebar</span>
             </button>
           </div>
         </div>

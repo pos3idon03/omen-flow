@@ -10,7 +10,7 @@ interface ImageProps {
   alt?: string;
 }
 
-const LOOK = 'max-w-full rounded-lg border border-spotify-gray shadow-md';
+const LOOK = 'max-w-full rounded-lg border border-line shadow-float';
 
 const isInText = (src?: string) => /^data:image\//i.test(src ?? '');
 
@@ -29,7 +29,7 @@ function StoredImage({ src, alt }: { src: string; alt?: string }) {
   const find = useCallback(() => refreshSignedUrl({ signedUrl: src }), [src]);
   const picture = usePicture(find);
   if (picture.failed) return <ImageLink src={src} alt={alt} />;
-  if (!picture.src) return <span className="my-2 block text-xs text-spotify-silver">Loading the image...</span>;
+  if (!picture.src) return <span className="my-2 block text-xs text-ink-muted">Loading the image...</span>;
   return (
     <a href={picture.address} target="_blank" rel="noopener noreferrer" className="my-2 block">
       <img src={picture.src} alt={alt || 'Generated image'} className={LOOK} />

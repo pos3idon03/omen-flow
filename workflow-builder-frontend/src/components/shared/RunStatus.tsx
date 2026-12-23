@@ -32,12 +32,12 @@ export default function RunStatus({ label, isSaid, isHidden, startedAt, plan, ha
       {/* In sight while the plan below it scrolls, with the background of what it stands in. */}
       <div className={`sticky ${top} bg-inherit py-0.5 flex flex-wrap items-start justify-between gap-x-3 gap-y-1`} data-testid="thinking-indicator">
         {!isSaid && (
-          <div className="flex flex-1 basis-36 items-start gap-1.5 min-w-0 text-xs font-medium text-spotify-green">
+          <div className="flex flex-1 basis-36 items-start gap-1.5 min-w-0 text-xs font-medium text-accent-ink">
             <Loader2 size={14} aria-hidden className="mt-px shrink-0 animate-spin motion-reduce:animate-none" />
             <span role={isHidden ? undefined : 'status'} data-testid="run-status" className="min-w-0 [overflow-wrap:anywhere]">{status}</span>
           </div>
         )}
-        <div className="flex items-center gap-2 text-[10px] leading-4 text-spotify-lightgray whitespace-nowrap">
+        <div className="flex items-center gap-2 text-xs leading-4 text-ink-subtle whitespace-nowrap">
           {plan && <span>Step {Math.min(finished + 1, plan.steps.length)} of {plan.steps.length}</span>}
           {children}
           {startedAt && <RunTimer startedAt={startedAt} />}

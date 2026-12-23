@@ -26,10 +26,10 @@ function formatCost(n: number): string {
   return '$0.00';
 }
 
-const INDIGO = '#6366f1';
-// About 3:1 against the indigo above it. The indigo outline sets it off from the page, where the shade alone is too faint.
-const CACHED = { name: 'Cached prompt', fill: '#c7d2fe', stroke: INDIGO };
-const COMPLETION = { name: 'Completion', fill: '#1DB954', stroke: '#1DB954' };
+const PROMPT = 'rgb(var(--accent))';
+// The outline sets it off from the page, where the shade alone is too faint.
+const CACHED = { name: 'Cached prompt', fill: 'rgb(var(--accent-soft))', stroke: PROMPT };
+const COMPLETION = { name: 'Completion', fill: 'rgb(var(--node-transformer))', stroke: 'rgb(var(--node-transformer))' };
 
 const cachedPart = (d: TokenUsagePoint) => Math.min(d.cached_prompt_tokens ?? 0, d.prompt_tokens);
 const newPart = (d: TokenUsagePoint) => d.prompt_tokens - cachedPart(d);
@@ -44,11 +44,11 @@ function PartsTooltip({ active, payload }: { active?: boolean; payload?: readonl
   const share = cachedShare(day);
   const rows = [
     ...(share ? [{ ...CACHED, value: `${formatTokens(cachedPart(day))} (${share} of prompt)` }] : []),
-    { name: share ? 'New prompt' : 'Prompt', fill: INDIGO, stroke: INDIGO, value: formatTokens(newPart(day)) },
+    { name: share ? 'New prompt' : 'Prompt', fill: PROMPT, stroke: PROMPT, value: formatTokens(newPart(day)) },
     { ...COMPLETION, value: formatTokens(day.completion_tokens) },
   ];
   return (
-    <div className="bg-[#282828] border border-[#404040] rounded-lg p-3 text-xs text-white">
+    <div className="tip !p-3 text-xs text-ink">
       <p className="font-medium mb-2">{chartDay(day.date)}</p>
       <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1">
         {rows.map(({ name, value, ...colors }) => (
@@ -57,8 +57,8 @@ function PartsTooltip({ active, payload }: { active?: boolean; payload?: readonl
             <dd className="text-right">{value}</dd>
           </Fragment>
         ))}
-        <dt className="border-t border-[#404040] pt-1 font-medium">Total</dt>
-        <dd className="border-t border-[#404040] pt-1 font-medium text-right">
+        <dt className="border-t border-line pt-1 font-medium">Total</dt>
+        <dd className="border-t border-line pt-1 font-medium text-right">
           {formatTokens(day.prompt_tokens + day.completion_tokens)}
         </dd>
       </dl>
@@ -69,12 +69,12 @@ function PartsTooltip({ active, payload }: { active?: boolean; payload?: readonl
 export default function TokenUsageChart({ data, loading }: Props) {
   if (loading) {
     return (
-      <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6">
-        <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider mb-4">
+      <div className="bg-surface border border-line rounded-lg p-6">
+        <h3 className="text-sm font-semibold text-ink mb-4">
           Token Usage Over Time
         </h3>
         <div className="flex items-center justify-center py-16">
-          <Loader2 className="animate-spin text-spotify-green" size={24} />
+          <Loader2 className="animate-spin text-accent-ink" size={24} />
         </div>
       </div>
     );
@@ -82,42 +82,42 @@ export default function TokenUsageChart({ data, loading }: Props) {
 
   if (data.length === 0) {
     return (
-      <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6">
-        <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider mb-4">
+      <div className="bg-surface border border-line rounded-lg p-6">
+        <h3 className="text-sm font-semibold text-ink mb-4">
           Token Usage Over Time
         </h3>
-        <p className="text-spotify-silver text-sm text-center py-8">No data retrieved</p>
+        <p className="text-ink-muted text-sm text-center py-8">No data retrieved</p>
       </div>
     );
   }
 
   const hasCached = data.some((d) => cachedPart(d) > 0);
-  const prompt = { name: hasCached ? 'New prompt' : 'Prompt', fill: INDIGO, stroke: INDIGO };
+  const prompt = { name: hasCached ? 'New prompt' : 'Prompt', fill: PROMPT, stroke: PROMPT };
   const legend = hasCached ? [CACHED, prompt, COMPLETION] : [prompt, COMPLETION];
 
   return (
-    <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg p-6">
-      <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider mb-4">
+    <div className="bg-surface border border-line rounded-lg p-6">
+      <h3 className="text-sm font-semibold text-ink mb-4">
         Token Usage Over Time
       </h3>
       <ResponsiveContainer width="100%" height={300}>
         <BarChart data={data} margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#333" vertical={false} />
+          <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--line))" vertical={false} />
           <XAxis
             dataKey="date"
             tickFormatter={chartDay}
-            tick={{ fill: '#a7a7a7', fontSize: 11 }}
-            stroke="#333"
+            tick={{ fill: 'rgb(var(--ink-subtle))', fontSize: 11 }}
+            stroke="rgb(var(--line))"
           />
           <YAxis
             tickFormatter={formatTokens}
-            tick={{ fill: '#a7a7a7', fontSize: 11 }}
-            stroke="#333"
+            tick={{ fill: 'rgb(var(--ink-subtle))', fontSize: 11 }}
+            stroke="rgb(var(--line))"
           />
-          <Tooltip content={<PartsTooltip />} />
+          <Tooltip cursor={{ fill: 'rgb(var(--surface-sunken))' }} content={<PartsTooltip />} />
           <Legend
             content={() => (
-              <ul className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-spotify-silver">
+              <ul className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-ink-muted">
                 {legend.map(({ name, ...colors }) => (
                   <li key={name} className="flex items-center gap-1.5"><Swatch {...colors} />{name}</li>
                 ))}
@@ -125,7 +125,7 @@ export default function TokenUsageChart({ data, loading }: Props) {
             )}
           />
           {hasCached && <Bar dataKey={cachedPart} {...CACHED} stackId="tokens" />}
-          <Bar dataKey={newPart} name={prompt.name} stackId="tokens" fill={INDIGO} />
+          <Bar dataKey={newPart} name={prompt.name} stackId="tokens" fill={PROMPT} />
           <Bar
             dataKey="completion_tokens"
             name={COMPLETION.name}
@@ -136,7 +136,7 @@ export default function TokenUsageChart({ data, loading }: Props) {
         </BarChart>
       </ResponsiveContainer>
       {data.some((d) => d.total_cost > 0) && (
-        <p className="text-xs text-spotify-lightgray mt-3 text-right">
+        <p className="text-xs text-ink-subtle mt-3 text-right">
           Period cost: {formatCost(data.reduce((sum, d) => sum + d.total_cost, 0))}
         </p>
       )}

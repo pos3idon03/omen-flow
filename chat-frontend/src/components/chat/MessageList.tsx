@@ -86,7 +86,7 @@ export default function MessageList({ children }: MessageListProps) {
 
       {loadingHistory && (
         <div className="flex justify-center py-2" data-testid="history-loader">
-          <Loader2 size={20} className="text-spotify-green animate-spin motion-reduce:animate-none" />
+          <Loader2 size={20} className="text-accent-ink animate-spin motion-reduce:animate-none" />
         </div>
       )}
 

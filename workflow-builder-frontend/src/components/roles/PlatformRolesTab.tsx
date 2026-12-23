@@ -14,11 +14,13 @@ import {
 import * as adminApi from '../../api/authAdmin';
 import { removeUserFromAllRoles } from '../../api/operationalRoles';
 import type { PlatformRoleType, UserWithRole } from '../../types/roles';
+import { useUIStore } from '../../stores/uiStore';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
 import SaveError from '../shared/SaveError';
+import { askFirst } from '../shared/askFirst';
 
 const PLATFORM_ROLE_OPTIONS: { value: PlatformRoleType; label: string }[] = [
   { value: 'SuperAdmin', label: 'SuperAdmin' },
@@ -28,10 +30,10 @@ const PLATFORM_ROLE_OPTIONS: { value: PlatformRoleType; label: string }[] = [
 ];
 
 const ROLE_BADGES: Record<PlatformRoleType, string> = {
-  SuperAdmin: 'bg-spotify-red/20 text-spotify-red',
-  Admin: 'bg-spotify-yellow/20 text-spotify-yellow',
-  Builder: 'bg-spotify-green/20 text-spotify-green',
-  Viewer: 'bg-spotify-silver/20 text-spotify-silver',
+  SuperAdmin: 'bg-danger-soft text-danger',
+  Admin: 'bg-warning-soft text-warning',
+  Builder: 'bg-accent-soft text-accent-ink',
+  Viewer: 'bg-surface-sunken text-ink-muted',
 };
 
 type SectionKey = PlatformRoleType | 'none';
@@ -70,6 +72,7 @@ function formatDate(iso: string | null): string {
 type ModalMode = 'add' | 'assign' | 'edit';
 
 export default function PlatformRolesTab() {
+  const addToast = useUIStore((s) => s.addToast);
   const isAdmin = useIsAdmin();
   const isSuperAdmin = useIsSuperAdmin();
   const [users, setUsers] = useState<UserWithRole[]>([]);
@@ -160,7 +163,7 @@ export default function PlatformRolesTab() {
   };
 
   const handleDelete = async (u: UserWithRole) => {
-    if (!confirm(`Delete user "${u.username}" permanently? This cannot be undone.`)) return;
+    if (!await askFirst({ title: `Delete user "${u.username}" permanently?`, text: 'This cannot be undone.', action: 'Delete', danger: true })) return;
     try {
       await removeUserFromAllRoles(u.id);
       await adminApi.deleteUser(u.id);
@@ -174,18 +177,18 @@ export default function PlatformRolesTab() {
     try {
       const result = await adminApi.resetPassword(u.id);
       setError(null);
-      alert(`Recovery email sent to ${result.email}`);
+      addToast(`Recovery email sent to ${result.email}`, 'success');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Password reset failed');
     }
   };
 
   const handleResetMfa = async (u: UserWithRole) => {
-    if (!confirm(`Reset MFA for "${u.username}"? They will need to set up 2FA again.`)) return;
+    if (!await askFirst({ title: `Reset MFA for "${u.username}"?`, text: 'They will need to set up 2FA again.', action: 'Reset MFA', danger: true })) return;
     try {
       const result = await adminApi.resetMfa(u.id);
       setError(null);
-      alert(`MFA has been reset for ${result.email}`);
+      addToast(`MFA has been reset for ${result.email}`, 'success');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'MFA reset failed');
     }
@@ -209,7 +212,7 @@ export default function PlatformRolesTab() {
   return (
     <>
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-sm font-semibold text-spotify-white">Platform Role Assignments</h3>
+        <h3 className="text-sm font-semibold text-ink">Platform Role Assignments</h3>
         <div className="flex gap-2">
           <Button size="sm" variant="ghost" onClick={() => void load()} title="Refresh">
             <RefreshCw size={14} />
@@ -224,13 +227,13 @@ export default function PlatformRolesTab() {
       </div>
 
       {error && (
-        <p className="text-sm text-spotify-red mb-3" role="alert">
+        <p className="text-sm text-danger mb-3" role="alert">
           {error}
         </p>
       )}
 
       {loading ? (
-        <p className="text-spotify-silver text-sm">Loading…</p>
+        <p className="text-ink-muted text-sm">Loading…</p>
       ) : (
         <div className="space-y-2">
           {SECTION_ORDER.map((key) => {
@@ -240,28 +243,28 @@ export default function PlatformRolesTab() {
             return (
               <div
                 key={key}
-                className="border border-spotify-gray/50 rounded-lg overflow-hidden"
+                className="border border-line rounded-lg overflow-hidden"
               >
                 <button
                   type="button"
                   onClick={() => toggleSection(key)}
-                  className="flex items-center gap-3 w-full px-4 py-3 bg-spotify-gray/30 hover:bg-spotify-gray/50 transition-colors text-left"
+                  className="flex items-center gap-3 w-full px-4 py-3 bg-surface-sunken/60 hover:bg-surface-sunken transition-colors text-left"
                 >
                   {isCollapsed ? (
-                    <ChevronRight size={16} className="text-spotify-silver" />
+                    <ChevronRight size={16} className="text-ink-muted" />
                   ) : (
-                    <ChevronDown size={16} className="text-spotify-silver" />
+                    <ChevronDown size={16} className="text-ink-muted" />
                   )}
                   <span
                     className={`text-sm font-semibold ${
                       key !== 'none'
                         ? `inline-block px-2.5 py-0.5 rounded-full ${ROLE_BADGES[key as PlatformRoleType]}`
-                        : 'text-spotify-silver'
+                        : 'text-ink-muted'
                     }`}
                   >
                     {SECTION_LABELS[key]}
                   </span>
-                  <span className="text-xs text-spotify-silver ml-auto">
+                  <span className="text-xs text-ink-muted ml-auto">
                     {sectionUsers.length} user{sectionUsers.length !== 1 ? 's' : ''}
                   </span>
                 </button>
@@ -270,7 +273,7 @@ export default function PlatformRolesTab() {
                   <div className="overflow-x-auto">
                     <table className="table-cards w-full text-sm">
                       <thead>
-                        <tr className="border-b border-spotify-gray/30 text-left text-xs text-spotify-silver uppercase tracking-wider">
+                        <tr className="border-b border-line text-left text-xs text-ink-muted">
                           <th className="px-4 py-2 font-medium">Username</th>
                           <th className="px-4 py-2 font-medium">Email</th>
                           <th className="px-4 py-2 font-medium">Registered</th>
@@ -278,35 +281,35 @@ export default function PlatformRolesTab() {
                           {isAdmin && <th className="px-4 py-2 font-medium text-right">Actions</th>}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-spotify-gray/30">
+                      <tbody className="divide-y divide-line">
                         {sectionUsers.map((u) => (
                           <tr
                             key={u.id}
-                            className="hover:bg-spotify-gray/20 transition-colors"
+                            className="hover:bg-surface-sunken/60 transition-colors"
                           >
-                            <td className="px-4 py-2.5 text-spotify-white font-medium truncate">
+                            <td className="px-4 py-2.5 text-ink font-medium truncate">
                               {u.username}
                             </td>
-                            <td className="px-4 py-2.5 text-spotify-silver truncate">
+                            <td className="px-4 py-2.5 text-ink-muted truncate">
                               {u.email}
                             </td>
-                            <td className="px-4 py-2.5 text-spotify-silver whitespace-nowrap">
+                            <td className="px-4 py-2.5 text-ink-muted whitespace-nowrap">
                               {formatDate(u.created_at)}
                             </td>
-                            <td className="px-4 py-2.5 text-spotify-silver whitespace-nowrap">
+                            <td className="px-4 py-2.5 text-ink-muted whitespace-nowrap">
                               {formatDate(u.last_sign_in_at)}
                             </td>
                             {isAdmin && (
                               <td className="px-4 py-2.5 text-right">
                                 <div className="flex items-center justify-end gap-2">
                                   {u.platform_role === 'SuperAdmin' && !isSuperAdmin ? (
-                                    <span className="text-xs text-spotify-silver">Only a SuperAdmin can change this</span>
+                                    <span className="text-xs text-ink-muted">Only a SuperAdmin can change this</span>
                                   ) : u.platform_role ? (
                                     <>
                                       <button
                                         type="button"
                                         onClick={() => openEdit(u)}
-                                        className="text-spotify-silver hover:text-spotify-white transition-colors"
+                                        className="text-ink-muted hover:text-ink transition-colors"
                                         title="Edit role"
                                       >
                                         <Edit2 size={15} />
@@ -314,7 +317,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => void handleResetPassword(u)}
-                                        className="text-spotify-silver hover:text-spotify-yellow transition-colors"
+                                        className="text-ink-muted hover:text-warning transition-colors"
                                         title="Reset password"
                                       >
                                         <KeyRound size={15} />
@@ -322,7 +325,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => void handleResetMfa(u)}
-                                        className="text-spotify-silver hover:text-orange-400 transition-colors"
+                                        className="text-ink-muted hover:text-warning transition-colors"
                                         title="Reset MFA"
                                       >
                                         <ShieldOff size={15} />
@@ -330,7 +333,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => void handleDelete(u)}
-                                        className="text-spotify-silver hover:text-spotify-red transition-colors"
+                                        className="text-ink-muted hover:text-danger transition-colors"
                                         title="Delete user"
                                       >
                                         <Trash2 size={15} />
@@ -341,7 +344,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => openAssign(u)}
-                                        className="inline-flex items-center gap-1.5 text-xs text-spotify-green hover:text-spotify-green-light transition-colors"
+                                        className="inline-flex items-center gap-1.5 text-xs text-accent-ink hover:text-accent-ink transition-colors"
                                       >
                                         <UserPlus size={14} />
                                         Assign Role
@@ -349,7 +352,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => void handleResetPassword(u)}
-                                        className="text-spotify-silver hover:text-spotify-yellow transition-colors"
+                                        className="text-ink-muted hover:text-warning transition-colors"
                                         title="Reset password"
                                       >
                                         <KeyRound size={15} />
@@ -357,7 +360,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => void handleResetMfa(u)}
-                                        className="text-spotify-silver hover:text-orange-400 transition-colors"
+                                        className="text-ink-muted hover:text-warning transition-colors"
                                         title="Reset MFA"
                                       >
                                         <ShieldOff size={15} />
@@ -365,7 +368,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => void handleDelete(u)}
-                                        className="text-spotify-silver hover:text-spotify-red transition-colors"
+                                        className="text-ink-muted hover:text-danger transition-colors"
                                         title="Delete user"
                                       >
                                         <Trash2 size={15} />
@@ -387,11 +390,11 @@ export default function PlatformRolesTab() {
         </div>
       )}
 
-      <div className="mt-6 p-4 rounded-lg bg-spotify-black/40 border border-spotify-gray/50">
-        <h4 className="text-xs font-semibold text-spotify-silver uppercase tracking-wider mb-2">
+      <div className="mt-6 p-4 rounded-lg bg-canvas border border-line">
+        <h4 className="text-xs font-semibold text-ink-muted mb-2">
           About Platform Roles
         </h4>
-        <p className="text-sm text-spotify-silver leading-relaxed">
+        <p className="text-sm text-ink-muted leading-relaxed">
           Platform Roles control who can build and edit workflows. Everyone listed here also has access
           to the chat app. Changes are stored in the auth service (Admin or SuperAdmin only).
         </p>

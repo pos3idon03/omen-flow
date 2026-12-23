@@ -10,6 +10,7 @@ import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 import { useUIStore } from '../stores/uiStore';
 import { useTableSort } from '../hooks/useTableSort';
 import type { CreateLLMVendorRequest, LLMVendorResponse } from '../types/llmVendors';
+import { askFirst } from '../components/shared/askFirst';
 
 export default function LLMVendorsPage() {
   const vendors = useLLMVendorsStore((s) => s.vendors);
@@ -80,12 +81,7 @@ export default function LLMVendorsPage() {
   };
 
   const handleDelete = async (vendor: LLMVendorResponse) => {
-    const confirmed = window.confirm(
-      `Delete ${vendor.vendor_name} / ${vendor.model_name}?`,
-    );
-    if (!confirmed) {
-      return;
-    }
+    if (!await askFirst({ title: `Delete ${vendor.vendor_name} / ${vendor.model_name}?`, action: 'Delete', danger: true })) return;
 
     try {
       await deleteVendor(vendor.id);
@@ -113,13 +109,13 @@ export default function LLMVendorsPage() {
 
         {loading && vendors.length === 0 && (
           <div className="flex items-center justify-center h-64">
-            <Loader2 className="animate-spin text-spotify-green" size={32} />
+            <Loader2 className="animate-spin text-accent-ink" size={32} />
           </div>
         )}
 
         {error && (
-          <div className="bg-spotify-red/10 border border-spotify-red/30 rounded-lg p-4 mb-6">
-            <p className="text-sm text-spotify-red">{error}</p>
+          <div className="bg-danger-soft border border-danger/40 rounded-lg p-4 mb-6">
+            <p className="text-sm text-danger">{error}</p>
           </div>
         )}
 
@@ -136,7 +132,7 @@ export default function LLMVendorsPage() {
 
         {!loading && vendors.length === 0 && !error && (
           <div className="flex flex-col items-center justify-center h-64">
-            <p className="text-spotify-silver mb-4">No LLM vendors configured yet.</p>
+            <p className="text-ink-muted mb-4">No LLM vendors configured yet.</p>
             {canBuild && (
               <Button onClick={openCreate}>
                 <Plus size={16} />

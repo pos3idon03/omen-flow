@@ -248,7 +248,7 @@ export default function ThreadsPage() {
   if (hasDetail) {
     return (
       <div className="flex h-full flex-col overflow-hidden">
-        <div className="flex items-center gap-3 px-4 py-3 low:py-0.5 border-b border-spotify-gray bg-white shrink-0">
+        <div className="flex items-center gap-3 px-4 py-3 low:py-0.5 border-b border-line bg-surface shrink-0">
           <button
             type="button"
             aria-label="Back to the threads"
@@ -256,14 +256,14 @@ export default function ThreadsPage() {
               setActiveDeepAgentId(null);
               navigate('/threads');
             }}
-            className="flex items-center justify-center p-1.5 rounded-lg text-spotify-silver hover:text-spotify-white
-              hover:bg-spotify-gray/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+            className="flex items-center justify-center p-1.5 rounded-md text-ink-muted hover:text-ink
+              hover:bg-surface-sunken transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             <ArrowLeft size={18} aria-hidden />
           </button>
-          {isDeepAgentDetail && <Bot size={16} className="text-spotify-green shrink-0" />}
+          {isDeepAgentDetail && <Bot size={16} className="text-accent-ink shrink-0" />}
           {activeTitle && (
-            <h2 className="text-sm font-semibold text-spotify-white truncate">{activeTitle}</h2>
+            <h2 className="text-sm font-semibold text-ink truncate">{activeTitle}</h2>
           )}
           <NewThreadButton compact />
         </div>
@@ -275,16 +275,16 @@ export default function ThreadsPage() {
   }
 
   return (
-    <div className="h-full flex flex-col bg-white overflow-hidden">
-      <div className="px-4 py-3 border-b border-spotify-gray shrink-0 space-y-3 low:space-y-2">
+    <div className="h-full flex flex-col bg-surface overflow-hidden">
+      <div className="px-4 py-3 border-b border-line shrink-0 space-y-3 low:space-y-2">
         <div className="flex items-center gap-3">
-          <h1 className="text-lg font-bold text-spotify-white">Threads</h1>
+          <h1 className="text-lg font-semibold text-ink">Threads</h1>
           <NewThreadButton />
         </div>
         <div className="relative">
           <Search
             size={16}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-spotify-lightgray"
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-subtle"
           />
           <input
             type="text"
@@ -292,7 +292,7 @@ export default function ThreadsPage() {
             onChange={(e) => setSearch(e.target.value)}
             aria-label="Search the threads"
             placeholder="Search across all columns..."
-            className="spotify-input w-full pl-9 text-sm"
+            className="field w-full pl-9 text-sm"
           />
         </div>
         <ThreadsFilters threads={allThreads} filters={filters} onChange={setFilters} />
@@ -301,12 +301,12 @@ export default function ThreadsPage() {
       <div className="flex-1 overflow-y-auto">
         {loading && allThreads.length === 0 ? (
           <div className="flex items-center justify-center py-12">
-            <Loader2 size={24} className="animate-spin text-spotify-green" />
+            <Loader2 size={24} className="animate-spin text-accent-ink" />
           </div>
         ) : (
           <>
             {failed && (
-              <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm text-spotify-white">
+              <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm text-ink">
                 <p>The threads could not be loaded.</p>
                 <Button size="sm" variant="secondary" onClick={() => fetchThreads(buildServerParams())}>Try again</Button>
               </div>
@@ -317,12 +317,12 @@ export default function ThreadsPage() {
               onDelete={handleDelete}
             />}
             {hasMore && (
-              <div className="flex items-center justify-center py-4 border-t border-spotify-gray/50">
+              <div className="flex items-center justify-center py-4 border-t border-line">
                 <button
                   onClick={loadMore}
                   disabled={loadingMore}
-                  className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-spotify-green
-                    hover:bg-spotify-lavender rounded-lg transition-colors disabled:opacity-50"
+                  className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-accent-ink
+                    hover:bg-accent-soft rounded-md transition-colors disabled:opacity-50"
                 >
                   {loadingMore ? (
                     <>

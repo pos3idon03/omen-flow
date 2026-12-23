@@ -11,7 +11,7 @@ import RequestText from '../shared/RequestText';
 
 function Fact({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5 rounded-md bg-spotify-gray/50 px-2.5 py-1 text-xs text-spotify-silver">
+    <span className="flex min-w-0 items-center gap-1.5 rounded-md bg-surface-sunken px-2.5 py-1 text-xs text-ink-muted">
       <Icon size={12} className="shrink-0" aria-hidden />
       <span className="min-w-0 break-words"><span className="sr-only">{label}: </span>{children}</span>
     </span>
@@ -30,12 +30,12 @@ function UserRequest({ input }: { input: OriginalInput }) {
   if (!input.query && attachments.length === 0) return null;
   return (
     <div className="space-y-2">
-      <h3 className="flex items-center gap-2 text-xs font-medium text-spotify-silver">
+      <h3 className="flex items-center gap-2 text-xs font-medium text-ink-muted">
         <MessageSquare size={14} aria-hidden /> User Request
       </h3>
-      <div className="space-y-3 rounded-lg border border-spotify-gray p-3">
+      <div className="space-y-3 rounded-lg border border-line p-3">
         {input.query && (
-          <p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-sm text-spotify-white">
+          <p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-sm text-ink">
             <VisibleText text={input.query} />
           </p>
         )}
@@ -85,7 +85,7 @@ export default function ApprovalDetailModal({ approval, refusal, onClose, onAnsw
         </div>
 
         {/* Always there, so that a change is read out while the dialog is open. */}
-        <p role="status" className="text-sm text-spotify-white empty:sr-only">
+        <p role="status" className="text-sm text-ink empty:sr-only">
           {outcomeOf(approval)}
           {!isPending && approval.resolved_at && ` (${new Date(approval.resolved_at).toLocaleString()})`}
         </p>
@@ -96,18 +96,18 @@ export default function ApprovalDetailModal({ approval, refusal, onClose, onAnsw
           metadata={metadata}
           fallback={description
             ? <RequestText text={description} metadata={metadata} />
-            : <p className="text-sm text-spotify-silver">No description.</p>}
+            : <p className="text-sm text-ink-muted">No description.</p>}
           onAnswer={isPending ? onAnswer : undefined}
         />
 
-        {isPending && !onAnswer && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
+        {isPending && !onAnswer && <p className="text-sm text-ink">{whoAnswers(approval)}</p>}
 
         {refusal && (
           <p
             ref={refusalRef}
             role="alert"
             tabIndex={-1}
-            className="break-words rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-3 text-sm text-spotify-red focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-red"
+            className="break-words rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm text-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-danger"
           >
             {refusal}
           </p>

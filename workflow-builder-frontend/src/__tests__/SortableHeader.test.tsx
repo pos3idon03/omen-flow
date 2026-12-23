@@ -56,7 +56,7 @@ describe('SortableHeader', () => {
 
     const svg = container.querySelector('svg');
     expect(svg).toBeInTheDocument();
-    expect(svg?.classList.contains('text-spotify-green')).toBe(true);
+    expect(svg?.classList.contains('text-accent-ink')).toBe(true);
   });
 
   it('shows descending arrow when active and direction is desc', () => {
@@ -72,7 +72,7 @@ describe('SortableHeader', () => {
 
     const svg = container.querySelector('svg');
     expect(svg).toBeInTheDocument();
-    expect(svg?.classList.contains('text-spotify-green')).toBe(true);
+    expect(svg?.classList.contains('text-accent-ink')).toBe(true);
   });
 
   it('does not show active arrow when column is not the active sort key', () => {
@@ -88,7 +88,7 @@ describe('SortableHeader', () => {
 
     const svg = container.querySelector('svg');
     expect(svg).toBeInTheDocument();
-    expect(svg?.classList.contains('text-spotify-green')).toBe(false);
+    expect(svg?.classList.contains('text-accent-ink')).toBe(false);
     expect(svg?.classList.contains('opacity-0')).toBe(true);
   });
 

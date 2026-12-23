@@ -59,7 +59,7 @@ const NEXT_IS_NEW = 'The next Run starts a new conversation.';
 function OwnText({ text }: { text: string }) {
   if (!text) return null;
   return (
-    <p className="text-sm text-spotify-white whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
+    <p className="text-sm text-ink whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
       <VisibleText text={text} />
     </p>
   );
@@ -428,8 +428,8 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         {/* The one of the page is behind the dialog. */}
         <UnsentStops />
         {found && (
-          <div className="rounded-lg border border-spotify-gray bg-spotify-gray/40 p-3">
-            <p className="text-xs text-spotify-silver">
+          <div className="rounded-lg border border-line bg-surface-sunken/60 p-3">
+            <p className="text-xs text-ink-muted">
               Your last run{found.started_at && `, started ${new Date(found.started_at).toLocaleString()}`}
             </p>
             {found.message && <div className="mt-1"><OwnText text={found.message} /></div>}
@@ -465,7 +465,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
           <div ref={boxRef} className="space-y-4">
             {question && (
               <div role="status">
-                <p className="text-xs text-spotify-silver mb-1">The workflow asks</p>
+                <p className="text-xs text-ink-muted mb-1">The workflow asks</p>
                 <RequestText text={question.text} metadata={question.metadata} />
               </div>
             )}
@@ -488,44 +488,44 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
           </div>
         )}
 
-        {notice && <p role="status" className="text-sm text-spotify-silver">{notice}</p>}
+        {notice && <p role="status" className="text-sm text-ink-muted">{notice}</p>}
 
         {pendingFiles.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {pendingFiles.map((p, idx) => (p.status === 'error' ? (
               <div
                 key={`${p.file.name}-${idx}`}
-                className="flex w-full items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-spotify-silver"
+                className="flex w-full items-start gap-2 rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-ink-muted"
               >
-                <AlertCircle size={14} className="mt-0.5 shrink-0 text-spotify-red" aria-hidden />
+                <AlertCircle size={14} className="mt-0.5 shrink-0 text-danger" aria-hidden />
                 <p role="alert" className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className="font-medium text-spotify-red">{p.file.name} was not attached.</span> {p.error?.message}
+                  <span className="font-medium text-danger">{p.file.name} was not attached.</span> {p.error?.message}
                 </p>
               </div>
             ) : (
               <span
                 key={`${p.file.name}-${idx}`}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-spotify-gray/50 text-spotify-silver"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-surface-sunken text-ink-muted"
               >
                 {p.file.name}
                 {p.status === 'uploading'
-                  ? <Loader2 size={10} className="animate-spin text-spotify-green" />
-                  : <Check size={10} className="text-spotify-green" />}
+                  ? <Loader2 size={10} className="animate-spin text-accent-ink" />
+                  : <Check size={10} className="text-success" />}
               </span>
             )))}
           </div>
         )}
 
         {failedCount > 0 && (
-          <p id={heldId} className="text-xs text-spotify-silver">
+          <p id={heldId} className="text-xs text-ink-muted">
             To {question ? 'send your answer' : 'run the workflow'}, remove the{' '}
             {failedCount > 1 ? 'files that were' : 'file that was'} not attached.
           </p>
         )}
 
         {threadId && (
-          <p className="text-xs text-spotify-lightgray">
-            Thread: <span className="text-spotify-silver font-mono">{threadId}</span>
+          <p className="text-xs text-ink-subtle">
+            Thread: <span className="text-ink-muted font-mono">{threadId}</span>
           </p>
         )}
 
@@ -549,18 +549,18 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
 
         <div
           ref={outputRef}
-          className="bg-spotify-black border border-spotify-gray rounded-lg p-4
+          className="bg-canvas border border-line rounded-lg p-4
             min-h-[200px] max-h-[400px] overflow-y-auto font-mono text-xs"
         >
           {chunks.length === 0 && !error && check !== 'failed' && (
-            <p role="status" className="text-spotify-lightgray">
+            <p role="status" className="text-ink-subtle">
               {check === 'checking' ? 'Checking for a run that is still at work…' : 'Output will appear here...'}
             </p>
           )}
 
           {check === 'failed' && (
             <div className="space-y-2">
-              <p role="alert" className="text-spotify-red">
+              <p role="alert" className="text-danger">
                 Whether your last run is still at work could not be checked. Look again before you start it a second time.
               </p>
               <Button size="sm" variant="secondary" onClick={() => void look()}>Try again</Button>
@@ -570,63 +570,63 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
           {chunks.map((c, i) => (
             <div key={i} className="mb-1">
               {c.type === 'thread_id' && (
-                <span className="text-spotify-lightgray">
+                <span className="text-ink-subtle">
                   [thread] {c.thread_id}
                 </span>
               )}
               {c.type === 'thinking' && (
                 <div>
-                  <span className="text-purple-400">[{c.node} thinking]</span>{' '}
-                  <span className="text-purple-300/70">{c.content}</span>
+                  <span className="text-accent-ink">[{c.node} thinking]</span>{' '}
+                  <span className="text-accent-ink">{c.content}</span>
                 </div>
               )}
               {c.type === 'chunk' && (
                 <div>
-                  <span className="text-spotify-green">[{c.node}]</span>{' '}
-                  <span className="text-spotify-silver">{c.content}</span>
+                  <span className="text-accent-ink">[{c.node}]</span>{' '}
+                  <span className="text-ink-muted">{c.content}</span>
                 </div>
               )}
               {c.type === 'doc_progress' && (
                 <div>
-                  <span className="text-blue-400">[doc]</span>{' '}
-                  <span className="text-spotify-silver">Processing {c.filename}...</span>
+                  <span className="text-info">[doc]</span>{' '}
+                  <span className="text-ink-muted">Processing {c.filename}...</span>
                 </div>
               )}
               {c.type === 'doc_done' && (
-                <span className="text-blue-400">[doc done] {c.filename}</span>
+                <span className="text-info">[doc done] {c.filename}</span>
               )}
               {c.type === 'interrupt' && (
-                <span className="text-spotify-silver">
+                <span className="text-ink-muted">
                   [question] {c.interrupt_prompt}
                 </span>
               )}
               {c.type === 'done' && (
-                <span className="text-spotify-green font-bold">[done]</span>
+                <span className="text-success font-semibold">[done]</span>
               )}
               {c.type === 'terminated' && (
                 <div>
-                  <span className="text-spotify-yellow">{c.closed ? '[question closed]' : '[stopped]'}</span>
-                  {c.message && <p className="text-spotify-silver">{c.message}</p>}
+                  <span className="text-warning">{c.closed ? '[question closed]' : '[stopped]'}</span>
+                  {c.message && <p className="text-ink-muted">{c.message}</p>}
                 </div>
               )}
             </div>
           ))}
 
           {running && (
-            <div className="flex items-center gap-2 text-spotify-green mt-2">
+            <div className="flex items-center gap-2 text-accent-ink mt-2">
               <Loader2 size={12} aria-hidden className="animate-spin motion-reduce:animate-none" />
               <span role="status">{waitsForPlace ? WAITS_FOR_PLACE : 'Running...'}</span>
             </div>
           )}
           {running && <LostConnection connection={connection} goesOn="The workflow keeps running on the server." />}
 
-          {error && <p role="alert" className="text-spotify-red mt-2">{error}</p>}
+          {error && <p role="alert" className="text-danger mt-2">{error}</p>}
         </div>
 
         {finalResponse && (
-          <div className="bg-spotify-gray rounded-lg p-4">
-            <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-2">Final Response</p>
-            <p className="text-sm text-spotify-white whitespace-pre-wrap">{finalResponse}</p>
+          <div className="bg-surface-sunken rounded-lg p-4">
+            <p className="text-xs text-ink-subtle mb-2">Final Response</p>
+            <p className="text-sm text-ink whitespace-pre-wrap">{finalResponse}</p>
           </div>
         )}
       </div>

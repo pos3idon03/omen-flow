@@ -32,9 +32,9 @@ describe('AgentStepList', () => {
     render(<AgentStepList trajectory={steps} activeNode="crawler" />);
 
     const activeLabel = screen.getByText(/Processing with Crawler/);
-    expect(activeLabel).toHaveClass('text-spotify-green');
+    expect(activeLabel).toHaveClass('text-accent-ink');
 
     const completedLabel = screen.getByText(/Processing with Orchestrator/);
-    expect(completedLabel).toHaveClass('text-spotify-silver');
+    expect(completedLabel).toHaveClass('text-ink-muted');
   });
 });

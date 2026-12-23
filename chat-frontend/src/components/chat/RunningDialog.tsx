@@ -54,10 +54,10 @@ function RunProgress() {
       data-testid="running-dialog"
     >
       <div className="flex gap-3">
-        <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center bg-spotify-gray border border-spotify-line">
-          <Bot size={16} className="text-spotify-silver" />
+        <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center bg-surface-sunken border border-line-strong">
+          <Bot size={16} className="text-ink-muted" />
         </div>
-        <div className="min-w-0 w-full max-w-[85%] md:max-w-md rounded-2xl rounded-bl-md px-4 py-3 bg-spotify-darkgray border border-spotify-gray">
+        <div className="min-w-0 w-full max-w-[85%] md:max-w-md rounded-lg rounded-bl-sm px-4 py-3 bg-surface border border-line">
           {isRouting && (
             <div className="mb-2">
               <RoutingStepList steps={activeRoutingSteps} />

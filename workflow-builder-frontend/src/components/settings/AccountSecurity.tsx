@@ -7,48 +7,48 @@ export default function AccountSecurity() {
   const [activeSection, setActiveSection] = useState<null | 'password' | '2fa'>(null);
 
   return (
-    <section className="bg-spotify-darkgray rounded-xl border border-spotify-gray p-6">
-      <h2 className="text-lg font-semibold text-spotify-white mb-1">Account Security</h2>
-      <p className="text-sm text-spotify-silver mb-6">
+    <section className="bg-surface rounded-lg border border-line p-6">
+      <h2 className="text-lg font-semibold text-ink mb-1">Account Security</h2>
+      <p className="text-sm text-ink-muted mb-6">
         Manage your password and two-factor authentication settings.
       </p>
 
       <div className="space-y-3 max-w-xl">
         {/* Change Password */}
-        <div className="rounded-lg border border-spotify-gray/40">
+        <div className="rounded-lg border border-line">
           <button
             type="button"
             className="flex items-center gap-3 w-full text-left p-3"
             onClick={() => setActiveSection(activeSection === 'password' ? null : 'password')}
           >
-            <Lock size={18} className="text-spotify-silver" />
+            <Lock size={18} className="text-ink-muted" />
             <div className="flex-1">
-              <p className="text-sm font-medium text-spotify-white">Change Password</p>
-              <p className="text-xs text-spotify-lightgray">Update your account password</p>
+              <p className="text-sm font-medium text-ink">Change Password</p>
+              <p className="text-xs text-ink-subtle">Update your account password</p>
             </div>
           </button>
           {activeSection === 'password' && (
-            <div className="px-3 pb-3 border-t border-spotify-gray/40 pt-3">
+            <div className="px-3 pb-3 border-t border-line pt-3">
               <ChangePasswordForm />
             </div>
           )}
         </div>
 
         {/* Two-Factor Authentication */}
-        <div className="rounded-lg border border-spotify-gray/40">
+        <div className="rounded-lg border border-line">
           <button
             type="button"
             className="flex items-center gap-3 w-full text-left p-3"
             onClick={() => setActiveSection(activeSection === '2fa' ? null : '2fa')}
           >
-            <Shield size={18} className="text-spotify-silver" />
+            <Shield size={18} className="text-ink-muted" />
             <div className="flex-1">
-              <p className="text-sm font-medium text-spotify-white">Two-Factor Authentication</p>
-              <p className="text-xs text-spotify-lightgray">Secure your account with an authenticator app</p>
+              <p className="text-sm font-medium text-ink">Two-Factor Authentication</p>
+              <p className="text-xs text-ink-subtle">Secure your account with an authenticator app</p>
             </div>
           </button>
           {activeSection === '2fa' && (
-            <div className="px-3 pb-3 border-t border-spotify-gray/40 pt-3">
+            <div className="px-3 pb-3 border-t border-line pt-3">
               <TwoFactorSection />
             </div>
           )}
@@ -96,59 +96,59 @@ function ChangePasswordForm() {
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
       <div className="relative">
-        <label htmlFor="current-password" className="block text-xs text-spotify-silver mb-1">Current Password</label>
+        <label htmlFor="current-password" className="block text-xs text-ink-muted mb-1">Current Password</label>
         <input
           id="current-password"
           type={showCurrent ? 'text' : 'password'}
           value={currentPassword}
           onChange={(e) => setCurrentPassword(e.target.value)}
-          className="spotify-input w-full pr-10"
+          className="field w-full pr-10"
           required
         />
         <button
           type="button"
-          className="absolute right-2 top-7 text-spotify-silver hover:text-spotify-white"
+          className="absolute right-2 top-7 text-ink-muted hover:text-ink"
           onClick={() => setShowCurrent(!showCurrent)}
         >
           {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
       </div>
       <div className="relative">
-        <label htmlFor="new-password" className="block text-xs text-spotify-silver mb-1">New Password</label>
+        <label htmlFor="new-password" className="block text-xs text-ink-muted mb-1">New Password</label>
         <input
           id="new-password"
           type={showNew ? 'text' : 'password'}
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
-          className="spotify-input w-full pr-10"
+          className="field w-full pr-10"
           minLength={8}
           required
         />
         <button
           type="button"
-          className="absolute right-2 top-7 text-spotify-silver hover:text-spotify-white"
+          className="absolute right-2 top-7 text-ink-muted hover:text-ink"
           onClick={() => setShowNew(!showNew)}
         >
           {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
       </div>
       <div>
-        <label htmlFor="confirm-new-password" className="block text-xs text-spotify-silver mb-1">Confirm New Password</label>
+        <label htmlFor="confirm-new-password" className="block text-xs text-ink-muted mb-1">Confirm New Password</label>
         <input
           id="confirm-new-password"
           type="password"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
-          className="spotify-input w-full"
+          className="field w-full"
           minLength={8}
           required
         />
       </div>
-      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       <button
         type="submit"
         disabled={loading}
-        className="px-4 py-2 rounded bg-spotify-green text-white text-sm font-medium hover:opacity-90 disabled:opacity-50"
+        className="btn btn-primary btn-md"
       >
         {loading ? 'Updating…' : 'Update Password'}
       </button>
@@ -238,19 +238,19 @@ function TwoFactorSection() {
   };
 
   if (step === 'loading') {
-    return <p className="text-sm text-spotify-silver">Loading…</p>;
+    return <p className="text-sm text-ink-muted">Loading…</p>;
   }
 
   if (step === 'enabled') {
     return (
       <div className="space-y-3">
         <div className="flex items-center gap-2">
-          <span className="inline-block w-2 h-2 rounded-full bg-green-400" />
-          <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm text-spotify-white">
+          <span className="inline-block w-2 h-2 rounded-full bg-success" />
+          <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus text-sm text-ink">
             Two-factor authentication is enabled
           </h3>
         </div>
-        <p className="text-xs text-spotify-lightgray">
+        <p className="text-xs text-ink-subtle">
           Authenticator app configured &middot; {recoveryCodesRemaining} recovery codes remaining
         </p>
         {passwordForm === 'open' ? (
@@ -258,7 +258,7 @@ function TwoFactorSection() {
             label="Enter your password to disable 2FA"
             action="Disable 2FA"
             busyAction="Disabling…"
-            actionColor="bg-red-600 hover:bg-red-700"
+            variant="danger"
             onSubmit={handleDisable}
             onCancel={() => setPasswordForm('closed')}
           />
@@ -267,7 +267,7 @@ function TwoFactorSection() {
             type="button"
             autoFocus={passwordForm === 'closed'}
             onClick={() => setPasswordForm('open')}
-            className="px-3 py-1.5 rounded bg-spotify-gray text-spotify-silver text-xs hover:text-spotify-white"
+            className="btn btn-secondary btn-sm"
           >
             Disable 2FA
           </button>
@@ -279,29 +279,29 @@ function TwoFactorSection() {
   if (step === 'show-qr') {
     return (
       <div className="space-y-4">
-        <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm font-medium text-spotify-white">
+        <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus text-sm font-medium text-ink">
           Scan the QR code
         </h3>
-        <p className="text-sm text-spotify-silver">
+        <p className="text-sm text-ink-muted">
           Scan the QR code with your authenticator app (e.g. Google Authenticator, Authy).
         </p>
         <div className="flex justify-center">
           <img src={qrCodeUri} alt="TOTP QR Code" className="rounded-lg" />
         </div>
         <div>
-          <p className="text-xs text-spotify-silver mb-1">Or enter this key manually:</p>
-          <code className="block text-xs text-spotify-white bg-spotify-gray rounded px-3 py-2 font-mono select-all break-all">
+          <p className="text-xs text-ink-muted mb-1">Or enter this key manually:</p>
+          <code className="block text-xs text-ink bg-surface-sunken rounded px-3 py-2 font-mono select-all break-all">
             {totpSecret}
           </code>
         </div>
         {showRecoveryCodes ? (
           <div>
-            <p className="text-xs text-spotify-silver mb-2">
+            <p className="text-xs text-ink-muted mb-2">
               Save these recovery codes in a safe place. Each code can only be used once.
             </p>
             <div className="grid grid-cols-2 gap-1">
               {recoveryCodes.map((c) => (
-                <code key={c} className="text-xs text-spotify-white bg-spotify-gray rounded px-2 py-1 font-mono">
+                <code key={c} className="text-xs text-ink bg-surface-sunken rounded px-2 py-1 font-mono">
                   {c}
                 </code>
               ))}
@@ -311,7 +311,7 @@ function TwoFactorSection() {
           <button
             type="button"
             onClick={() => setShowRecoveryCodes(true)}
-            className="text-xs text-spotify-green hover:underline"
+            className="text-xs text-accent-ink hover:underline"
           >
             Show recovery codes
           </button>
@@ -319,11 +319,11 @@ function TwoFactorSection() {
         <button
           type="button"
           onClick={() => setStep('verify-code')}
-          className="px-4 py-2 rounded bg-spotify-green text-white text-sm font-medium hover:opacity-90"
+          className="btn btn-primary btn-md"
         >
           Continue
         </button>
-        {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       </div>
     );
   }
@@ -331,14 +331,14 @@ function TwoFactorSection() {
   if (step === 'verify-code') {
     return (
       <form onSubmit={handleVerify} className="space-y-3">
-        <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm font-medium text-spotify-white">
+        <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus text-sm font-medium text-ink">
           Confirm with a code
         </h3>
-        <p className="text-sm text-spotify-silver">
+        <p className="text-sm text-ink-muted">
           Enter the 6-digit code from your authenticator app to confirm setup.
         </p>
         <div>
-          <label htmlFor={codeId} className="block text-xs text-spotify-silver mb-1">Verification Code</label>
+          <label htmlFor={codeId} className="block text-xs text-ink-muted mb-1">Verification Code</label>
           <input
             ref={codeRef}
             id={codeId}
@@ -350,24 +350,24 @@ function TwoFactorSection() {
             maxLength={6}
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-            className="spotify-input w-full"
+            className="field w-full"
             placeholder="000000"
             required
           />
         </div>
-        {error && <p id={`${codeId}-error`} role="alert" className="text-xs text-red-400">{error}</p>}
+        {error && <p id={`${codeId}-error`} role="alert" className="text-xs text-danger">{error}</p>}
         <div className="flex gap-2">
           <button
             type="submit"
             disabled={loading || code.length !== 6}
-            className="px-4 py-2 rounded bg-spotify-green text-white text-sm font-medium hover:opacity-90 disabled:opacity-50"
+            className="btn btn-primary btn-md"
           >
             {loading ? 'Verifying…' : 'Verify & Enable'}
           </button>
           <button
             type="button"
             onClick={() => { setStep('show-qr'); setCode(''); setError(null); }}
-            className="px-4 py-2 rounded bg-spotify-gray text-spotify-silver text-sm hover:text-spotify-white"
+            className="btn btn-secondary btn-md"
           >
             Back
           </button>
@@ -378,7 +378,7 @@ function TwoFactorSection() {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-spotify-silver">
+      <p className="text-sm text-ink-muted">
         Add an extra layer of security by enabling authenticator-app-based two-factor authentication.
       </p>
       {passwordForm === 'open' ? (
@@ -386,7 +386,7 @@ function TwoFactorSection() {
           label="Enter your password to enable 2FA"
           action="Continue"
           busyAction="Checking…"
-          actionColor="bg-spotify-green hover:opacity-90"
+          variant="primary"
           onSubmit={handleSetup}
           onCancel={() => setPasswordForm('closed')}
         />
@@ -395,7 +395,7 @@ function TwoFactorSection() {
           type="button"
           autoFocus={passwordForm === 'closed'}
           onClick={() => setPasswordForm('open')}
-          className="px-4 py-2 rounded bg-spotify-green text-white text-sm font-medium hover:opacity-90"
+          className="btn btn-primary btn-md"
         >
           Enable 2FA
         </button>
@@ -408,13 +408,13 @@ interface PasswordFormProps {
   label: string;
   action: string;
   busyAction: string;
-  actionColor: string;
+  variant: 'primary' | 'danger';
   onSubmit: (password: string) => Promise<void>;
   onCancel: () => void;
 }
 
 /** The password is only in this form, so it is gone as soon as the form is closed. */
-function PasswordForm({ label, action, busyAction, actionColor, onSubmit, onCancel }: PasswordFormProps) {
+function PasswordForm({ label, action, busyAction, variant, onSubmit, onCancel }: PasswordFormProps) {
   const id = useId();
   const fieldRef = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState('');
@@ -436,7 +436,7 @@ function PasswordForm({ label, action, busyAction, actionColor, onSubmit, onCanc
 
   return (
     <form onSubmit={handleSubmit} className="space-y-2">
-      <label htmlFor={id} className="block text-xs text-spotify-silver">{label}</label>
+      <label htmlFor={id} className="block text-xs text-ink-muted">{label}</label>
       <input
         ref={fieldRef}
         id={id}
@@ -447,15 +447,15 @@ function PasswordForm({ label, action, busyAction, actionColor, onSubmit, onCanc
         onChange={(e) => setPassword(e.target.value)}
         aria-invalid={!!error}
         aria-describedby={error ? `${id}-error` : undefined}
-        className="spotify-input w-full"
+        className="field w-full"
         required
       />
-      {error && <p id={`${id}-error`} role="alert" className="text-xs text-red-400">{error}</p>}
+      {error && <p id={`${id}-error`} role="alert" className="text-xs text-danger">{error}</p>}
       <div className="flex gap-2">
         <button
           type="submit"
           disabled={busy}
-          className={`px-4 py-2 rounded text-white text-sm font-medium disabled:opacity-50 ${actionColor}`}
+          className={`btn ${variant === 'danger' ? 'btn-danger' : 'btn-primary'} btn-md`}
         >
           {busy ? busyAction : action}
         </button>
@@ -463,7 +463,7 @@ function PasswordForm({ label, action, busyAction, actionColor, onSubmit, onCanc
           type="button"
           disabled={busy}
           onClick={onCancel}
-          className="px-4 py-2 rounded bg-spotify-gray text-spotify-silver text-sm hover:text-spotify-white disabled:opacity-50"
+          className="btn btn-secondary btn-md"
         >
           Cancel
         </button>

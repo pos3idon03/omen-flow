@@ -119,7 +119,7 @@ describe('ChatInput', () => {
 
   it('renders inside a floating card with shadow', () => {
     const { container } = render(<ChatInput />);
-    const card = container.querySelector('.rounded-2xl.shadow-lg');
+    const card = container.querySelector('.rounded-lg.shadow-card');
     expect(card).toBeInTheDocument();
   });
 

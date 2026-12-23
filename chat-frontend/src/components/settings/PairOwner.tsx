@@ -62,13 +62,13 @@ export default function PairOwner({ bot, label, onNewCode }: PairOwnerProps) {
     <div
       ref={panelRef}
       tabIndex={-1}
-      className={`space-y-3 text-sm text-spotify-silver focus:outline-none ${
-        needsOwner || code ? 'rounded-lg border border-spotify-gray bg-spotify-darkgray p-4' : ''
+      className={`space-y-3 text-sm text-ink-muted focus:outline-none ${
+        needsOwner || code ? 'rounded-lg border border-line bg-surface p-4' : ''
       }`}
     >
       {needsOwner ? (
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-spotify-white">Show your bot that you are its owner</h3>
+          <h3 className="text-sm font-semibold text-ink">Show your bot that you are its owner</h3>
           <p>
             It answers only its owner, so it answers nobody until you have sent it a code. This is so also if you
             connected it earlier.
@@ -89,9 +89,7 @@ export default function PairOwner({ bot, label, onNewCode }: PairOwnerProps) {
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-spotify-green px-5 py-2
-                text-sm font-semibold text-white transition-colors duration-150 hover:bg-spotify-green-light
-                focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-spotify-green"
+              className="btn btn-primary btn-lg"
             >
               Open your bot in Telegram <ExternalLink size={14} aria-hidden />
               <span className="sr-only">(opens a new tab)</span>
@@ -105,7 +103,7 @@ export default function PairOwner({ bot, label, onNewCode }: PairOwnerProps) {
         </>
       )}
 
-      {error && <p role="alert" className="text-spotify-red">{error}</p>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
 
       <div className="space-y-1">
         <Button

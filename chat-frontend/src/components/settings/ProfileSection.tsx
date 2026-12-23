@@ -69,7 +69,7 @@ function AvatarDisplay({ avatarUrl, displayName, username, size = 'lg' }: Avatar
       <img
         src={src}
         alt={fallbackName}
-        className={`${dim} rounded-full object-cover ring-2 ring-spotify-gray`}
+        className={`${dim} rounded-full object-cover ring-2 ring-line`}
       />
     );
   }
@@ -79,7 +79,7 @@ function AvatarDisplay({ avatarUrl, displayName, username, size = 'lg' }: Avatar
     const Icon = preset.icon;
     return (
       <div
-        className={`${dim} rounded-full ${preset.bg} flex items-center justify-center ring-2 ring-spotify-gray`}
+        className={`${dim} rounded-full ${preset.bg} flex items-center justify-center ring-2 ring-line`}
       >
         <Icon size={iconSize} className="text-white" />
       </div>
@@ -96,18 +96,18 @@ function AvatarDisplay({ avatarUrl, displayName, username, size = 'lg' }: Avatar
   if (initials) {
     return (
       <div
-        className={`${dim} rounded-full bg-spotify-green flex items-center justify-center ring-2 ring-spotify-gray`}
+        className={`${dim} rounded-full bg-accent flex items-center justify-center ring-2 ring-line`}
       >
-        <span className={`${textSize} font-bold text-white`}>{initials}</span>
+        <span className={`${textSize} font-semibold text-white`}>{initials}</span>
       </div>
     );
   }
 
   return (
     <div
-      className={`${dim} rounded-full bg-spotify-gray flex items-center justify-center ring-2 ring-spotify-gray`}
+      className={`${dim} rounded-full bg-surface-sunken flex items-center justify-center ring-2 ring-line`}
     >
-      <User size={iconSize} className="text-spotify-silver" />
+      <User size={iconSize} className="text-ink-muted" />
     </div>
   );
 }
@@ -227,14 +227,14 @@ export default function ProfileSection() {
               clearMessages();
               setShowAvatarPicker(!showAvatarPicker);
             }}
-            className="absolute inset-0 rounded-full bg-black/40 opacity-0 group-hover:opacity-100 focus-visible:opacity-100
+            className="absolute inset-0 rounded-md bg-scrim opacity-0 group-hover:opacity-100 focus-visible:opacity-100
                        flex items-center justify-center transition-opacity duration-200 cursor-pointer"
           >
             <Camera size={24} className="text-white" />
           </button>
           {/* Nothing is hovered on a phone. */}
           <span className="pointer-events-none absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full
-            border-2 border-white bg-spotify-green text-white group-hover:opacity-0" aria-hidden>
+            border-2 border-white bg-accent text-on-accent group-hover:opacity-0" aria-hidden>
             <Camera size={14} />
           </span>
         </div>
@@ -247,7 +247,7 @@ export default function ProfileSection() {
                 aria-label="Display name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                className="spotify-input text-base flex-1 min-w-0"
+                className="field text-base flex-1 min-w-0"
                 placeholder="Enter display name"
                 maxLength={100}
                 autoFocus
@@ -264,7 +264,7 @@ export default function ProfileSection() {
                 aria-label="Save the display name"
                 onClick={handleSaveDisplayName}
                 disabled={saving}
-                className="flex items-center justify-center p-2 rounded-lg bg-spotify-green text-white hover:bg-spotify-green-light
+                className="flex items-center justify-center p-2 rounded-md bg-accent text-on-accent hover:bg-accent-hover
                            disabled:opacity-50 transition-colors"
               >
                 {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
@@ -276,7 +276,7 @@ export default function ProfileSection() {
                   setDisplayName(user.display_name || '');
                   setEditingName(false);
                 }}
-                className="flex items-center justify-center p-2 rounded-lg bg-spotify-gray text-spotify-silver hover:text-spotify-white
+                className="flex items-center justify-center p-2 rounded-md bg-surface-sunken text-ink-muted hover:text-ink
                            transition-colors"
               >
                 <X size={16} />
@@ -284,7 +284,7 @@ export default function ProfileSection() {
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              <h2 className="min-w-0 break-words text-lg font-semibold text-spotify-white">
+              <h2 className="min-w-0 break-words text-lg font-semibold text-ink">
                 {displayName || user.username}
               </h2>
               <button
@@ -294,41 +294,41 @@ export default function ProfileSection() {
                   clearMessages();
                   setEditingName(true);
                 }}
-                className="flex items-center justify-center p-1 rounded text-spotify-lightgray hover:text-spotify-white transition-colors"
+                className="flex items-center justify-center p-1 rounded-md text-ink-subtle hover:text-ink transition-colors"
               >
                 <Pencil size={14} />
               </button>
             </div>
           )}
-          <p className="text-sm text-spotify-lightgray mt-0.5 break-words">{user.email}</p>
+          <p className="text-sm text-ink-subtle mt-0.5 break-words">{user.email}</p>
           {displayName && displayName !== user.username && (
-            <p className="text-xs text-spotify-silver mt-0.5">@{user.username}</p>
+            <p className="text-xs text-ink-muted mt-0.5">@{user.username}</p>
           )}
         </div>
       </div>
 
       {/* Status messages */}
       {error && (
-        <div className="text-xs text-spotify-red bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+        <div className="text-xs text-danger bg-danger-soft border border-danger/40 rounded-lg px-3 py-2">
           {error}
         </div>
       )}
       {success && (
-        <div className="text-xs text-green-600 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+        <div className="text-xs text-success bg-success-soft border border-success/40 rounded-lg px-3 py-2">
           {success}
         </div>
       )}
 
       {/* Avatar picker */}
       {showAvatarPicker && (
-        <div className="rounded-xl border border-spotify-gray bg-spotify-darkgray p-4 space-y-4">
+        <div className="rounded-lg border border-line bg-surface p-4 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-medium text-spotify-white">Choose an avatar</h3>
+            <h3 className="text-sm font-medium text-ink">Choose an avatar</h3>
             <button
               type="button"
               aria-label="Close"
               onClick={() => setShowAvatarPicker(false)}
-              className="flex items-center justify-center p-1 rounded text-spotify-lightgray hover:text-spotify-white transition-colors"
+              className="flex items-center justify-center p-1 rounded-md text-ink-subtle hover:text-ink transition-colors"
             >
               <X size={16} />
             </button>
@@ -345,11 +345,11 @@ export default function ProfileSection() {
                   type="button"
                   onClick={() => handleSelectPreset(preset.id)}
                   disabled={saving}
-                  className={`flex flex-col items-center gap-1.5 p-2 rounded-xl transition-all duration-150
+                  className={`flex flex-col items-center gap-1.5 p-2 rounded-md transition-all duration-150
                     ${
                       isActive
-                        ? 'ring-2 ring-spotify-green bg-spotify-lavender scale-105'
-                        : 'hover:bg-spotify-gray hover:scale-105'
+                        ? 'ring-2 ring-focus bg-accent-soft scale-105'
+                        : 'hover:bg-surface-sunken'
                     }
                     disabled:opacity-50`}
                   title={preset.label}
@@ -359,7 +359,7 @@ export default function ProfileSection() {
                   >
                     <Icon size={20} className="text-white" />
                   </div>
-                  <span className="text-[10px] text-spotify-silver truncate w-full text-center">
+                  <span className="text-xs text-ink-muted truncate w-full text-center">
                     {preset.label}
                   </span>
                 </button>
@@ -369,11 +369,11 @@ export default function ProfileSection() {
 
           {/* Divider */}
           <div className="flex items-center gap-3">
-            <div className="flex-1 h-px bg-spotify-gray" />
-            <span className="text-[10px] text-spotify-lightgray uppercase tracking-wider">
+            <div className="flex-1 h-px bg-surface-sunken" />
+            <span className="text-xs text-ink-subtle">
               or upload a photo
             </span>
-            <div className="flex-1 h-px bg-spotify-gray" />
+            <div className="flex-1 h-px bg-surface-sunken" />
           </div>
 
           {/* Upload section */}
@@ -382,8 +382,8 @@ export default function ProfileSection() {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg border border-dashed border-spotify-gray
-                         text-sm text-spotify-silver hover:text-spotify-white hover:border-spotify-green
+              className="flex items-center gap-2 px-4 py-2 rounded-md border border-dashed border-line
+                         text-sm text-ink-muted hover:text-ink hover:border-accent
                          transition-colors disabled:opacity-50"
             >
               {uploading ? (
@@ -393,7 +393,7 @@ export default function ProfileSection() {
               )}
               {uploading ? 'Uploading...' : 'Upload photo'}
             </button>
-            <span className="text-[10px] text-spotify-lightgray">
+            <span className="text-xs text-ink-subtle">
               JPG, PNG, WebP or GIF. Max 2 MB.
             </span>
             <input
@@ -411,7 +411,7 @@ export default function ProfileSection() {
               type="button"
               onClick={handleRemoveAvatar}
               disabled={saving}
-              className="text-xs text-spotify-red hover:underline disabled:opacity-50"
+              className="text-xs text-danger hover:underline disabled:opacity-50"
             >
               Remove current avatar
             </button>
@@ -420,7 +420,7 @@ export default function ProfileSection() {
       )}
 
       {/* Profile info table */}
-      <div className="rounded-xl border border-spotify-gray divide-y divide-spotify-gray">
+      <div className="rounded-lg border border-line divide-y divide-line">
         <ProfileRow label="Username" value={`@${user.username}`} />
         <ProfileRow label="Email" value={user.email} />
         <ProfileRow
@@ -434,7 +434,7 @@ export default function ProfileSection() {
                 clearMessages();
                 setEditingName(true);
               }}
-              className="text-xs text-spotify-green hover:text-spotify-green-light transition-colors"
+              className="text-xs text-accent-ink hover:text-accent-ink transition-colors"
             >
               Edit
             </button>
@@ -459,10 +459,10 @@ function ProfileRow({
 }) {
   return (
     <div className="flex flex-col gap-0.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-0">
-      <span className="text-xs text-spotify-silver sm:w-32 sm:shrink-0">{label}</span>
+      <span className="text-xs text-ink-muted sm:w-32 sm:shrink-0">{label}</span>
       <div className="flex min-w-0 items-center gap-2 sm:flex-1">
         <span
-          className={`text-sm flex-1 min-w-0 break-words ${muted ? 'text-spotify-lightgray italic' : 'text-spotify-white'}`}
+          className={`text-sm flex-1 min-w-0 break-words ${muted ? 'text-ink-subtle italic' : 'text-ink'}`}
         >
           {value}
         </span>

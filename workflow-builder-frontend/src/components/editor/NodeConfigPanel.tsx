@@ -26,8 +26,8 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
 
   if (!selectedNodeId || !node) {
     return (
-      <div className="w-64 max-md:hidden bg-spotify-darkgray border-l border-spotify-gray h-full flex items-center justify-center">
-        <p className="text-sm text-spotify-lightgray text-center px-4">
+      <div className="w-64 max-md:hidden bg-surface border-l border-line h-full flex items-center justify-center">
+        <p className="text-sm text-ink-subtle text-center px-4">
           Select a node to view its configuration
         </p>
       </div>
@@ -40,15 +40,15 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
   const llmConfig = config?.llm_config as InlineLLMConfig | undefined;
 
   return (
-    <div className="w-64 bg-spotify-darkgray border-l border-spotify-gray h-full overflow-y-auto max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:w-full max-md:h-[55%] max-md:border-l-0 max-md:border-t max-md:rounded-t-xl max-md:shadow-2xl">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-spotify-gray">
-        <span className="text-sm font-bold" style={{ color }}>
+    <div className="w-64 bg-surface border-l border-line h-full overflow-y-auto max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:w-full max-md:h-[55%] max-md:border-l-0 max-md:border-t max-md:rounded-t-xl max-md:shadow-modal">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-line">
+        <span className="text-sm font-semibold" style={{ color }}>
           {NODE_TYPE_LABELS[node.node_type]}
         </span>
         <button
           onClick={() => selectNode(null)}
           aria-label="Close"
-          className="text-spotify-lightgray hover:text-spotify-white"
+          className="text-ink-subtle hover:text-ink"
         >
           <X size={16} />
         </button>
@@ -56,59 +56,59 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
 
       <div className="p-4 space-y-4">
         <div>
-          <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Name</p>
-          <p className="text-sm text-spotify-white font-medium">{node.name}</p>
+          <p className="text-xs text-ink-subtle mb-1">Name</p>
+          <p className="text-sm text-ink font-medium">{node.name}</p>
         </div>
 
         {node.description && (
           <div>
-            <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">{node.node_type === 'human' ? 'Question for the reviewer' : 'Description'}</p>
-            <p className="text-xs text-spotify-silver">{node.description}</p>
+            <p className="text-xs text-ink-subtle mb-1">{node.node_type === 'human' ? 'Question for the reviewer' : 'Description'}</p>
+            <p className="text-xs text-ink-muted">{node.description}</p>
           </div>
         )}
 
         {(llmConfig || NODE_TYPES_WITH_LLM.includes(node.node_type)) && (
           <div>
-            <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">LLM</p>
-            <div className="text-xs text-spotify-silver"><ModelSummary config={llmConfig} /></div>
+            <p className="text-xs text-ink-subtle mb-1">LLM</p>
+            <div className="text-xs text-ink-muted"><ModelSummary config={llmConfig} /></div>
           </div>
         )}
 
         {prompt?.role && (
           <div>
-            <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Prompt Role</p>
-            <p className="text-xs text-spotify-silver">{prompt.role}</p>
+            <p className="text-xs text-ink-subtle mb-1">Prompt Role</p>
+            <p className="text-xs text-ink-muted">{prompt.role}</p>
           </div>
         )}
 
         {prompt?.task && (
           <div>
-            <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Task</p>
-            <p className="text-xs text-spotify-silver line-clamp-3">{prompt.task}</p>
+            <p className="text-xs text-ink-subtle mb-1">Task</p>
+            <p className="text-xs text-ink-muted line-clamp-3">{prompt.task}</p>
           </div>
         )}
 
         {node.node_type === 'trigger' && (
           <>
             <div>
-              <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Service</p>
-              <p className="text-sm text-spotify-white font-medium">
+              <p className="text-xs text-ink-subtle mb-1">Service</p>
+              <p className="text-sm text-ink font-medium">
                 {TRIGGER_SERVICE_LABELS[config?.trigger_service as string] ?? String(config?.trigger_service ?? 'Unknown')}
               </p>
             </div>
             <div>
-              <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Status</p>
+              <p className="text-xs text-ink-subtle mb-1">Status</p>
               <span
-                className={`inline-flex items-center gap-1.5 text-xs font-medium ${config?.is_active ? 'text-green-400' : 'text-spotify-lightgray'}`}
+                className={`inline-flex items-center gap-1.5 text-xs font-medium ${config?.is_active ? 'text-success' : 'text-ink-subtle'}`}
               >
-                <span className={`w-2 h-2 rounded-full ${config?.is_active ? 'bg-green-500' : 'bg-gray-500'}`} />
+                <span className={`w-2 h-2 rounded-full ${config?.is_active ? 'bg-success' : 'bg-ink-subtle'}`} />
                 {config?.is_active ? 'Active' : 'Inactive'}
               </span>
             </div>
           </>
         )}
 
-        <div className="flex gap-2 pt-2 border-t border-spotify-gray">
+        <div className="flex gap-2 pt-2 border-t border-line">
           {!NON_EDITABLE_TYPES.has(node.node_type) && (
             <Button size="sm" variant="secondary" onClick={() => onEditNode(node)}>
               <Settings size={12} /> {canBuild ? 'Edit' : 'View'}

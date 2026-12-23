@@ -208,8 +208,8 @@ export default function OfficePage() {
           {!app && (
             <div className="absolute inset-0 flex items-center justify-center bg-[#12121f]">
               <div className="text-center space-y-2">
-                <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto" />
-                <p className="text-xs text-slate-500">Loading office view...</p>
+                <div className="w-6 h-6 border-2 border-info border-t-transparent rounded-full animate-spin mx-auto" />
+                <p className="text-xs text-ink-muted">Loading office view...</p>
               </div>
             </div>
           )}
@@ -227,16 +227,16 @@ export default function OfficePage() {
         <button
           aria-label={panelOpen ? 'Hide the departments' : 'Show the departments'}
           onClick={() => setPanelOpen(!panelOpen)}
-          className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-spotify-gray hover:bg-spotify-line text-spotify-white p-1 rounded-l-md transition-all"
+          className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-surface-sunken hover:bg-line-strong text-ink p-1 rounded-l-md transition-all"
           style={{ right: panelOpen ? 'min(320px, 85vw)' : '0' }}
         >
           {panelOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
         </button>
 
         {panelOpen && (
-          <aside className="w-80 max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:w-[85vw] max-md:shadow-2xl bg-spotify-darkgray border-l border-spotify-gray flex flex-col shrink-0 overflow-hidden">
-            <div className="px-4 py-3 border-b border-spotify-gray flex items-center justify-between">
-              <h2 className="text-sm font-bold text-spotify-white">Departments</h2>
+          <aside className="w-80 max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:w-[85vw] max-md:shadow-modal bg-surface border-l border-line flex flex-col shrink-0 overflow-hidden">
+            <div className="px-4 py-3 border-b border-line flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-ink">Departments</h2>
               {canBuild && (
                 <Button size="sm" onClick={openCreateForm}>
                   <Plus size={12} /> Add
@@ -246,8 +246,8 @@ export default function OfficePage() {
 
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
               {formOpen && (
-                <div className="bg-spotify-gray rounded-lg p-3 space-y-3 border border-spotify-line/30">
-                  <p className="text-xs font-medium text-spotify-silver">
+                <div className="bg-surface-sunken rounded-lg p-3 space-y-3 border border-line">
+                  <p className="text-xs font-medium text-ink-muted">
                     {editingDept ? 'Edit Department' : 'New Department'}
                   </p>
                   <Input
@@ -262,7 +262,7 @@ export default function OfficePage() {
                     rows={2}
                   />
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-sm text-spotify-silver font-medium">Color</label>
+                    <label className="text-sm text-ink-muted font-medium">Color</label>
                     <div className="flex gap-2 flex-wrap">
                       {DEPT_COLORS.map((c) => (
                         <button
@@ -278,7 +278,7 @@ export default function OfficePage() {
                         type="color"
                         value={formColor}
                         onChange={(e) => setFormColor(e.target.value)}
-                        className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
+                        className="w-6 h-6 rounded-md cursor-pointer bg-transparent border-0"
                         title="Custom color"
                       />
                     </div>
@@ -296,8 +296,8 @@ export default function OfficePage() {
               )}
 
               {loadFailed && (
-                <div role="alert" className="rounded-lg border border-spotify-gray bg-spotify-gray/40 p-3 text-center">
-                  <p className="text-xs text-spotify-silver">The office could not be loaded.</p>
+                <div role="alert" className="rounded-lg border border-line bg-surface-sunken/60 p-3 text-center">
+                  <p className="text-xs text-ink-muted">The office could not be loaded.</p>
                   <Button size="sm" variant="secondary" className="mt-2" onClick={tryAgain}>
                     Try again
                   </Button>
@@ -305,7 +305,7 @@ export default function OfficePage() {
               )}
 
               {departments.length === 0 && !formOpen && !loadFailed && (
-                <p className="text-xs text-spotify-lightgray text-center py-8">
+                <p className="text-xs text-ink-subtle text-center py-8">
                   No departments yet.{canBuild && ' Create one to organize your job positions.'}
                 </p>
               )}
@@ -317,17 +317,17 @@ export default function OfficePage() {
                 return (
                   <div
                     key={dept.id}
-                    className="bg-spotify-gray/50 rounded-lg p-3 border border-transparent hover:border-spotify-gray transition-colors"
+                    className="bg-surface-sunken rounded-lg p-3 border border-transparent hover:border-line transition-colors"
                   >
                     <div className="flex items-center gap-2">
                       <div
                         className="w-3 h-3 rounded-full shrink-0"
                         style={{ backgroundColor: dept.color }}
                       />
-                      <span className="text-sm text-spotify-white font-medium flex-1 truncate" title={dept.name}>
+                      <span className="text-sm text-ink font-medium flex-1 truncate" title={dept.name}>
                         {dept.name}
                       </span>
-                      <span className="text-[10px] text-spotify-lightgray">
+                      <span className="text-xs text-ink-subtle">
                         {deptPositions.length}
                       </span>
                       {canBuild && (
@@ -335,14 +335,14 @@ export default function OfficePage() {
                           <button
                             aria-label={`Edit ${dept.name}`}
                             onClick={() => openEditForm(dept)}
-                            className="text-spotify-silver hover:text-spotify-white p-1 transition-colors"
+                            className="text-ink-muted hover:text-ink p-1 transition-colors"
                           >
                             <Edit3 size={12} />
                           </button>
                           <button
                             aria-label={`Delete ${dept.name}`}
                             onClick={() => handleDelete(dept.id)}
-                            className="text-spotify-silver hover:text-red-400 p-1 transition-colors"
+                            className="text-ink-muted hover:text-danger p-1 transition-colors"
                           >
                             <Trash2 size={12} />
                           </button>
@@ -350,13 +350,13 @@ export default function OfficePage() {
                       )}
                     </div>
                     {dept.description && (
-                      <p className="text-[10px] text-spotify-lightgray mt-1 ml-5">
+                      <p className="text-xs text-ink-subtle mt-1 ml-5">
                         {dept.description}
                       </p>
                     )}
                     <div className="mt-2 ml-5">
                       {deptPositions.length === 0 ? (
-                        <p className="text-[10px] text-spotify-lightgray italic">
+                        <p className="text-xs text-ink-subtle italic">
                           No job positions assigned
                         </p>
                       ) : (
@@ -364,13 +364,13 @@ export default function OfficePage() {
                           {deptPositions.map((jp) => (
                             <div
                               key={jp.id}
-                              className="flex items-center gap-1.5 text-[10px]"
+                              className="flex items-center gap-1.5 text-xs"
                             >
-                              <Briefcase size={8} className="text-spotify-silver shrink-0" />
-                              <span className="text-spotify-silver truncate flex-1">
+                              <Briefcase size={8} className="text-ink-muted shrink-0" />
+                              <span className="text-ink-muted truncate flex-1">
                                 {jp.name}
                               </span>
-                              <span className="text-spotify-lightgray text-[8px]">
+                              <span className="text-ink-subtle text-[8px]">
                                 {jp.workflow_count}W / {jp.agent_count}A
                               </span>
                             </div>

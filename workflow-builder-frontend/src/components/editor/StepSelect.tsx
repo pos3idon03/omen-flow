@@ -36,7 +36,7 @@ export default function StepSelect({ steps, connectedIds, value = '', onChange, 
         ]}
       />
       {chosen && !isConnected(chosen.id) && (
-        <p role="status" className="mt-1 text-xs text-amber-400">
+        <p role="status" className="mt-1 text-xs text-warning">
           Not connected yet: draw an arrow to {chosen.name} on the canvas.
         </p>
       )}

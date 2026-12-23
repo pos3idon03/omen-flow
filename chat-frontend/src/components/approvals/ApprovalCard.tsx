@@ -7,31 +7,27 @@ const statusConfig = {
   pending: {
     icon: Inbox,
     badge: 'Pending',
-    badgeClass: 'bg-spotify-yellow/20 text-spotify-yellow',
-    borderClass: 'border-l-spotify-yellow',
+    badgeClass: 'bg-warning-soft text-warning',
   },
   approved: {
     icon: CheckCircle,
     badge: 'Approved',
-    badgeClass: 'bg-spotify-green/20 text-spotify-green',
-    borderClass: 'border-l-spotify-green',
+    badgeClass: 'bg-success-soft text-success',
   },
   rejected: {
     icon: XCircle,
     badge: 'Rejected',
-    badgeClass: 'bg-spotify-red/20 text-spotify-red',
-    borderClass: 'border-l-spotify-red',
+    badgeClass: 'bg-danger-soft text-danger',
   },
   superseded: {
     icon: Ban,
     badge: 'Closed',
-    badgeClass: 'bg-spotify-gray text-spotify-silver',
-    borderClass: 'border-l-spotify-line',
+    badgeClass: 'bg-surface-sunken text-ink-muted',
   },
 } as const;
 
 /** Advice about a failing tool approves and rejects nothing. */
-const ANSWERED = { badge: 'Answered', badgeClass: 'bg-spotify-gray text-spotify-silver' };
+const ANSWERED = { badge: 'Answered', badgeClass: 'bg-surface-sunken text-ink-muted' };
 
 interface ApprovalCardProps {
   approval: Approval;
@@ -61,22 +57,21 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
   return (
     <div
       data-approval-card
-      className={`bg-spotify-darkgray rounded-lg border-l-4 ${config.borderClass}
-        hover:bg-spotify-gray/60 transition-colors ${compact ? 'p-3' : 'p-4'}`}
+      className={`card ${compact ? 'p-3' : 'p-4'}`}
     >
       <div className="flex items-start gap-3">
         <Icon size={compact ? 16 : 18} className={config.badgeClass.split(' ')[1]} />
         <div className="flex-1 min-w-0">
           {/* Header: agent name + status badge */}
           <div className="flex items-center gap-2 mb-1">
-            <span className="flex items-center gap-1.5 text-spotify-white">
-              <Bot size={compact ? 12 : 14} className="text-spotify-silver shrink-0" />
+            <span className="flex items-center gap-1.5 text-ink">
+              <Bot size={compact ? 12 : 14} className="text-ink-muted shrink-0" />
               <span className={`font-semibold break-words ${compact ? 'text-xs' : 'text-sm'}`}>
                 {agentName}
               </span>
             </span>
             {!compact && (
-              <span className={`shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full ${config.badgeClass}`}>
+              <span className={`shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${config.badgeClass}`}>
                 {config.badge}
               </span>
             )}
@@ -85,20 +80,20 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
           {/* Action label */}
           {!compact && actionLabel && (
             <div className="flex items-center gap-1.5 mb-1.5">
-              <Wrench size={11} className="text-spotify-lightgray shrink-0" />
-              <span className="text-xs text-spotify-silver">{actionLabel}</span>
+              <Wrench size={11} className="text-ink-subtle shrink-0" />
+              <span className="text-xs text-ink-muted">{actionLabel}</span>
             </div>
           )}
 
           {/* Fallback: show title if no structured metadata */}
           {!compact && !actionLabel && approval.title && (
-            <p className="text-xs text-spotify-silver break-words mb-1.5">
+            <p className="text-xs text-ink-muted break-words mb-1.5">
               {approval.title}
             </p>
           )}
 
           {/* Footer: workflow name + date + triggered by */}
-          <div className="flex items-center gap-3 text-[11px] text-spotify-lightgray">
+          <div className="flex items-center gap-3 text-xs text-ink-subtle">
             {!isAgent && <span className="break-words">{approval.workflow_name}</span>}
             {date && (
               <span className="flex items-center gap-1 shrink-0">
@@ -108,12 +103,12 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
             )}
           </div>
           {!compact && (
-            <p className="mt-1 text-[11px] text-spotify-lightgray break-words">
+            <p className="mt-1 text-xs text-ink-subtle break-words">
               Triggered by: {requestedByName}
             </p>
           )}
           {approval.status === 'superseded' && (
-            <p className="mt-1 text-xs text-spotify-silver break-words">{closedReason(approval)}</p>
+            <p className="mt-1 text-xs text-ink-muted break-words">{closedReason(approval)}</p>
           )}
 
           {/* Action buttons */}
@@ -122,9 +117,7 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
               <button
                 onClick={onOpen}
                 aria-label={`Open ${approval.title}`}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium
-                  bg-spotify-white/10 text-spotify-white hover:bg-spotify-white/20
-                  transition-colors"
+                className="btn btn-secondary btn-sm"
               >
                 <Eye size={13} />
                 Open
@@ -135,9 +128,7 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
               <button
                 onClick={onView}
                 aria-label={`View ${approval.title}`}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium
-                  bg-spotify-white/10 text-spotify-white hover:bg-spotify-white/20
-                  transition-colors"
+                className="btn btn-secondary btn-sm"
               >
                 <Eye size={13} />
                 View

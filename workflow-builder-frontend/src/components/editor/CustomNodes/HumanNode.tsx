@@ -7,8 +7,8 @@ import type { HumanConfig } from '../../../types/node';
 import BaseNode, { type SourceHandle } from './BaseNode';
 
 const ANSWERS: SourceHandle[] = [
-  { position: Position.Bottom, id: 'approved', label: 'Arrow when approved', style: { left: 32 }, className: '!border-green-600' },
-  { position: Position.Right, id: 'rejected', label: 'Arrow when rejected', style: { top: 'calc(100% - 18px)' }, className: '!border-red-600' },
+  { position: Position.Bottom, id: 'approved', label: 'Arrow when approved', style: { left: 32 }, className: '!border-success' },
+  { position: Position.Right, id: 'rejected', label: 'Arrow when rejected', style: { top: 'calc(100% - 18px)' }, className: '!border-danger' },
   // Only holds arrows that are followed after either answer; new ones are drawn from the two above.
   { position: Position.Bottom, id: 'source-bottom', className: '!opacity-0 !pointer-events-none', connectable: false },
 ];
@@ -37,9 +37,9 @@ export default function HumanNode({ data, selected }: NodeProps) {
       badges={[`Approver: ${who}`, ...(config.notification_channel === 'slack' ? ['Slack'] : [])]}
       sources={ANSWERS}
     >
-      <div className="flex justify-between border-t border-spotify-line/40 px-3 py-2 text-[11px] font-semibold">
-        <span className="text-green-600">Approved</span>
-        <span className="text-red-500">Rejected</span>
+      <div className="flex justify-between border-t border-line px-3 py-2 text-xs font-semibold">
+        <span className="text-success">Approved</span>
+        <span className="text-danger">Rejected</span>
       </div>
     </BaseNode>
   );

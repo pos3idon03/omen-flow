@@ -19,17 +19,17 @@ export default function AgentStepList({ trajectory, activeNode }: AgentStepListP
           <div key={`${step.node}-${i}`} className="flex flex-col gap-1">
             <div className="flex items-center gap-1.5">
               {isActive ? (
-                <div className="w-4 h-4 rounded-full bg-spotify-green/20 flex items-center justify-center shrink-0">
-                  <Loader2 size={10} className="text-spotify-green animate-spin" />
+                <div className="w-4 h-4 rounded-full bg-accent-soft flex items-center justify-center shrink-0">
+                  <Loader2 size={10} className="text-accent-ink animate-spin" />
                 </div>
               ) : (
-                <div className="w-4 h-4 rounded-full bg-spotify-green/20 flex items-center justify-center shrink-0">
-                  <Check size={10} className="text-spotify-green" />
+                <div className="w-4 h-4 rounded-full bg-accent-soft flex items-center justify-center shrink-0">
+                  <Check size={10} className="text-success" />
                 </div>
               )}
               <span
-                className={`text-[10px] font-medium truncate ${
-                  isActive ? 'text-spotify-green' : 'text-spotify-silver'
+                className={`text-xs font-medium truncate ${
+                  isActive ? 'text-accent-ink' : 'text-ink-muted'
                 }`}
               >
                 {getNodeLabel(step.node)}

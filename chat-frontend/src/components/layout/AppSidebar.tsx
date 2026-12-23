@@ -19,6 +19,8 @@ import { useApprovalStore } from '../../stores/approvalStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useBotStore } from '../../stores/botStore';
 import { useUIStore } from '../../stores/uiStore';
+import Pop from '../shared/Pop';
+import { ThemeButton } from '../shared/ThemeToggle';
 import { useDialog } from '../../hooks/useDialog';
 import { listJobPositions } from '../../api/jobPositions';
 import { getJobIcon, getIconColorHex } from '../../utils/jobIcons';
@@ -31,10 +33,10 @@ const NAV_ITEMS: readonly { to: string; label: string; icon: typeof Home; end: b
 ];
 
 const LINK_BASE =
-  'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors';
-const LINK_ACTIVE = 'bg-spotify-lavender text-spotify-green font-semibold';
+  'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors';
+const LINK_ACTIVE = 'bg-accent-soft text-ink [&>svg]:text-accent-ink';
 const LINK_INACTIVE =
-  'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50';
+  'text-ink-muted hover:text-ink hover:bg-surface-sunken';
 
 /** On a phone the menu lies over the page. */
 function closeOnPhone() {
@@ -120,14 +122,14 @@ function SidebarContent({ open }: { open: boolean }) {
                 <>
                   <span className="flex-1 truncate">{label}</span>
                   {badge && toGiveCount > 0 && (
-                    <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold bg-spotify-red text-white">
+                    <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-semibold bg-danger-fill text-on-danger">
                       {toGiveCount}
                     </span>
                   )}
                 </>
               )}
               {!open && badge && toGiveCount > 0 && (
-                <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-spotify-red" />
+                <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-danger-fill" />
               )}
             </NavLink>
           ))}
@@ -136,13 +138,13 @@ function SidebarContent({ open }: { open: boolean }) {
         {/* Section 2: Positions */}
         <div className="mt-4 px-2">
           {open && (
-            <h3 className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
+            <h3 className="px-3 mb-1.5 text-xs font-semibold text-ink-subtle">
               Positions
             </h3>
           )}
           {loadingPositions ? (
             <div className="flex justify-center py-3">
-              <Loader2 size={16} className="animate-spin text-spotify-lightgray" />
+              <Loader2 size={16} className="animate-spin text-ink-subtle" />
             </div>
           ) : (
             <div className="space-y-0.5">
@@ -169,7 +171,7 @@ function SidebarContent({ open }: { open: boolean }) {
                 );
               })}
               {jobPositions.length === 0 && open && (
-                <p className="px-3 py-2 text-xs text-spotify-lightgray">
+                <p className="px-3 py-2 text-xs text-ink-subtle">
                   No positions available
                 </p>
               )}
@@ -181,7 +183,7 @@ function SidebarContent({ open }: { open: boolean }) {
         {runningConvs.length > 0 && (
           <div className="mt-4 px-2">
             {open && (
-              <h3 className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
+              <h3 className="px-3 mb-1.5 text-xs font-semibold text-ink-subtle">
                 Running Threads
               </h3>
             )}
@@ -191,9 +193,9 @@ function SidebarContent({ open }: { open: boolean }) {
                   key={conv.id}
                   onClick={() => handleRunningThreadClick(conv.id)}
                   title={conv.title}
-                  className={`${LINK_BASE} w-full text-left text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50`}
+                  className={`${LINK_BASE} w-full text-left text-ink-muted hover:text-ink hover:bg-surface-sunken`}
                 >
-                  <Loader2 size={14} className="shrink-0 animate-spin text-spotify-green" />
+                  <Loader2 size={14} className="shrink-0 animate-spin text-accent-ink" />
                   {open && (
                     <span className="flex-1 truncate text-xs">{conv.title}</span>
                   )}
@@ -221,7 +223,7 @@ function SidebarContent({ open }: { open: boolean }) {
               >
                 <Link2 size={18} className="shrink-0" />
                 {open && <span className="flex-1">{hint}</span>}
-                <span className={`h-2 w-2 shrink-0 rounded-full bg-spotify-red ${open ? '' : 'absolute right-1 top-1'}`} />
+                <span className={`h-2 w-2 shrink-0 rounded-full bg-danger-fill ${open ? '' : 'absolute right-1 top-1'}`} />
               </button>
             );
           })}
@@ -229,25 +231,25 @@ function SidebarContent({ open }: { open: boolean }) {
       )}
 
       {/* User area */}
-      <div className="shrink-0 px-3 py-3 border-t border-spotify-gray" ref={userMenuRef}>
+      <div className="shrink-0 px-3 py-3 border-t border-line" ref={userMenuRef}>
         <div className="relative">
           <button
             type="button"
             aria-expanded={userMenuOpen}
             aria-label={user ? `Account of ${user.username}` : 'Account'}
             onClick={() => setUserMenuOpen((prev) => !prev)}
-            className={`flex items-center gap-2.5 w-full rounded-lg px-2 py-2 transition-colors
-              hover:bg-spotify-gray/50 ${open ? '' : 'justify-center'}`}
+            className={`flex items-center gap-2.5 w-full rounded-md px-2 py-2 transition-colors
+              hover:bg-surface-sunken ${open ? '' : 'justify-center'}`}
           >
-            <div className="w-8 h-8 rounded-full bg-spotify-gray flex items-center justify-center shrink-0">
-              <User size={16} className="text-spotify-silver" />
+            <div className="w-8 h-8 rounded-full bg-surface-sunken flex items-center justify-center shrink-0">
+              <User size={16} className="text-ink-muted" />
             </div>
             {open && user && (
               <div className="flex-1 text-left min-w-0">
-                <p className="text-sm font-medium text-spotify-white truncate">
+                <p className="text-sm font-medium text-ink truncate">
                   {user.username}
                 </p>
-                <p className="text-[11px] text-spotify-lightgray truncate">
+                <p className="text-xs text-ink-subtle truncate">
                   {user.email}
                 </p>
               </div>
@@ -255,31 +257,28 @@ function SidebarContent({ open }: { open: boolean }) {
           </button>
 
           {userMenuOpen && (
-            <div
-              className={`absolute ${open ? 'bottom-full left-0 mb-1 w-full' : 'left-full bottom-0 ml-2 w-48'}
-                rounded-lg bg-white border border-spotify-gray shadow-xl z-50 py-1`}
+            <Pop
+              className={`menu absolute origin-bottom-left ${open ? 'bottom-full left-0 mb-1 w-full' : 'bottom-0 left-full ml-2 w-48'}`}
             >
               <button
                 onClick={() => {
                   setUserMenuOpen(false);
                   goTo('/settings');
                 }}
-                className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-spotify-silver
-                  hover:text-spotify-white hover:bg-spotify-gray/60 transition-colors"
+                className="menu-item"
               >
                 <Settings size={16} />
                 Settings
               </button>
-              <div className="mx-3 border-t border-spotify-gray" />
+              <div className="my-1 border-t border-line" />
               <button
                 onClick={handleLogout}
-                className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-spotify-silver
-                  hover:text-spotify-red hover:bg-spotify-gray/60 transition-colors"
+                className="menu-item"
               >
                 <LogOut size={16} />
                 Logout
               </button>
-            </div>
+            </Pop>
           )}
         </div>
       </div>
@@ -301,7 +300,7 @@ export default function AppSidebar() {
       <>
         {open && (
           <div
-            className="fixed inset-0 z-40 bg-black/30 backdrop-blur-sm"
+            className="scrim z-40"
             onClick={() => setSidebarOpen(false)}
           />
         )}
@@ -311,19 +310,20 @@ export default function AppSidebar() {
           aria-modal="true"
           aria-label="Menu"
           tabIndex={-1}
-          className={`fixed inset-y-0 left-0 z-50 w-72 focus:outline-none bg-white flex flex-col
-            border-r border-spotify-gray transition-[transform,visibility] duration-200
+          className={`fixed inset-y-0 left-0 z-50 w-72 focus:outline-none bg-surface flex flex-col
+            border-r border-line transition-[transform,visibility] duration-200
             ${open ? 'translate-x-0' : '-translate-x-full invisible'}`}
         >
-          <div className="flex items-center justify-between px-4 h-14 shrink-0 border-b border-spotify-gray">
-            <span className="font-display text-lg font-bold tracking-wider text-spotify-white">
+          <div className="flex items-center gap-1 px-4 h-14 shrink-0 border-b border-line">
+            <span className="flex-1 text-lg font-semibold text-ink">
               OMEN
             </span>
+            <ThemeButton />
             <button
               type="button"
               aria-label="Close the menu"
               onClick={() => setSidebarOpen(false)}
-              className="-mr-3 flex h-11 w-11 items-center justify-center rounded-lg text-spotify-silver hover:text-spotify-white transition-colors"
+              className="-mr-3 flex h-11 w-11 items-center justify-center rounded-md text-ink-muted hover:text-ink transition-colors"
             >
               <X size={18} />
             </button>
@@ -336,21 +336,21 @@ export default function AppSidebar() {
 
   return (
     <aside
-      className={`h-full bg-white flex flex-col border-r border-spotify-gray
+      className={`h-full bg-surface flex flex-col border-r border-line
         transition-all duration-200 ${open ? 'w-60' : 'w-16'} shrink-0`}
     >
       <div className="flex items-center h-12 px-3 shrink-0">
         {open && (
-          <span className="font-display text-lg font-bold tracking-wider text-spotify-white">
+          <span className="text-lg font-semibold text-ink">
             OMEN
           </span>
         )}
+        {open && <ThemeButton className="ml-auto" />}
         <button
           type="button"
           onClick={toggle}
           aria-label={open ? 'Collapse the sidebar' : 'Expand the sidebar'}
-          className="ml-auto flex items-center justify-center p-1.5 rounded-lg text-spotify-lightgray hover:text-spotify-white
-            hover:bg-spotify-gray/50 transition-colors"
+          className={`btn btn-ghost h-8 w-8 p-0 ${open ? '' : 'mx-auto'}`}
         >
           {open ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
         </button>
@@ -367,7 +367,7 @@ export function MobileSidebarToggle() {
       type="button"
       aria-label="Open the menu"
       onClick={() => setSidebarOpen(true)}
-      className="-my-1 flex h-11 w-11 items-center justify-center rounded-lg text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors"
+      className="-my-1 flex h-11 w-11 items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-surface-sunken transition-colors"
     >
       <Menu size={18} />
     </button>

@@ -26,9 +26,9 @@ export default function ConfidenceGauge({ score }: ConfidenceGaugeProps) {
   const endAngle = 180 + pct * 180;
 
   const colorMap = {
-    high: '#1DB954',
-    medium: '#F59E0B',
-    low: '#EF4444',
+    high: 'rgb(var(--success))',
+    medium: 'rgb(var(--warning))',
+    low: 'rgb(var(--danger))',
   } as const;
   const color = colorMap[level];
 
@@ -40,7 +40,7 @@ export default function ConfidenceGauge({ score }: ConfidenceGaugeProps) {
           fill="none"
           stroke="currentColor"
           strokeWidth={ARC_STROKE}
-          className="text-spotify-gray"
+          className="text-line"
           strokeLinecap="round"
         />
         {pct > 0 && (
@@ -57,7 +57,7 @@ export default function ConfidenceGauge({ score }: ConfidenceGaugeProps) {
           x={ARC_CENTER_X}
           y={ARC_CENTER_Y - 2}
           textAnchor="middle"
-          className="fill-spotify-white"
+          className="fill-ink"
           fontSize="14"
           fontWeight="bold"
         >
@@ -65,7 +65,7 @@ export default function ConfidenceGauge({ score }: ConfidenceGaugeProps) {
         </text>
       </svg>
       <span
-        className="text-[10px] font-semibold"
+        className="text-xs font-semibold"
         style={{ color }}
       >
         {label}

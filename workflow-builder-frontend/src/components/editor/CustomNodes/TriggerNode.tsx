@@ -29,21 +29,21 @@ export default function TriggerNode({ data, selected }: NodeProps) {
       <Handle
         type="target"
         position={Position.Top}
-        className="!w-3 !h-3 !border-2 !border-amber-500 !bg-spotify-node-bg"
+        className="!w-3 !h-3 !border-2 !border-warning !bg-surface"
       />
       <div
         className={`flex items-center gap-2 px-5 py-3 rounded-full border-2
-          bg-spotify-node-bg shadow-sm transition-shadow duration-150
-          ${selected ? 'shadow-lg shadow-amber-500/30' : ''}`}
-        style={{ borderColor: '#F59E0B' }}
+          bg-surface shadow-card transition-shadow
+          ${selected ? 'ring-2 ring-focus' : ''}`}
+        style={{ borderColor: 'rgb(var(--warning))' }}
       >
-        <span className="text-amber-500">{icon}</span>
-        <span className="text-sm font-bold text-amber-500 uppercase tracking-wider">
+        <span className="text-warning">{icon}</span>
+        <span className="text-sm font-semibold text-warning">
           {label}
         </span>
         {isActive !== undefined && (
           <span
-            className={`w-2 h-2 rounded-full ${isActive ? 'bg-green-500' : 'bg-gray-500'}`}
+            className={`w-2 h-2 rounded-full ${isActive ? 'bg-success' : 'bg-ink-subtle'}`}
             title={isActive ? 'Active' : 'Inactive'}
           />
         )}
@@ -52,7 +52,7 @@ export default function TriggerNode({ data, selected }: NodeProps) {
         type="source"
         position={Position.Bottom}
         id="source-bottom"
-        className="!w-3 !h-3 !border-2 !border-amber-500 !bg-spotify-node-bg"
+        className="!w-3 !h-3 !border-2 !border-warning !bg-surface"
       />
     </>
   );

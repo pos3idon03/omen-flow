@@ -12,7 +12,7 @@ import ActionReview from '../shared/ActionReview';
 import Modal from '../shared/Modal';
 import RequestText from '../shared/RequestText';
 
-const FACT = 'flex min-w-0 items-center gap-1.5 rounded-md bg-spotify-gray/50 px-2.5 py-1 text-xs text-spotify-silver';
+const FACT = 'flex min-w-0 items-center gap-1.5 rounded-md bg-surface-sunken px-2.5 py-1 text-xs text-ink-muted';
 
 interface ApprovalDetailModalProps {
   approval: Approval | null;
@@ -79,7 +79,7 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
       </div>
 
       {/* Always there, so that a change is read out while the dialog is open. */}
-      <p role="status" className="text-sm text-spotify-white empty:sr-only">{outcomeOf(approval)}</p>
+      <p role="status" className="text-sm text-ink empty:sr-only">{outcomeOf(approval)}</p>
 
       {metadata?.original_input && <OriginalInputSection input={metadata.original_input} />}
 
@@ -90,10 +90,10 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
       />
 
       {readOnly && approval.status === 'pending' && (
-        <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>
+        <p className="text-sm text-ink">{whoAnswers(approval)}</p>
       )}
 
-      {error && <p role="alert" className="text-sm text-spotify-red break-words">{error}</p>}
+      {error && <p role="alert" className="text-sm text-danger break-words">{error}</p>}
     </div>
   );
 }
@@ -101,7 +101,7 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
 /** The text about a request, for what `ActionReview` does not show in its own way. */
 function Description({ approval }: { approval: Approval }) {
   const text = descriptionOf(approval);
-  if (!text) return <p className="text-sm text-spotify-silver">No description.</p>;
+  if (!text) return <p className="text-sm text-ink-muted">No description.</p>;
   return <RequestText text={text} metadata={approval.metadata} />;
 }
 
@@ -110,12 +110,12 @@ function OriginalInputSection({ input }: { input: OriginalInput }) {
   if (!input.query && attachments.length === 0) return null;
   return (
     <div className="space-y-2">
-      <p className="flex items-center gap-2 text-xs font-medium text-spotify-silver">
+      <p className="flex items-center gap-2 text-xs font-medium text-ink-muted">
         <MessageSquare size={14} aria-hidden /> User Request
       </p>
-      <div className="space-y-3 rounded-lg border border-spotify-gray p-3">
+      <div className="space-y-3 rounded-lg border border-line p-3">
         {input.query && (
-          <p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-sm text-spotify-white">
+          <p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-sm text-ink">
             <VisibleText text={input.query} />
           </p>
         )}

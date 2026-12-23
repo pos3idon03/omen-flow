@@ -38,6 +38,7 @@ import OAuthConnection from '../components/tools/OAuthConnection';
 import BrandIcon from '../components/shared/BrandIcon';
 import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse } from '../types/tool';
 import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isGoogleMaps, isToolAuthorized } from '../types/tool';
+import { askFirst } from '../components/shared/askFirst';
 
 type TestStatus = 'idle' | 'testing' | 'success' | 'error';
 
@@ -61,17 +62,17 @@ function formatToolName(name: string): string {
 
 function toolTypeBadge(tool: ToolResponse) {
   if (tool.is_builtin) {
-    return { label: 'Built-in', classes: 'bg-spotify-green/15 text-spotify-green border border-spotify-green/30' };
+    return { label: 'Built-in', classes: 'bg-accent-soft text-accent-ink border border-accent/40' };
   }
-  return { label: 'External', classes: 'bg-purple-500/15 text-purple-400 border border-purple-500/30' };
+  return { label: 'External', classes: 'bg-accent-soft text-accent-ink border border-accent/40' };
 }
 
 function authBadge(tool: ToolResponse) {
-  const classes = 'bg-spotify-gray text-spotify-silver';
+  const classes = 'bg-surface-sunken text-ink-muted';
   if (isGoogleMaps(tool)) {
     return tool.has_api_key
       ? { label: 'Key set', classes }
-      : { label: 'Needs a key', classes: 'bg-amber-500/15 text-amber-400 border border-amber-500/30' };
+      : { label: 'Needs a key', classes: 'bg-warning-soft text-warning border border-warning/40' };
   }
   if (tool.is_builtin) return { label: 'No Auth', classes };
   // The server tells only builders what a tool runs, and whether it has variables.
@@ -97,8 +98,12 @@ function oauthFields(o: OAuthValues, saved: OAuthValues) {
   };
 }
 
-const REMOVE_KEY = 'Remove the saved key? Agents cannot use Google Maps until a new key is saved. '
-  + 'The key itself stays valid at Google until you revoke it there.';
+const REMOVE_KEY = {
+  title: 'Remove the saved key?',
+  text: 'Agents cannot use Google Maps until a new key is saved. The key itself stays valid at Google until you revoke it there.',
+  action: 'Remove key',
+  danger: true,
+};
 
 export default function ToolsPage() {
   const navigate = useNavigate();
@@ -282,7 +287,7 @@ export default function ToolsPage() {
 
   /** The form stays open, so that nothing typed is lost and a new key can be entered. */
   const handleRemoveKey = async (tool: ToolResponse) => {
-    if (!confirm(REMOVE_KEY)) return;
+    if (!await askFirst(REMOVE_KEY)) return;
     setSaving(true);
     setSaveError('');
     try {
@@ -299,7 +304,7 @@ export default function ToolsPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this tool?')) return;
+    if (!await askFirst({ title: 'Delete this tool?', action: 'Delete', danger: true })) return;
     try {
       await deleteTool(id);
       addToast('Tool deleted', 'success');
@@ -316,7 +321,7 @@ export default function ToolsPage() {
 
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
         {/* Category sidebar */}
-        <aside className="w-full md:w-56 shrink-0 bg-spotify-darkgray border-b md:border-b-0 md:border-r border-spotify-gray flex flex-col">
+        <aside className="w-full md:w-56 shrink-0 bg-surface border-b md:border-b-0 md:border-r border-line flex flex-col">
           <div className="p-3 max-md:pb-1">
             <SearchInput value={search} onChange={setSearch} placeholder="Search tools..." />
           </div>
@@ -329,23 +334,23 @@ export default function ToolsPage() {
                   type="button"
                   onClick={() => { setChosenCategory(section.key); setSearch(''); }}
                   data-testid={`category-${section.key}`}
-                  className={`w-full flex items-center justify-between px-4 py-2.5 text-sm font-medium transition-colors max-md:w-auto max-md:shrink-0 max-md:gap-2 max-md:rounded-full max-md:border max-md:border-spotify-gray max-md:px-3 max-md:py-1.5 max-md:whitespace-nowrap ${
+                  className={`w-full flex items-center justify-between px-4 py-2.5 text-sm font-medium transition-colors max-md:w-auto max-md:shrink-0 max-md:gap-2 max-md:rounded-md max-md:border max-md:border-line max-md:px-3 max-md:py-1.5 max-md:whitespace-nowrap ${
                     !isSearching && selectedCategory === section.key
-                      ? 'bg-spotify-gray text-spotify-white'
-                      : 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50'
+                      ? 'bg-surface-sunken text-ink'
+                      : 'text-ink-muted hover:text-ink hover:bg-surface-sunken'
                   }`}
                 >
                   <span>{section.label}</span>
                   <span className="flex items-center gap-1.5">
                     <span className={`text-xs font-semibold ${
-                      sectionActive > 0 ? 'text-purple-400' : 'text-spotify-lightgray'
+                      sectionActive > 0 ? 'text-accent-ink' : 'text-ink-subtle'
                     }`}>
                       {sectionActive}/{section.tools.length}
                     </span>
                     <span className={`text-xs px-1.5 py-0.5 rounded-full ${
                       !isSearching && selectedCategory === section.key
-                        ? 'bg-spotify-green/15 text-spotify-green'
-                        : 'bg-spotify-gray text-spotify-lightgray'
+                        ? 'bg-accent-soft text-accent-ink'
+                        : 'bg-surface-sunken text-ink-subtle'
                     }`}>
                       {section.tools.length}
                     </span>
@@ -360,18 +365,18 @@ export default function ToolsPage() {
         <div className="flex-1 overflow-y-auto p-4 md:p-6">
           {loading && tools.length === 0 ? (
             <div className="flex items-center justify-center h-64">
-              <Loader2 className="animate-spin text-spotify-green" size={32} />
+              <Loader2 className="animate-spin text-accent-ink" size={32} />
             </div>
           ) : !loading && tools.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64">
-              <p className="text-spotify-silver mb-4">No tools registered yet.</p>
+              <p className="text-ink-muted mb-4">No tools registered yet.</p>
               {canBuild && <Button onClick={openCreate}><Plus size={16} /> Create Tool</Button>}
             </div>
           ) : (
             <>
               <div className="flex items-center gap-3 mb-4">
-                <h2 className="text-lg font-semibold text-spotify-white">{selectedLabel}</h2>
-                <span className="text-xs text-spotify-lightgray">
+                <h2 className="text-lg font-semibold text-ink">{selectedLabel}</h2>
+                <span className="text-xs text-ink-subtle">
                   {displayedTools.length} {displayedTools.length === 1 ? 'tool' : 'tools'}
                 </span>
               </div>
@@ -380,7 +385,7 @@ export default function ToolsPage() {
               <div className="relative overflow-x-auto">
                 <table className="table-cards w-full text-sm text-left">
                   <thead>
-                    <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+                    <tr className="border-b border-line text-ink-subtle text-xs">
                       <th className="py-3 px-4">Name</th>
                       <th className="py-3 px-4">Type</th>
                       <th className="py-3 px-4">Description</th>
@@ -391,15 +396,15 @@ export default function ToolsPage() {
                   </thead>
                   <tbody>
                     {displayedTools.map((t) => (
-                      <tr key={t.id} className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors">
-                        <td className="py-3 px-4 text-spotify-white font-medium">
+                      <tr key={t.id} className="border-b border-line hover:bg-surface-sunken/60 transition-colors">
+                        <td className="py-3 px-4 text-ink font-medium">
                           <span className="flex items-center gap-2">
                             <BrandIcon name={t.source_tool || t.name} size={16} className="shrink-0 opacity-80" />
                             {formatToolName(t.name)}
                           </span>
                           {canBuild && !t.is_builtin && connectionText(t) && (
                             <span
-                              className="block max-w-[180px] truncate text-xs font-mono font-normal text-spotify-lightgray"
+                              className="block max-w-[180px] truncate text-xs font-mono font-normal text-ink-subtle"
                               title={connectionText(t)}
                             >
                               {connectionText(t)}
@@ -411,7 +416,7 @@ export default function ToolsPage() {
                             <span className={`px-2 py-0.5 rounded-full text-xs whitespace-nowrap ${b.classes}`}>{b.label}</span>
                           ); })()}
                         </td>
-                        <td className="py-3 px-4 text-spotify-silver max-w-[200px] truncate">{t.description}</td>
+                        <td className="py-3 px-4 text-ink-muted max-w-[200px] truncate">{t.description}</td>
                         <td className="py-3 px-4">
                           {(() => { const b = authBadge(t); return (
                             <span className={`px-2 py-0.5 rounded-full text-xs whitespace-nowrap ${b.classes}`}>{b.label}</span>
@@ -422,7 +427,7 @@ export default function ToolsPage() {
                             <OAuthConnection tool={t} onChanged={fetchTools} />
                           ) : (
                             <span className={`text-xs ${
-                              isToolAuthorized(t) ? 'text-spotify-green' : 'text-spotify-lightgray'
+                              isToolAuthorized(t) ? 'text-success' : 'text-ink-subtle'
                             }`}>
                               {isToolAuthorized(t) ? 'Authorized' : 'Not Authorized'}
                             </span>
@@ -465,7 +470,7 @@ export default function ToolsPage() {
               </div>
 
               {displayedTools.length === 0 && (
-                <div className="flex items-center justify-center h-40 text-spotify-silver text-sm">
+                <div className="flex items-center justify-center h-40 text-ink-muted text-sm">
                   {isSearching ? 'No tools match your search.' : 'No tools in this category.'}
                 </div>
               )}
@@ -488,18 +493,18 @@ export default function ToolsPage() {
     >
         <div className="flex flex-col flex-1 min-h-0 gap-4">
           {googleMaps && (
-            <div className="flex items-center gap-2 p-3 rounded-lg shrink-0 bg-amber-500/10 border border-amber-500/20">
-              <KeyRound size={14} className="text-amber-400 shrink-0" />
-              <p id="tool-key-reason" className="text-xs text-amber-400 break-words">
+            <div className="flex items-center gap-2 p-3 rounded-lg shrink-0 bg-warning-soft border border-warning/40">
+              <KeyRound size={14} className="text-warning shrink-0" />
+              <p id="tool-key-reason" className="text-xs text-warning break-words">
                 Needs a Google Maps Platform key with the &ldquo;Maps Experience agent tools&rdquo; API
                 (mapstools.googleapis.com) enabled. Google bills requests after the monthly free ones, so set a daily quota.
               </p>
             </div>
           )}
           {isBuiltin && !googleMaps && (
-            <div className="flex items-center gap-2 p-3 rounded-lg shrink-0 bg-spotify-green/10 border border-spotify-green/20">
-              <Shield size={14} className="text-spotify-green shrink-0" />
-              <p className="text-xs text-spotify-green">
+            <div className="flex items-center gap-2 p-3 rounded-lg shrink-0 bg-accent-soft border border-accent/40">
+              <Shield size={14} className="text-accent-ink shrink-0" />
+              <p className="text-xs text-accent-ink">
                 This is a built-in tool. It needs no key. You can edit the description and instructions, and choose
                 whether deep agents may use it.
               </p>
@@ -562,7 +567,7 @@ export default function ToolsPage() {
                 aria-describedby="tool-key-reason"
               />
               {needsKey && (
-                <p id="tool-key-reason" className="text-sm text-spotify-silver break-words">
+                <p id="tool-key-reason" className="text-sm text-ink-muted break-words">
                   The saved key belongs to {editing?.url}, so it is not sent to another address. Enter the key for the
                   new one, or choose the auth method None.
                 </p>
@@ -729,7 +734,7 @@ function TestConnectionModal({
             )}
           </Button>
           {status === 'success' && (
-            <span className="flex items-center gap-1.5 text-xs text-spotify-green">
+            <span className="flex items-center gap-1.5 text-xs text-accent-ink">
               <CheckCircle2 size={14} /> {message}
             </span>
           )}
@@ -752,27 +757,27 @@ function TestConnectionModal({
         <FirstStartNote tool={tool} waiting={status === 'testing'} />
 
         {status === 'error' && (
-          <p role="alert" className="text-sm text-spotify-red break-words">
+          <p role="alert" className="text-sm text-danger break-words">
             <span className="font-medium">The test failed: </span><span>{message}</span>
           </p>
         )}
 
         {status === 'success' && loadedTools.length > 0 && (
-          <div className="border border-spotify-gray rounded-lg overflow-x-auto">
+          <div className="border border-line rounded-lg overflow-x-auto">
             <table className="table-cards w-full text-sm text-left">
               <thead>
-                <tr className="border-b border-spotify-gray bg-spotify-gray/40 text-spotify-lightgray text-xs uppercase tracking-wider">
+                <tr className="border-b border-line bg-surface-sunken/60 text-ink-subtle text-xs">
                   <th className="py-2 px-4">Name</th>
                   <th className="py-2 px-4">Description</th>
                 </tr>
               </thead>
               <tbody>
                 {loadedTools.map((lt) => (
-                  <tr key={lt.name} className="border-b border-spotify-gray/50 last:border-b-0">
-                    <td className="py-2 px-4 text-spotify-white font-medium whitespace-nowrap">
+                  <tr key={lt.name} className="border-b border-line last:border-b-0">
+                    <td className="py-2 px-4 text-ink font-medium whitespace-nowrap">
                       {lt.name}
                     </td>
-                    <td className="py-2 px-4 text-spotify-silver" title={lt.description}>
+                    <td className="py-2 px-4 text-ink-muted" title={lt.description}>
                       {lt.description.length > DESC_TRUNCATE_LENGTH
                         ? `${lt.description.slice(0, DESC_TRUNCATE_LENGTH)}...`
                         : lt.description}
@@ -879,7 +884,7 @@ function ToolPlaygroundModal({
             rows={3}
           />
           <div className="flex items-center justify-between mt-1">
-            <p className="text-[11px] text-spotify-lightgray">Ctrl+Enter to run</p>
+            <p className="text-xs text-ink-subtle">Ctrl+Enter to run</p>
             <input
               ref={fileInputRef}
               type="file"
@@ -892,7 +897,7 @@ function ToolPlaygroundModal({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={status === 'running' || uploading}
-              className="flex items-center gap-1 text-[11px] text-spotify-lightgray hover:text-spotify-white disabled:opacity-40 transition-colors"
+              className="flex items-center gap-1 text-xs text-ink-subtle hover:text-ink disabled:opacity-40 transition-colors"
               title="Attach files (PDF, images, Excel, Word, PowerPoint)"
             >
               {uploading ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
@@ -906,10 +911,10 @@ function ToolPlaygroundModal({
             {attachments.map((att, idx) => (
               <span
                 key={att.file_url}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] bg-spotify-gray text-spotify-silver border border-spotify-gray"
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-xs bg-surface-sunken text-ink-muted border border-line"
               >
                 {fileTypeLabel(att)}: {att.original_name}
-                <button type="button" onClick={() => removeAttachment(idx)} className="hover:text-spotify-white">
+                <button type="button" onClick={() => removeAttachment(idx)} className="hover:text-ink">
                   <X size={10} />
                 </button>
               </span>
@@ -926,17 +931,17 @@ function ToolPlaygroundModal({
             )}
           </Button>
           {status === 'done' && result?.success && (
-            <span className="flex items-center gap-1.5 text-xs text-spotify-green">
+            <span className="flex items-center gap-1.5 text-xs text-accent-ink">
               <CheckCircle2 size={14} /> Completed successfully
             </span>
           )}
           {status === 'error' && !requestError && result && (
-            <span className="flex items-center gap-1.5 text-xs text-amber-400">
+            <span className="flex items-center gap-1.5 text-xs text-warning">
               <XCircle size={14} /> Completed with errors
             </span>
           )}
           {requestError && (
-            <span className="flex items-center gap-1.5 text-xs text-red-400">
+            <span className="flex items-center gap-1.5 text-xs text-danger">
               <XCircle size={14} /> {requestError}
             </span>
           )}
@@ -947,19 +952,19 @@ function ToolPlaygroundModal({
         {result && (
           <div className="flex-1 overflow-y-auto space-y-4 min-h-0">
             {result.plan && (
-              <div className="border border-blue-500/30 rounded-lg overflow-hidden">
+              <div className="border border-info/40 rounded-lg overflow-hidden">
                 <button
                   type="button"
-                  className="w-full flex items-center gap-2 px-4 py-2.5 bg-blue-500/10 text-left hover:bg-blue-500/15 transition-colors"
+                  className="w-full flex items-center gap-2 px-4 py-2.5 bg-info-soft text-left hover:bg-info-soft transition-colors"
                   onClick={() => setPlanOpen(!planOpen)}
                 >
                   <span className="transition-transform duration-200" style={{ display: 'inline-flex', transform: planOpen ? 'rotate(0deg)' : 'rotate(-90deg)' }}>
-                    <ChevronDown size={14} className="text-blue-400" />
+                    <ChevronDown size={14} className="text-info" />
                   </span>
-                  <span className="text-xs font-semibold text-blue-400 uppercase tracking-wider">Execution Plan</span>
+                  <span className="text-xs font-semibold text-info">Execution Plan</span>
                 </button>
                 {planOpen && (
-                  <div className="px-4 py-3 text-sm text-spotify-silver whitespace-pre-wrap bg-blue-500/5 max-h-60 overflow-y-auto">
+                  <div className="px-4 py-3 text-sm text-ink-muted whitespace-pre-wrap bg-info-soft max-h-60 overflow-y-auto">
                     {result.plan}
                   </div>
                 )}
@@ -967,19 +972,19 @@ function ToolPlaygroundModal({
             )}
 
             {result.thinking && (
-              <div className="border border-spotify-gray rounded-lg overflow-hidden">
+              <div className="border border-line rounded-lg overflow-hidden">
                 <button
                   type="button"
-                  className="w-full flex items-center gap-2 px-4 py-2.5 bg-spotify-gray/40 text-left hover:bg-spotify-gray/60 transition-colors"
+                  className="w-full flex items-center gap-2 px-4 py-2.5 bg-surface-sunken/60 text-left hover:bg-surface-sunken transition-colors"
                   onClick={() => setThinkingOpen(!thinkingOpen)}
                 >
                   <span className="transition-transform duration-200" style={{ display: 'inline-flex', transform: thinkingOpen ? 'rotate(0deg)' : 'rotate(-90deg)' }}>
-                    <ChevronDown size={14} className="text-spotify-silver" />
+                    <ChevronDown size={14} className="text-ink-muted" />
                   </span>
-                  <span className="text-xs font-semibold text-spotify-silver uppercase tracking-wider">LLM Thinking</span>
+                  <span className="text-xs font-semibold text-ink-muted">LLM Thinking</span>
                 </button>
                 {thinkingOpen && (
-                  <div className="px-4 py-3 text-sm text-spotify-silver whitespace-pre-wrap bg-spotify-darkgray/50 max-h-60 overflow-y-auto">
+                  <div className="px-4 py-3 text-sm text-ink-muted whitespace-pre-wrap bg-surface max-h-60 overflow-y-auto">
                     {result.thinking}
                   </div>
                 )}
@@ -988,52 +993,52 @@ function ToolPlaygroundModal({
 
             {result.steps.length > 0 && (
               <div>
-                <h4 className="text-xs font-semibold text-spotify-silver uppercase tracking-wider mb-2">
+                <h4 className="text-xs font-semibold text-ink-muted mb-2">
                   Execution Steps ({result.steps.length})
                 </h4>
                 <div className="space-y-2">
                   {result.steps.map((step, idx) => (
                     <div key={idx} className={`border rounded-lg p-3 ${
                       step.success
-                        ? 'border-spotify-green/30 bg-spotify-green/5'
-                        : 'border-red-500/30 bg-red-500/5'
+                        ? 'border-accent/40 bg-accent-soft'
+                        : 'border-danger/40 bg-danger-soft'
                     }`}>
                       <div className="flex items-center gap-2 mb-2">
                         {step.success ? (
-                          <CheckCircle2 size={14} className="text-spotify-green shrink-0" />
+                          <CheckCircle2 size={14} className="text-success shrink-0" />
                         ) : (
-                          <XCircle size={14} className="text-red-400 shrink-0" />
+                          <XCircle size={14} className="text-danger shrink-0" />
                         )}
-                        <span className="text-sm font-medium text-spotify-white">
+                        <span className="text-sm font-medium text-ink">
                           {step.tool_name}
                         </span>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                        <span className={`text-xs px-1.5 py-0.5 rounded-full ${
                           step.success
-                            ? 'bg-spotify-green/15 text-spotify-green'
-                            : 'bg-red-500/15 text-red-400'
+                            ? 'bg-accent-soft text-accent-ink'
+                            : 'bg-danger-soft text-danger'
                         }`}>
                           {step.success ? 'OK' : 'FAILED'}
                         </span>
                       </div>
                       <div className="ml-5 space-y-1.5">
                         <div>
-                          <span className="text-[11px] text-spotify-lightgray uppercase">Arguments</span>
-                          <pre className="text-xs text-spotify-silver bg-spotify-darkgray/60 rounded p-2 mt-0.5 overflow-x-auto max-h-32 overflow-y-auto">
+                          <span className="text-xs text-ink-subtle uppercase">Arguments</span>
+                          <pre className="text-xs text-ink-muted bg-surface rounded p-2 mt-0.5 overflow-x-auto max-h-32 overflow-y-auto">
                             {JSON.stringify(step.tool_args, null, 2)}
                           </pre>
                         </div>
                         {step.result != null && (
                           <div>
-                            <span className="text-[11px] text-spotify-lightgray uppercase">Result</span>
-                            <pre className="text-xs text-spotify-silver bg-spotify-darkgray/60 rounded p-2 mt-0.5 overflow-x-auto max-h-48 overflow-y-auto">
+                            <span className="text-xs text-ink-subtle uppercase">Result</span>
+                            <pre className="text-xs text-ink-muted bg-surface rounded p-2 mt-0.5 overflow-x-auto max-h-48 overflow-y-auto">
                               {typeof step.result === 'string' ? step.result : JSON.stringify(step.result, null, 2)}
                             </pre>
                           </div>
                         )}
                         {step.error && (
                           <div>
-                            <span className="text-[11px] text-red-400 uppercase">Error</span>
-                            <pre className="text-xs text-red-300 bg-red-500/10 rounded p-2 mt-0.5 whitespace-pre-wrap break-words">
+                            <span className="text-xs text-danger uppercase">Error</span>
+                            <pre className="text-xs text-danger bg-danger-soft rounded p-2 mt-0.5 whitespace-pre-wrap break-words">
                               {step.error}
                             </pre>
                           </div>
@@ -1046,20 +1051,20 @@ function ToolPlaygroundModal({
             )}
 
             {result.final_answer && (
-              <div className="border border-spotify-gray rounded-lg p-4">
-                <h4 className="text-xs font-semibold text-spotify-silver uppercase tracking-wider mb-2">
+              <div className="border border-line rounded-lg p-4">
+                <h4 className="text-xs font-semibold text-ink-muted mb-2">
                   Final Answer
                 </h4>
-                <div className="text-sm text-spotify-white whitespace-pre-wrap">
+                <div className="text-sm text-ink whitespace-pre-wrap">
                   {result.final_answer}
                 </div>
               </div>
             )}
 
             {result.error && !result.steps.length && (
-              <div className="border border-red-500/30 bg-red-500/5 rounded-lg p-4">
-                <h4 className="text-xs font-semibold text-red-400 uppercase tracking-wider mb-2">Error</h4>
-                <p className="text-sm text-red-300">{result.error}</p>
+              <div className="border border-danger/40 bg-danger-soft rounded-lg p-4">
+                <h4 className="text-xs font-semibold text-danger mb-2">Error</h4>
+                <p className="text-sm text-danger">{result.error}</p>
               </div>
             )}
           </div>

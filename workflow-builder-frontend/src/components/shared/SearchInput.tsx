@@ -9,10 +9,10 @@ interface SearchInputProps {
 export default function SearchInput({ value, onChange, placeholder = 'Search...' }: SearchInputProps) {
   return (
     <div className="relative w-full max-w-sm">
-      <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-spotify-lightgray" />
+      <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-subtle" />
       <input
         type="text"
-        className="spotify-input w-full pl-9 pr-8"
+        className="field w-full pl-9 pr-8"
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -20,7 +20,7 @@ export default function SearchInput({ value, onChange, placeholder = 'Search...'
       {value && (
         <button
           onClick={() => onChange('')}
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-spotify-lightgray hover:text-spotify-white"
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
         >
           <X size={14} />
         </button>

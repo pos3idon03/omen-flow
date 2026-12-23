@@ -17,6 +17,7 @@ import { Plus, Loader2, ExternalLink, Trash2, Briefcase } from 'lucide-react';
 import IconPicker, { getJobIcon } from '../components/shared/IconPicker';
 import { useTableSort } from '../hooks/useTableSort';
 import type { JobPosition } from '../types/jobPosition';
+import { askFirst } from '../components/shared/askFirst';
 
 export default function JobPositionsPage() {
   const navigate = useNavigate();
@@ -105,7 +106,7 @@ export default function JobPositionsPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this job position? This cannot be undone.')) return;
+    if (!await askFirst({ title: 'Delete this job position?', text: 'This cannot be undone.', action: 'Delete', danger: true })) return;
     try {
       await deleteJobPosition(id);
       addToast('Job position deleted', 'success');
@@ -135,13 +136,13 @@ export default function JobPositionsPage() {
 
         {loading && jobPositions.length === 0 && (
           <div className="flex items-center justify-center h-64">
-            <Loader2 className="animate-spin text-spotify-green" size={32} />
+            <Loader2 className="animate-spin text-accent-ink" size={32} />
           </div>
         )}
 
         {error && (
-          <div className="bg-spotify-red/10 border border-spotify-red/30 rounded-lg p-4 mb-4">
-            <p className="text-sm text-spotify-red">{error}</p>
+          <div className="bg-danger-soft border border-danger/40 rounded-lg p-4 mb-4">
+            <p className="text-sm text-danger">{error}</p>
           </div>
         )}
 
@@ -149,7 +150,7 @@ export default function JobPositionsPage() {
           <div className="overflow-x-auto">
             <table className="table-cards w-full text-sm text-left">
               <thead>
-                <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+                <tr className="border-b border-line text-ink-subtle text-xs">
                   <SortableHeader label="Name" sortKey="name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
                   <SortableHeader label="Description" sortKey="description" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
                   <SortableHeader label="Department" sortKey="department_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
@@ -163,14 +164,14 @@ export default function JobPositionsPage() {
                 {sortedItems.map((jp) => (
                   <tr
                     key={jp.id}
-                    className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
+                    className="border-b border-line hover:bg-surface-sunken/60 transition-colors"
                   >
-                    <td className="py-3 px-4 text-spotify-white font-medium">
+                    <td className="py-3 px-4 text-ink font-medium">
                       {(() => {
                         const RowIcon = getJobIcon(jp.icon);
                         return (
                           <button
-                            className="hover:text-spotify-green transition-colors text-left flex items-center gap-3"
+                            className="hover:text-accent-ink transition-colors text-left flex items-center gap-3"
                             onClick={() => navigate(`/job-positions/${jp.id}`)}
                           >
                             <div className={`w-8 h-8 rounded-full ${jp.icon_color || 'bg-slate-500'} flex items-center justify-center shrink-0`}>
@@ -181,23 +182,23 @@ export default function JobPositionsPage() {
                         );
                       })()}
                     </td>
-                    <td className="py-3 px-4 text-spotify-silver max-w-[300px] truncate">
+                    <td className="py-3 px-4 text-ink-muted max-w-[300px] truncate">
                       {jp.description || 'No description'}
                     </td>
-                    <td className="py-3 px-4 text-spotify-silver">
+                    <td className="py-3 px-4 text-ink-muted">
                       {jp.department_name || '—'}
                     </td>
                     <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-spotify-green/15 text-spotify-green border border-spotify-green/30">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent-soft text-accent-ink border border-accent/40">
                         {jp.workflows.length}
                       </span>
                     </td>
                     <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/15 text-blue-400 border border-blue-500/30">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-info-soft text-info border border-info/40">
                         {jp.agents.length}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-spotify-silver">
+                    <td className="py-3 px-4 text-ink-muted">
                       {jp.created_at
                         ? new Date(jp.created_at).toLocaleDateString()
                         : '—'}
@@ -233,8 +234,8 @@ export default function JobPositionsPage() {
 
         {!loading && jobPositions.length === 0 && !error && (
           <div className="flex flex-col items-center justify-center h-64 text-center">
-            <Briefcase size={48} className="text-spotify-gray mb-4" />
-            <p className="text-spotify-silver mb-4">
+            <Briefcase size={48} className="text-line-strong mb-4" />
+            <p className="text-ink-muted mb-4">
               No job positions yet.{canBuild && ' Create your first job position.'}
             </p>
             {canBuild && (

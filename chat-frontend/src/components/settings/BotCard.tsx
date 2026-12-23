@@ -68,14 +68,14 @@ function Status({ bot }: { bot: UserTriggerStatusItem }) {
     return (
       <>
         <CircleDashed size={16} className="shrink-0" aria-hidden />
-        <span className="font-medium text-spotify-white">One step left</span>
+        <span className="font-medium text-ink">One step left</span>
       </>
     );
   }
   return (
     <>
-      <CheckCircle2 size={16} className="shrink-0 text-spotify-green" aria-hidden />
-      <span className="min-w-0 break-words font-medium text-spotify-white">Connected{who}</span>
+      <CheckCircle2 size={16} className="shrink-0 text-success" aria-hidden />
+      <span className="min-w-0 break-words font-medium text-ink">Connected{who}</span>
     </>
   );
 }
@@ -126,13 +126,13 @@ export default function BotCard({ service, bot, onActivate, onDeactivate, onDisc
     <section
       ref={cardRef}
       aria-labelledby={`${id}-title`}
-      className="space-y-4 rounded-xl border border-spotify-gray p-4"
+      className="space-y-4 rounded-lg border border-line p-4"
     >
       <div className="flex items-start gap-3">
-        <BrandIcon name={service} size={20} className="mt-0.5 shrink-0 text-spotify-silver" />
+        <BrandIcon name={service} size={20} className="mt-0.5 shrink-0 text-ink-muted" />
         <div className="min-w-0 flex-1 space-y-1">
-          <h2 id={`${id}-title`} className="text-base font-semibold text-spotify-white">{label}</h2>
-          <p role="status" className="flex items-center gap-1.5 text-sm text-spotify-silver">
+          <h2 id={`${id}-title`} className="text-base font-semibold text-ink">{label}</h2>
+          <p role="status" className="flex items-center gap-1.5 text-sm text-ink-muted">
             <Status bot={bot} />
           </p>
         </div>
@@ -148,29 +148,29 @@ export default function BotCard({ service, bot, onActivate, onDeactivate, onDisc
           >
             <span
               className={`inline-flex h-6 w-11 items-center rounded-full transition-colors duration-150 ${
-                bot.is_active ? 'bg-spotify-green' : 'bg-spotify-silver'
+                bot.is_active ? 'bg-success' : 'bg-ink-subtle'
               }`}
             >
               <span
-                className={`flex h-5 w-5 items-center justify-center rounded-full bg-white transition-transform duration-150 ${
+                className={`flex h-5 w-5 items-center justify-center rounded-full bg-surface transition-transform duration-150 ${
                   bot.is_active ? 'translate-x-[22px]' : 'translate-x-0.5'
                 }`}
               >
-                {busy && <Loader2 size={12} className="animate-spin text-spotify-silver" aria-hidden />}
+                {busy && <Loader2 size={12} className="animate-spin text-ink-muted" aria-hidden />}
               </span>
             </span>
           </button>
         )}
       </div>
 
-      <div className="space-y-1 text-sm text-spotify-silver">
+      <div className="space-y-1 text-sm text-ink-muted">
         <p>{about}</p>
         {service === 'slack' && <p>Personal bots can&apos;t send approvals.</p>}
       </div>
 
       {bot.setup_urls && (
         <div className="space-y-3">
-          <p className="text-sm text-spotify-silver">
+          <p className="text-sm text-ink-muted">
             Paste these two addresses into your Slack app at api.slack.com/apps. One Slack app can serve only one
             connection.
           </p>
@@ -210,14 +210,14 @@ export default function BotCard({ service, bot, onActivate, onDeactivate, onDisc
                 onChange={(e) => setTyped((prev) => ({ ...prev, [field.key]: e.target.value }))}
                 aria-describedby={`${id}-${field.key}-hint`}
               />
-              <p id={`${id}-${field.key}-hint`} className="text-xs text-spotify-silver">
+              <p id={`${id}-${field.key}-hint`} className="text-xs text-ink-muted">
                 {field.hint}
                 {bot.connected && field.key === 'signing_secret'
                   && ' Leave it empty to keep the saved one. Another bot needs its own.'}
               </p>
             </div>
           ))}
-          {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" className={TOUCH} disabled={!ready || busy}>
               {busy ? 'Connecting...' : bot.connected ? 'Save' : 'Connect'}
@@ -231,11 +231,11 @@ export default function BotCard({ service, bot, onActivate, onDeactivate, onDisc
 
       {view === 'disconnect' && (
         <div className="space-y-3">
-          <p className="text-sm text-spotify-white">
+          <p className="text-sm text-ink">
             Disconnect this bot? Its saved token is deleted.
             {service === 'slack' && ' If you connect it again, your Slack app needs new addresses.'}
           </p>
-          {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <div className="flex flex-wrap gap-2">
             <Button variant="danger" className={TOUCH} disabled={busy} onClick={() => run(onDisconnect)}>
               {busy ? 'Disconnecting...' : 'Yes, disconnect'}
@@ -247,7 +247,7 @@ export default function BotCard({ service, bot, onActivate, onDeactivate, onDisc
 
       {view === 'bot' && (
         <>
-          {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <div className="flex flex-wrap gap-2">
             {bot.connected ? (
               <>

@@ -37,7 +37,7 @@ export default function ConnectionFields({
               ...(isStdioCommand(value.command) ? [] : [{ value: value.command, label: `${value.command || 'None'} (not supported)` }]),
               ...STDIO_COMMANDS,
             ]}
-            className={invalid?.at === 'command' ? 'border-spotify-red' : ''}
+            className={invalid?.at === 'command' ? 'border-danger' : ''}
             aria-invalid={invalid?.at === 'command' || undefined}
           />
           <div className="space-y-1.5">
@@ -48,12 +48,12 @@ export default function ConnectionFields({
               value={value.args}
               onChange={(e) => onChange({ ...value, args: e.target.value })}
               rows={3}
-              className={`font-mono text-sm ${invalid?.at === 'args' ? 'border-spotify-red' : ''}`}
+              className={`font-mono text-sm ${invalid?.at === 'args' ? 'border-danger' : ''}`}
               aria-invalid={invalid?.at === 'args' || undefined}
               aria-describedby="tool-args-hint"
               spellCheck={false}
             />
-            <p id="tool-args-hint" className="text-sm text-spotify-silver">
+            <p id="tool-args-hint" className="text-sm text-ink-muted">
               Every builder can see the arguments. Put keys and passwords in environment variables.
             </p>
           </div>
@@ -72,7 +72,7 @@ export default function ConnectionFields({
           placeholder="https://mcp-server.example.com/mcp"
           value={value.url}
           onChange={(e) => onChange({ ...value, url: e.target.value })}
-          className={invalid?.at === 'url' ? 'border-spotify-red' : ''}
+          className={invalid?.at === 'url' ? 'border-danger' : ''}
           aria-invalid={invalid?.at === 'url' || undefined}
         />
       )}

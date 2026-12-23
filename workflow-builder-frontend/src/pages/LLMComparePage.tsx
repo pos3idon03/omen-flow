@@ -41,36 +41,36 @@ function ToolCallBlock({ tc }: { tc: ToolCallEntry }) {
   // In sight without a click, as it may say why the tool was not run.
   const isShort = tc.result !== undefined && tc.result.length <= SHORT_RESULT;
   return (
-    <div className="my-1.5 rounded-lg border border-spotify-gray/50 bg-spotify-black/30 text-xs overflow-hidden">
+    <div className="my-1.5 rounded-lg border border-line bg-canvas text-xs overflow-hidden">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-spotify-gray/20 transition-colors"
+        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-surface-sunken/60 transition-colors"
       >
-        <Wrench size={11} className="text-spotify-green shrink-0" />
-        <span className="font-medium text-spotify-white truncate">{tc.name}</span>
+        <Wrench size={11} className="text-accent-ink shrink-0" />
+        <span className="font-medium text-ink truncate">{tc.name}</span>
         {tc.result !== undefined ? (
-          <span className="ml-auto text-[10px] text-spotify-lightgray">answered</span>
+          <span className="ml-auto text-xs text-ink-subtle">answered</span>
         ) : (
-          <Loader2 size={10} className="ml-auto animate-spin text-spotify-green" />
+          <Loader2 size={10} className="ml-auto animate-spin text-accent-ink" />
         )}
         {open ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
       </button>
       {(open || isShort) && (
-        <div className="px-2.5 pb-2 space-y-1.5 border-t border-spotify-gray/30 pt-1.5">
+        <div className="px-2.5 pb-2 space-y-1.5 border-t border-line pt-1.5">
           {open && (
             <div>
-              <span className="text-[10px] text-spotify-lightgray uppercase tracking-wide">Arguments</span>
-              <pre className="bg-spotify-black/50 rounded p-1.5 mt-0.5 overflow-x-auto text-[10px] text-spotify-silver">
+              <span className="text-xs text-ink-subtle">Arguments</span>
+              <pre className="bg-canvas rounded p-1.5 mt-0.5 overflow-x-auto text-xs text-ink-muted">
                 {JSON.stringify(tc.args, null, 2)}
               </pre>
             </div>
           )}
           {tc.result !== undefined && (
             <div>
-              <span className="text-[10px] text-spotify-lightgray uppercase tracking-wide">Result</span>
-              <pre className="bg-spotify-black/50 rounded p-1.5 mt-0.5 text-spotify-silver whitespace-pre-wrap break-words max-h-[120px] overflow-y-auto">
+              <span className="text-xs text-ink-subtle">Result</span>
+              <pre className="bg-canvas rounded p-1.5 mt-0.5 text-ink-muted whitespace-pre-wrap break-words max-h-[120px] overflow-y-auto">
                 {tc.result}
               </pre>
             </div>
@@ -92,15 +92,15 @@ function MessageBubble({ msg, waiting }: { msg: ChatMessage; waiting: boolean })
   return (
     <div className={`flex gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}>
       {!isUser && (
-        <div className="w-7 h-7 rounded-full bg-spotify-green/20 flex items-center justify-center shrink-0 mt-0.5">
-          <Bot size={14} className="text-spotify-green" />
+        <div className="w-7 h-7 rounded-full bg-accent-soft flex items-center justify-center shrink-0 mt-0.5">
+          <Bot size={14} className="text-accent-ink" />
         </div>
       )}
       <div
-        className={`rounded-xl px-3.5 py-2.5 max-w-[90%] ${
+        className={`rounded-lg px-3.5 py-2.5 max-w-[90%] ${
           isUser
-            ? 'bg-spotify-green/20 text-spotify-white'
-            : 'bg-spotify-darkgray text-spotify-white'
+            ? 'bg-accent-soft text-ink'
+            : 'bg-surface text-ink'
         }`}
       >
         {isUser && msg.attachments && msg.attachments.length > 0 && (
@@ -116,14 +116,14 @@ function MessageBubble({ msg, waiting }: { msg: ChatMessage; waiting: boolean })
             ))}
           </>
         ) : (
-          <span className="inline-flex items-center gap-1 text-xs text-spotify-silver">
+          <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
             <Loader2 size={12} className="animate-spin" /> Generating…
           </span>
         )}
       </div>
       {isUser && (
-        <div className="w-7 h-7 rounded-full bg-spotify-gray flex items-center justify-center shrink-0 mt-0.5">
-          <User size={14} className="text-spotify-silver" />
+        <div className="w-7 h-7 rounded-full bg-surface-sunken flex items-center justify-center shrink-0 mt-0.5">
+          <User size={14} className="text-ink-muted" />
         </div>
       )}
     </div>
@@ -159,8 +159,8 @@ function CompareColumn({ slotIndex }: { slotIndex: number }) {
   const selectedConfig = chatConfigs.find((c) => c.id === slot.configId);
 
   return (
-    <div className="flex flex-col bg-spotify-darkgray rounded-xl border border-spotify-gray overflow-hidden min-h-0">
-      <div className="p-3 border-b border-spotify-gray shrink-0">
+    <div className="flex flex-col bg-surface rounded-lg border border-line overflow-hidden min-h-0">
+      <div className="p-3 border-b border-line shrink-0">
         <Select
           value={slot.configId}
           onChange={(e) => setConfig(slotIndex, e.target.value)}
@@ -168,7 +168,7 @@ function CompareColumn({ slotIndex }: { slotIndex: number }) {
           disabled={slot.streaming}
         />
         {selectedConfig && (
-          <p className="text-xs text-spotify-lightgray mt-1.5">
+          <p className="text-xs text-ink-subtle mt-1.5">
             Type: {selectedConfig.type} · Temp: {selectedConfig.temperature} · Max tokens: {selectedConfig.max_tokens}
           </p>
         )}
@@ -176,7 +176,7 @@ function CompareColumn({ slotIndex }: { slotIndex: number }) {
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 min-h-[200px]">
         {slot.messages.length === 0 && !slot.error && (
-          <div className="flex flex-col items-center justify-center h-full text-spotify-lightgray">
+          <div className="flex flex-col items-center justify-center h-full text-ink-subtle">
             <Bot size={32} className="mb-2 opacity-40" />
             <p className="text-sm">Select a model and send a query</p>
           </div>
@@ -187,15 +187,15 @@ function CompareColumn({ slotIndex }: { slotIndex: number }) {
       </div>
 
       {slot.error && (
-        <div role="alert" className="mx-3 mb-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-2">
-          <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" />
-          <p className="text-xs text-spotify-red">{slot.error}</p>
+        <div role="alert" className="mx-3 mb-3 p-2.5 rounded-lg bg-danger-soft border border-danger/40 flex items-start gap-2">
+          <AlertCircle size={14} className="text-danger shrink-0 mt-0.5" />
+          <p className="text-xs text-danger">{slot.error}</p>
         </div>
       )}
 
       {slot.streaming && (
         <div className="px-3 pb-2 shrink-0">
-          <div className="flex items-center gap-1.5 text-xs text-spotify-green">
+          <div className="flex items-center gap-1.5 text-xs text-accent-ink">
             <Loader2 size={12} className="animate-spin" />
             Streaming…
           </div>
@@ -226,7 +226,7 @@ function ToolSelectorPanel() {
     <div className="max-h-[240px] overflow-y-auto space-y-2">
       {categorized.map((cat) => (
         <div key={cat.key}>
-          <p className="text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1">{cat.label}</p>
+          <p className="text-xs text-ink-subtle mb-1">{cat.label}</p>
           <div className="flex flex-wrap gap-1.5">
             {cat.tools.map((tool) => {
               const checked = toolIds.includes(tool.id);
@@ -235,8 +235,8 @@ function ToolSelectorPanel() {
                   key={tool.id}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs cursor-pointer transition-colors border ${
                     checked
-                      ? 'bg-spotify-green/20 border-spotify-green/40 text-spotify-white'
-                      : 'bg-spotify-black/30 border-spotify-gray/40 text-spotify-silver hover:border-spotify-gray'
+                      ? 'bg-accent-soft border-accent/40 text-ink'
+                      : 'bg-canvas border-line text-ink-muted hover:border-line'
                   } ${anyStreaming ? 'opacity-50 pointer-events-none' : ''}`}
                 >
                   <input
@@ -256,7 +256,7 @@ function ToolSelectorPanel() {
       ))}
       {customTools.length > 0 && (
         <div>
-          <p className="text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1">Custom</p>
+          <p className="text-xs text-ink-subtle mb-1">Custom</p>
           <div className="flex flex-wrap gap-1.5">
             {customTools.map((tool) => {
               const checked = toolIds.includes(tool.id);
@@ -265,8 +265,8 @@ function ToolSelectorPanel() {
                   key={tool.id}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs cursor-pointer transition-colors border ${
                     checked
-                      ? 'bg-spotify-green/20 border-spotify-green/40 text-spotify-white'
-                      : 'bg-spotify-black/30 border-spotify-gray/40 text-spotify-silver hover:border-spotify-gray'
+                      ? 'bg-accent-soft border-accent/40 text-ink'
+                      : 'bg-canvas border-line text-ink-muted hover:border-line'
                   } ${anyStreaming ? 'opacity-50 pointer-events-none' : ''}`}
                 >
                   <input
@@ -285,7 +285,7 @@ function ToolSelectorPanel() {
         </div>
       )}
       {tools.length === 0 && (
-        <p className="text-xs text-spotify-lightgray">No tools available.</p>
+        <p className="text-xs text-ink-subtle">No tools available.</p>
       )}
     </div>
   );
@@ -383,8 +383,8 @@ export default function LLMComparePage() {
   if (!canBuild) {
     return (
       <div className="p-6 space-y-3">
-        <h1 className="text-xl font-display font-bold text-spotify-white tracking-wide">LLM Compare</h1>
-        <p className="text-sm text-spotify-silver">Comparing models needs the Builder role.</p>
+        <h1 className="text-xl font-semibold text-ink">LLM Compare</h1>
+        <p className="text-sm text-ink-muted">Comparing models needs the Builder role.</p>
       </div>
     );
   }
@@ -394,7 +394,7 @@ export default function LLMComparePage() {
       {/* --- Header controls --- */}
       <div className="shrink-0 space-y-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-xl font-display font-bold text-spotify-white tracking-wide">
+          <h1 className="text-xl font-semibold text-ink">
             LLM Compare
           </h1>
           <div className="flex items-center gap-2">
@@ -417,7 +417,7 @@ export default function LLMComparePage() {
 
         {/* Prompt panel */}
         {showPrompt && (
-          <div className="space-y-2 p-3 rounded-lg bg-spotify-darkgray border border-spotify-gray">
+          <div className="space-y-2 p-3 rounded-lg bg-surface border border-line">
             <Select
               label="Prompt Source"
               value={promptId}
@@ -435,7 +435,7 @@ export default function LLMComparePage() {
                 if (promptId) setPromptId('');
               }}
               placeholder="System prompt applied to all models…"
-              className="spotify-input w-full resize-y min-h-[60px] text-sm"
+              className="field w-full resize-y min-h-[60px] text-sm"
               readOnly={!isCustomPrompt}
               disabled={anyStreaming}
             />
@@ -444,7 +444,7 @@ export default function LLMComparePage() {
 
         {/* Tools panel */}
         {showTools && (
-          <div className="p-3 rounded-lg bg-spotify-darkgray border border-spotify-gray">
+          <div className="p-3 rounded-lg bg-surface border border-line">
             <ToolSelectorPanel />
           </div>
         )}
@@ -455,14 +455,14 @@ export default function LLMComparePage() {
             {attachments.map((att, i) => (
               <span
                 key={i}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-spotify-darkgray border border-spotify-gray text-spotify-silver"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-surface border border-line text-ink-muted"
               >
                 {fileTypeLabel(att)}:
                 <span className="truncate max-w-[120px]">{att.original_name}</span>
                 <button
                   type="button"
                   onClick={() => removeAttachment(i)}
-                  className="text-spotify-lightgray hover:text-spotify-white"
+                  className="text-ink-subtle hover:text-ink"
                 >
                   <X size={12} />
                 </button>
@@ -472,9 +472,9 @@ export default function LLMComparePage() {
         )}
 
         {notAttached.length > 0 && (
-          <div role="alert" className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-2">
-            <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" aria-hidden />
-            <div className="min-w-0 space-y-1 text-xs text-spotify-red [overflow-wrap:anywhere]">
+          <div role="alert" className="p-2.5 rounded-lg bg-danger-soft border border-danger/40 flex items-start gap-2">
+            <AlertCircle size={14} className="text-danger shrink-0 mt-0.5" aria-hidden />
+            <div className="min-w-0 space-y-1 text-xs text-danger [overflow-wrap:anywhere]">
               {notAttached.map((text, i) => <p key={i}>{text}</p>)}
             </div>
           </div>
@@ -494,7 +494,7 @@ export default function LLMComparePage() {
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={anyStreaming || uploading}
-            className="shrink-0 p-2.5 rounded-lg text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors disabled:opacity-50"
+            className="shrink-0 p-2.5 rounded-md text-ink-muted hover:text-ink hover:bg-surface-sunken transition-colors disabled:opacity-50"
             title="Attach files"
           >
             {uploading ? <Loader2 size={18} className="animate-spin" /> : <Paperclip size={18} />}
@@ -504,7 +504,7 @@ export default function LLMComparePage() {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Type your query and press Enter to send to all selected models…"
-            className="spotify-input flex-1 resize-none text-sm min-h-[44px] max-h-[120px]"
+            className="field flex-1 resize-none text-sm min-h-[44px] max-h-[120px]"
             rows={1}
             disabled={loading}
           />

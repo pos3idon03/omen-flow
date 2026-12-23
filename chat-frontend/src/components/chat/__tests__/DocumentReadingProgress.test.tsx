@@ -49,7 +49,7 @@ describe('DocumentReadingProgress', () => {
       done: false,
     };
     const { container } = render(<DocumentReadingProgress progress={progress} />);
-    const bar = container.querySelector('.bg-spotify-green.h-1');
+    const bar = container.querySelector('.bg-accent.h-1');
     expect(bar).toHaveStyle({ width: '75%' });
   });
 });

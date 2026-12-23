@@ -3,8 +3,8 @@ import { Handle, Position } from '@xyflow/react';
 import type { NodeType } from '../../../types/node';
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '../../../types/node';
 
-const SOURCE_HANDLE_STYLE = '!w-3 !h-3 !border-2 !bg-spotify-node-bg';
-const TARGET_HANDLE_STYLE = '!w-3 !h-3 !border-2 !border-spotify-line !bg-spotify-node-bg';
+const SOURCE_HANDLE_STYLE = '!w-3 !h-3 !border-2 !bg-surface';
+const TARGET_HANDLE_STYLE = '!w-3 !h-3 !border-2 !border-line-strong !bg-surface';
 
 export interface SourceHandle {
   position: Position;
@@ -65,34 +65,34 @@ export default function BaseNode({
           style={h.style}
           title={h.label}
           isConnectable={h.connectable}
-          className={`${SOURCE_HANDLE_STYLE} ${h.className ?? '!border-green-500'}`}
+          className={`${SOURCE_HANDLE_STYLE} ${h.className ?? '!border-success'}`}
         />
       ))}
       <div
-        className={`bg-spotify-node-bg rounded-lg border-2 min-w-[180px] max-w-[220px] shadow-sm
-          transition-shadow duration-150 ${selected ? 'shadow-lg shadow-spotify-green/20' : ''}`}
-        style={{ borderColor: color }}
+        className={`bg-surface rounded-lg border min-w-[180px] max-w-[220px] shadow-card
+          transition-shadow duration-150 ${selected ? 'ring-2 ring-focus ring-offset-2 ring-offset-canvas' : ''}`}
+        style={{ borderColor: `color-mix(in srgb, ${color} 55%, transparent)` }}
       >
         <div
           className="flex items-center gap-2 px-3 py-2 rounded-t-md"
-          style={{ backgroundColor: `${color}15` }}
+          style={{ backgroundColor: `color-mix(in srgb, ${color} 10%, transparent)` }}
         >
           <span style={{ color }}>{icon}</span>
-          <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color }}>
+          <span className="text-xs font-semibold" style={{ color }}>
             {typeLabel}
           </span>
         </div>
         <div className="px-3 py-2">
-          <p className="text-sm font-semibold text-spotify-white truncate">{label}</p>
+          <p className="text-sm font-semibold text-ink truncate">{label}</p>
           {description && (
-            <p className="text-[11px] text-spotify-silver mt-0.5 line-clamp-2">{description}</p>
+            <p className="text-xs text-ink-muted mt-0.5 line-clamp-2">{description}</p>
           )}
           {badges && badges.length > 0 && (
             <div className="flex flex-wrap gap-1 mt-1.5">
               {badges.map((b) => (
                 <span
                   key={b}
-                  className="text-[9px] px-1.5 py-0.5 rounded-full bg-spotify-gray text-spotify-silver"
+                  className="text-xs px-1.5 py-0.5 rounded-full bg-surface-sunken text-ink-muted"
                 >
                   {b}
                 </span>

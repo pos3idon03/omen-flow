@@ -17,7 +17,7 @@ export default function GuardButton({ tool, guarded, onConfigure }: GuardButtonP
         e.stopPropagation();
         onConfigure();
       }}
-      className={`p-1 rounded transition-colors shrink-0 ${guarded ? 'text-amber-400 hover:text-amber-300' : 'text-spotify-silver hover:text-spotify-white'}`}
+      className={`p-1 rounded-md transition-colors shrink-0 ${guarded ? 'text-warning hover:text-warning' : 'text-ink-muted hover:text-ink'}`}
       title={label}
       aria-label={label}
     >

@@ -18,7 +18,7 @@ export default function ShownLink({ href, children }: { href?: string; children?
   // A character in the text before it can turn the direction around: not in here.
   const shown = <bdi dir="ltr"><VisibleText text={address} /></bdi>;
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-spotify-green underline hover:brightness-110">
+    <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-accent-ink underline hover:bg-accent-hover">
       {children === address ? shown : <>{children} ({shown})</>}
     </a>
   );

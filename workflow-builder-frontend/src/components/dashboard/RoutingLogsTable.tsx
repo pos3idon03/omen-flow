@@ -17,10 +17,10 @@ const CHANNEL_ICONS_LG: Record<string, React.ReactNode> = {
 function StatusBadge({ status }: { status: string }) {
   const color =
     status === 'success'
-      ? 'bg-green-500/15 text-green-400'
-      : 'bg-red-500/15 text-red-400';
+      ? 'bg-success-soft text-success'
+      : 'bg-danger-soft text-danger';
   return (
-    <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${color}`}>
+    <span className={`px-1.5 py-0.5 rounded text-xs font-medium ${color}`}>
       {status}
     </span>
   );
@@ -42,10 +42,10 @@ function LogDetailModal({
   return (
     <Modal open={!!log} onClose={onClose} title="Routing Log Details" wide>
       <div className="space-y-5">
-        <div className="flex items-center gap-6 text-xs text-spotify-silver">
+        <div className="flex items-center gap-6 text-xs text-ink-muted">
           <span className="flex items-center gap-1.5">
             {CHANNEL_ICONS_LG[log.channel_type] ?? null}
-            <span className="capitalize font-medium text-spotify-white">
+            <span className="capitalize font-medium text-ink">
               {log.channel_type}
             </span>
           </span>
@@ -53,20 +53,20 @@ function LogDetailModal({
         </div>
 
         <div>
-          <h4 className="text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1.5">
+          <h4 className="text-xs text-ink-subtle mb-1.5">
             Message
           </h4>
-          <p className="text-sm text-spotify-white whitespace-pre-wrap break-words bg-spotify-black/40 rounded-lg p-3 leading-relaxed">
+          <p className="text-sm text-ink whitespace-pre-wrap break-words bg-canvas rounded-lg p-3 leading-relaxed">
             {log.incoming_message || '-'}
           </p>
         </div>
 
         {hasSenderInfo && (
           <div>
-            <h4 className="text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1.5">
+            <h4 className="text-xs text-ink-subtle mb-1.5">
               Sender Info
             </h4>
-            <pre className="text-xs text-spotify-silver bg-spotify-black/40 rounded-lg p-3 overflow-x-auto">
+            <pre className="text-xs text-ink-muted bg-canvas rounded-lg p-3 overflow-x-auto">
               {JSON.stringify(log.sender_info, null, 2)}
             </pre>
           </div>
@@ -74,14 +74,14 @@ function LogDetailModal({
 
         {log.matched_workflows.length > 0 && (
           <div>
-            <h4 className="text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1.5">
+            <h4 className="text-xs text-ink-subtle mb-1.5">
               Matched Workflows
             </h4>
             <ul className="space-y-1">
               {log.matched_workflows.map((w) => (
                 <li
                   key={w.workflow_id}
-                  className="text-xs text-spotify-white bg-spotify-black/40 rounded px-3 py-1.5"
+                  className="text-xs text-ink bg-canvas rounded px-3 py-1.5"
                 >
                   {w.name}
                 </li>
@@ -92,23 +92,23 @@ function LogDetailModal({
 
         {log.results.length > 0 && (
           <div>
-            <h4 className="text-[10px] uppercase tracking-wider text-spotify-lightgray mb-1.5">
+            <h4 className="text-xs text-ink-subtle mb-1.5">
               Results
             </h4>
             <div className="space-y-2">
               {log.results.map((r, i) => (
                 <div
                   key={i}
-                  className="bg-spotify-black/40 rounded-lg p-3 space-y-1.5"
+                  className="bg-canvas rounded-lg p-3 space-y-1.5"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-spotify-silver font-mono">
+                    <span className="text-xs text-ink-muted font-mono">
                       {r.workflow_id}
                     </span>
                     <StatusBadge status={r.status} />
                   </div>
                   {r.response && (
-                    <p className="text-xs text-spotify-silver whitespace-pre-wrap break-words leading-relaxed">
+                    <p className="text-xs text-ink-muted whitespace-pre-wrap break-words leading-relaxed">
                       {r.response}
                     </p>
                   )}
@@ -136,27 +136,27 @@ function LogRow({
     .join(', ');
 
   return (
-    <tr className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors">
+    <tr className="border-b border-line hover:bg-surface-sunken/60 transition-colors">
       <td className="py-2.5 px-4">
-        <span className="flex items-center gap-1.5 text-xs text-spotify-silver">
+        <span className="flex items-center gap-1.5 text-xs text-ink-muted">
           {CHANNEL_ICONS[log.channel_type] ?? null}
           <span className="capitalize">{log.channel_type}</span>
         </span>
       </td>
       <td
-        className="py-2.5 px-4 text-xs text-spotify-white max-w-[250px] truncate cursor-pointer hover:text-spotify-green transition-colors"
+        className="py-2.5 px-4 text-xs text-ink max-w-[250px] truncate cursor-pointer hover:text-accent-ink transition-colors"
         onClick={() => onSelect(log)}
         title="Click to view full message"
       >
         {log.incoming_message || '-'}
       </td>
-      <td className="py-2.5 px-4 text-xs text-spotify-silver">
+      <td className="py-2.5 px-4 text-xs text-ink-muted">
         {matchCount > 0 ? (
           <span title={workflowNames}>
             {matchCount} workflow{matchCount !== 1 ? 's' : ''}
           </span>
         ) : (
-          <span className="text-spotify-lightgray">No match</span>
+          <span className="text-ink-subtle">No match</span>
         )}
       </td>
       <td className="py-2.5 px-4">
@@ -165,11 +165,11 @@ function LogRow({
             <StatusBadge key={i} status={r.status} />
           ))}
           {log.results.length === 0 && (
-            <span className="text-[10px] text-spotify-lightgray">-</span>
+            <span className="text-xs text-ink-subtle">-</span>
           )}
         </div>
       </td>
-      <td className="py-2.5 px-4 text-xs text-spotify-lightgray whitespace-nowrap">
+      <td className="py-2.5 px-4 text-xs text-ink-subtle whitespace-nowrap">
         {time}
       </td>
     </tr>
@@ -190,7 +190,7 @@ export default function RoutingLogsTable() {
 
   if (logs.length === 0 && error) {
     return (
-      <p role="alert" className="mt-8 text-sm text-spotify-red">
+      <p role="alert" className="mt-8 text-sm text-danger">
         The routing logs could not be loaded: {error}
       </p>
     );
@@ -200,11 +200,11 @@ export default function RoutingLogsTable() {
   return (
     <div className="mt-8">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-bold text-spotify-white uppercase tracking-wider">
+        <h3 className="text-sm font-semibold text-ink">
           Routing Logs
         </h3>
         {total > 0 && (
-          <span className="text-[10px] text-spotify-lightgray">
+          <span className="text-xs text-ink-subtle">
             {total} total
           </span>
         )}
@@ -212,14 +212,14 @@ export default function RoutingLogsTable() {
 
       {loading && logs.length === 0 && (
         <div className="flex items-center justify-center py-8">
-          <Loader2 className="animate-spin text-spotify-green" size={20} />
+          <Loader2 className="animate-spin text-accent-ink" size={20} />
         </div>
       )}
 
       <div className="overflow-x-auto">
         <table className="table-cards w-full text-sm text-left">
           <thead>
-            <tr className="border-b border-spotify-gray text-spotify-lightgray text-[10px] uppercase tracking-wider">
+            <tr className="border-b border-line text-ink-subtle text-xs">
               <th className="py-2 px-4">Channel</th>
               <th className="py-2 px-4">Message</th>
               <th className="py-2 px-4">Matched</th>

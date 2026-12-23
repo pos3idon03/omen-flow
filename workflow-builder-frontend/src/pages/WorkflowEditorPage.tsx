@@ -177,10 +177,10 @@ export default function WorkflowEditorPage() {
 
   if (!currentWorkflow) {
     return error ? (
-      <div role="alert" className="flex items-center justify-center h-full text-spotify-silver">{error}</div>
+      <div role="alert" className="flex items-center justify-center h-full text-ink-muted">{error}</div>
     ) : (
       <div className="flex items-center justify-center h-full">
-        <Loader2 className="animate-spin text-spotify-green" size={32} />
+        <Loader2 className="animate-spin text-accent-ink" size={32} />
       </div>
     );
   }
@@ -190,7 +190,7 @@ export default function WorkflowEditorPage() {
       <TopBar title={currentWorkflow.name || 'Workflow Editor'}>
         <div className="flex items-center gap-2">
           {compiled && (
-            <span className="flex items-center gap-1 text-xs text-spotify-green">
+            <span className="flex items-center gap-1 text-xs text-accent-ink">
               <CheckCircle size={14} /> Compiled
             </span>
           )}
@@ -213,7 +213,7 @@ export default function WorkflowEditorPage() {
         {canBuild && (
           <div
             className={`h-full shrink-0 ${
-              paletteOpen ? 'max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-2xl' : 'max-md:hidden'
+              paletteOpen ? 'max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-modal' : 'max-md:hidden'
             }`}
           >
             <NodePalette
@@ -231,7 +231,7 @@ export default function WorkflowEditorPage() {
                 type="button"
                 onClick={() => setPaletteOpen((o) => !o)}
                 aria-expanded={paletteOpen}
-                className="md:hidden absolute top-3 left-3 z-40 flex items-center gap-1.5 rounded-full bg-spotify-green px-3 py-1.5 text-xs font-semibold text-white shadow-lg"
+                className="btn btn-primary btn-sm md:hidden absolute top-3 left-3 z-40"
               >
                 {paletteOpen ? <X size={14} /> : <Plus size={14} />}
                 {paletteOpen ? 'Close' : 'Add node'}

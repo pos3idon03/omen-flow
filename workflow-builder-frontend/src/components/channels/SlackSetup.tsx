@@ -10,20 +10,20 @@ export default function SlackSetup({ channel }: { channel: TriggerChannel }) {
   return (
     <div className="space-y-4">
       {who && channel.is_active && (
-        <p className="flex items-center gap-2 text-sm font-medium text-spotify-white">
-          <CheckCircle size={16} className="shrink-0 text-spotify-green" />
+        <p className="flex items-center gap-2 text-sm font-medium text-ink">
+          <CheckCircle size={16} className="shrink-0 text-success" />
           <span>Connected as {who}</span>
         </p>
       )}
       {who && !channel.is_active && (
-        <p className="text-sm text-spotify-silver">Switched off. It was connected as {who}.</p>
+        <p className="text-sm text-ink-muted">Switched off. It was connected as {who}.</p>
       )}
       {channel.setup_urls && (
         <>
-          <p className="text-sm text-spotify-silver">
+          <p className="text-sm text-ink-muted">
             Paste these two addresses into your Slack app at api.slack.com/apps.
           </p>
-          <p className="text-sm text-spotify-silver">One Slack app can serve only one connection.</p>
+          <p className="text-sm text-ink-muted">One Slack app can serve only one connection.</p>
           <CopyField
             label="Event Subscriptions URL"
             value={channel.setup_urls.events}

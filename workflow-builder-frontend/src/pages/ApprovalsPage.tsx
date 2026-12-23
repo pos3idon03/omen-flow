@@ -103,9 +103,9 @@ export default function ApprovalsPage() {
         {loadError && (
           <div
             role="alert"
-            className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-4"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/40 bg-danger-soft p-4"
           >
-            <p className="min-w-0 break-words text-sm text-spotify-red">
+            <p className="min-w-0 break-words text-sm text-danger">
               {lists ? `This list may be out of date. ${loadError}` : loadError}
             </p>
             <Button size="sm" variant="secondary" onClick={() => void load()}>Try again</Button>
@@ -113,8 +113,8 @@ export default function ApprovalsPage() {
         )}
 
         {!lists && !loadError && (
-          <p role="status" className="flex items-center gap-2 text-sm text-spotify-silver">
-            <Loader2 size={16} className="animate-spin text-spotify-green motion-reduce:animate-none" aria-hidden />
+          <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
+            <Loader2 size={16} className="animate-spin text-accent-ink motion-reduce:animate-none" aria-hidden />
             Loading approvals...
           </p>
         )}
@@ -124,7 +124,7 @@ export default function ApprovalsPage() {
             role="group"
             aria-label="Approvals by state"
             tabIndex={0}
-            className="flex min-h-0 flex-1 gap-6 overflow-x-auto rounded-xl pb-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+            className="flex min-h-0 flex-1 gap-6 overflow-x-auto rounded-lg pb-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             <ApprovalColumn
               title="To Give"
