@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from app.dal import agent_dal, edge_dal, node_dal, workflow_dal, llm_dal, tool_dal
+from app.dal import agent_dal, edge_dal, node_dal, skill_dal, workflow_dal, llm_dal, tool_dal
 from app.dtos.exchange_dto import (
     CURRENT_SCHEMA_VERSION,
     ImportBundleResponse,
@@ -14,6 +14,7 @@ from app.dtos.exchange_dto import (
     ImportedEntityRef,
 )
 from app.features.approvals.approval_settings import validate_approval_settings
+from app.features.exchange.tool_references import Installation, check_tools, find_tools, warn_without_role
 from app.features.rag.conversation_stores import check_connection
 from app.features.workflow import workflow_manager
 from app.features.workflow.llm_provider import check_keys_of_config, media_options_of, validate_model_address
@@ -63,14 +64,15 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     created_agents: list[ImportedEntityRef] = []
 
     existing_names = await _fetch_existing_workflow_names()
+    here = Installation(await tool_dal.list_tools(), {str(row["id"]) for row in await skill_dal.list_skills()})
 
     for wf_data in raw.get("workflows", []):
-        ref = await _import_single_workflow(wf_data, existing_names, warnings)
+        ref = await _import_single_workflow(wf_data, existing_names, here, warnings)
         created_workflows.append(ref)
         existing_names.add(ref.name)
 
     for ag_data in raw.get("agents", []):
-        ref = await _import_single_agent(ag_data, warnings)
+        ref = await _import_single_agent(ag_data, here, warnings)
         created_agents.append(ref)
 
     return ImportBundleResponse(
@@ -90,6 +92,7 @@ async def _check_configs(raw: dict[str, Any]) -> None:
     nodes = [node for wf in raw["workflows"] for node in wf.get("nodes", [])]
     for item in [*nodes, *raw["agents"]]:
         prompt_of(item.get("config") or {})
+        check_tools(item.get("config") or {}, item.get("name") or "Unnamed")
         await validate_approval_settings(item.get("config") or {})
         await check_connection(item.get("config") or {})
         llm_config = (item.get("config") or {}).get("llm_config")
@@ -120,6 +123,7 @@ def _check_nodes(nodes: list[dict[str, Any]]) -> None:
 async def _import_single_workflow(
     wf_data: dict[str, Any],
     existing_names: set[str],
+    here: Installation,
     warnings: list[ImportWarning],
 ) -> ImportedEntityRef:
     """Create a workflow with fresh UUIDs and remapped node/edge references."""
@@ -144,6 +148,8 @@ async def _import_single_workflow(
     node_id_map = {str(node.get("id", "")): str(uuid.uuid4()) for node in wf_data.get("nodes", [])}
     for node in wf_data.get("nodes", []):
         config = _with_new_ids(node.get("config") or {}, node_id_map)
+        config = find_tools(config, node.get("name", ""), "node", here, warnings)
+        warn_without_role(config, node.get("name", ""), "node", warnings, asks_itself=node.get("node_type") == "human")
         await _check_llm_reference(config, node.get("name", ""), warnings)
         _forget_approval_of_code(config, node.get("name", ""), warnings)
 
@@ -209,13 +215,15 @@ def _with_new_ids(config: dict[str, Any], node_id_map: dict[str, str]) -> dict[s
 
 async def _import_single_agent(
     ag_data: dict[str, Any],
+    here: Installation,
     warnings: list[ImportWarning],
 ) -> ImportedEntityRef:
     """Create a standalone agent from exported data."""
     original_id = str(ag_data.get("id", ""))
     name = ag_data.get("name", "Imported Agent")
     description = ag_data.get("description", "")
-    config = ag_data.get("config") or {}
+    config = find_tools(ag_data.get("config") or {}, name, "agent", here, warnings)
+    warn_without_role(config, name, "agent", warnings)
 
     await _check_llm_reference(config, name, warnings)
 

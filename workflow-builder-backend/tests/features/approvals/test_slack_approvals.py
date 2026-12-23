@@ -533,6 +533,7 @@ WF, NODE, AGENT = (str(uuid.uuid4()) for _ in range(3))
 
 @pytest.fixture
 def saved(fake_db):
+    fake_db.seed("tools", {"id": "s1", "name": "S1"})  # an import keeps the approval of a tool that is here
     fake_db.seed("workflows", {"id": WF, "name": "W"})
     fake_db.seed("nodes", {"id": NODE, "workflow_id": WF, "node_type": "human", "name": "N", "config": {}})
     fake_db.seed("standalone_agents", {"id": AGENT, "name": "A", "config": {}})
