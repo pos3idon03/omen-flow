@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import ApprovalCard from '../ApprovalCard';
 import type { Approval } from '../../../types/approval';
-import { approvalRow, FAILURE, timedOutRow } from '../../../__tests__/approvalRow';
+import { approvalRow, FAILURE, TIMED_OUT } from '../../../__tests__/approvalRow';
 
 const baseApproval: Approval = {
   id: 'test-1',
@@ -82,8 +82,8 @@ describe('ApprovalCard', () => {
   });
 
   it.each([
-    ['nobody answered in time', timedOutRow(), 'No answer in time.'],
-    ['nobody gave advice in time', timedOutRow({ metadata: FAILURE }), 'No answer in time.'],
+    ['nobody answered in time', approvalRow(TIMED_OUT), 'No answer in time.'],
+    ['nobody gave advice in time', approvalRow({ ...TIMED_OUT, metadata: { ...FAILURE, resolved_via: 'expired' } as typeof FAILURE }), 'No answer in time.'],
     ['its run stopped', approvalRow({ status: 'superseded', metadata: { closed_by: 'plan_stopped' } }), 'The run was stopped.'],
   ])('is expired, and says why, when %s', (_why, approval, reason) => {
     render(<ApprovalCard approval={approval} />);

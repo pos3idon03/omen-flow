@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import ApprovalSummary from '../ApprovalSummary';
 import { listApprovals } from '../../../api/approvals';
-import { approvalRow, timedOutRow } from '../../../__tests__/approvalRow';
+import { approvalRow, TIMED_OUT } from '../../../__tests__/approvalRow';
 
 function daysAgo(n: number): string {
   const d = new Date();
@@ -241,7 +241,7 @@ describe('ApprovalSummary', () => {
   it('shows what nobody answered in time as expired, not as rejected', async () => {
     vi.mocked(listApprovals).mockResolvedValueOnce({
       to_give: [], to_receive: [],
-      done: [timedOutRow({ resolved_at: daysAgo(1) }), approvalRow({ id: 'old', status: 'superseded', resolved_at: daysAgo(14) })],
+      done: [approvalRow({ ...TIMED_OUT, resolved_at: daysAgo(1) }), approvalRow({ id: 'old', status: 'superseded', resolved_at: daysAgo(14) })],
     });
     renderWithRouter();
     await waitFor(() => expect(screen.getByTestId('section-header-expired')).toHaveTextContent('Expired1'));

@@ -128,6 +128,8 @@ describe('waitForReviewer', () => {
       waitForReviewer(RUN_OF_ROW, seen);
       await pass(0);
       expect(seen.onState).toHaveBeenLastCalledWith(state);
+      expect(seen.onClosed).not.toHaveBeenCalled();
+      expect(followed.signal.aborted).toBe(false);
     });
 
     it('says only that it was answered when the state cannot be asked for', async () => {

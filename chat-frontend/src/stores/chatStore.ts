@@ -24,7 +24,7 @@ import { toMessages } from './storedRows';
 import { onSignOut, sameSession } from './session';
 import type { PlanAnswer } from './deepAgentStore';
 import type { RunConnection } from '../components/shared/LostConnection';
-import { ANSWERED_LONG_AGO, LEFT_QUESTION, TIMED_OUT } from '../utils/runQuestions';
+import { CLOSED_LONG_AGO, LEFT_QUESTION } from '../utils/runQuestions';
 import { whyOtherPlanStays, whyPlanStays } from '../utils/whyPlanStays';
 
 // Runs and proposals were remembered here until the server did it.
@@ -755,8 +755,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     if (!activeConversationId) return;
     forgetStop(activeConversationId);
     const state = openQuestionIn(get().getActiveMessages())?.question?.state;
-    const isTimedOut = state === 'timed_out' || state === 'timed_out_gone';
-    leave(activeConversationId, isTimedOut ? TIMED_OUT : state === 'expired' ? ANSWERED_LONG_AGO : LEFT_QUESTION);
+    leave(activeConversationId, state === 'expired' ? CLOSED_LONG_AGO : LEFT_QUESTION);
   },
 
   subscribeToApprovalRun: (runId, threadId) => {

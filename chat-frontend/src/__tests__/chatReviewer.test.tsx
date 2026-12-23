@@ -8,7 +8,7 @@ import { terminateThread } from '../api/chat';
 import { getRunStatus, startRun, terminateRun } from '../api/runs';
 import { stopWatching } from '../stores/runTurn';
 import { useChatStore } from '../stores/chatStore';
-import { approvalRow, failureEvent, guardEvent, RUN_OF_ROW, reviewerWaitsError, timedOutRow } from './approvalRow';
+import { approvalRow, failureEvent, guardEvent, RUN_OF_ROW, reviewerWaitsError, TIMED_OUT } from './approvalRow';
 import { AGENT_CONVERSATION, contents, CONVERSATION, emptyPage, openPage } from './chatPage';
 import { forget, history, last, records, streams, write } from './chatServer';
 import type { Approval } from '../types/approval';
@@ -90,17 +90,17 @@ describe('a question for a reviewer', () => {
     list('done', { status: 'approved', resolved_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
     vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'pending' });
     const user = await waiting();
-    expect(screen.getByRole('group', { name: 'A reviewer has answered' })).toHaveTextContent(/rest cannot be shown here/);
+    expect(screen.getByRole('group', { name: 'No longer waiting for a reviewer' })).toHaveTextContent(/rest cannot be shown here/);
     expect(screen.queryByText(/appears here|answers this/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Leave' }));
     expect(box()).toBeEnabled();
     expect(screen.queryByText(/can still answer it/)).not.toBeInTheDocument();
-    expect(screen.getByText(/A reviewer has answered this/)).toBeInTheDocument();
+    expect(screen.getByText(/This no longer waits for a reviewer/)).toBeInTheDocument();
   });
 
   it('says that nobody answered in time, and goes on here', async () => {
-    list('done', timedOutRow({ resolved_at: new Date().toISOString() }));
+    list('done', approvalRow({ ...TIMED_OUT, resolved_at: new Date().toISOString() }));
     vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'running' });
     await waiting();
     expect(screen.getByRole('group', { name: 'No answer in time' })).toHaveTextContent(/The rest appears here soon/);
@@ -111,14 +111,14 @@ describe('a question for a reviewer', () => {
   });
 
   it('can be left when nobody answered in time and the rest is gone', async () => {
-    list('done', timedOutRow({ resolved_at: new Date(Date.now() - 2 * 3_600_000).toISOString() }));
+    list('done', approvalRow({ ...TIMED_OUT, resolved_at: new Date(Date.now() - 2 * 3_600_000).toISOString() }));
     vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'pending' });
     const user = await waiting();
-    expect(screen.getByRole('group', { name: 'No answer in time' })).toHaveTextContent(/rest cannot be shown here/);
+    expect(screen.getByRole('group', { name: 'No longer waiting for a reviewer' })).toHaveTextContent(/rest cannot be shown here/);
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Leave' }));
     expect(box()).toBeEnabled();
-    expect(screen.getByText(/^Nobody answered this in time/)).toBeInTheDocument();
+    expect(screen.getByText(/^This no longer waits for a reviewer/)).toBeInTheDocument();
     expect(screen.queryByText(/reviewer has answered|can still answer/)).not.toBeInTheDocument();
   });
 

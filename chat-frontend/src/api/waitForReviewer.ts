@@ -18,11 +18,10 @@ export function isStillQueued(askedAt?: number): boolean {
 }
 
 /**
- * What the list of approvals says: still open, answered, or not in it.
- * `expired`: answered, but the events of the run that went on are gone.
- * `timed_out` and `timed_out_gone`: the same two for a question whose deadline went by without an answer.
+ * What the list of approvals says: still open, answered, rejected because nobody answered in time, or not in it.
+ * `expired`: no longer open, and the events of the run that went on are gone.
  */
-export type ReviewState = 'waiting' | 'answered' | 'expired' | 'timed_out' | 'timed_out_gone' | 'missing';
+export type ReviewState = 'waiting' | 'answered' | 'timed_out' | 'expired' | 'missing';
 
 interface ReviewerWatch {
   onEvent: (event: RunEvent) => void;
@@ -45,9 +44,8 @@ export function waitForReviewer(runId: string, watch: ReviewerWatch): AbortContr
     if (!row) return 'missing';
     if (row.status === 'pending') return 'waiting';
     const run = await getRunStatus(runId).catch(() => null);
-    const isGone = run?.status === 'pending' && !isStillQueued(Date.parse(row.resolved_at ?? ''));
-    if (isTimedOut(row)) return isGone ? 'timed_out_gone' : 'timed_out';
-    return isGone ? 'expired' : 'answered';
+    if (run?.status === 'pending' && !isStillQueued(Date.parse(row.resolved_at ?? ''))) return 'expired';
+    return isTimedOut(row) ? 'timed_out' : 'answered';
   };
 
   const check = async () => {

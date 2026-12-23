@@ -20,20 +20,20 @@ interface WaitingForReviewerProps {
   onLeave: () => void;
 }
 
+function titleOf(state?: ReviewState): string {
+  if (state === 'timed_out') return 'No answer in time';
+  return state === 'expired' ? 'No longer waiting for a reviewer' : 'Waiting for a reviewer';
+}
+
 function whatNow(goesOnHere: boolean, state?: ReviewState): string {
   if (!goesOnHere) return 'The rest cannot be shown here. Ask again after the answer.';
   if (state === 'answered') return 'The reviewer has answered. The rest appears here soon.';
-  if (state === 'timed_out') return 'The request expired. The rest appears here soon.';
-  if (state === 'expired' || state === 'timed_out_gone') return 'The rest cannot be shown here any more. Leave this to go on.';
+  if (state === 'timed_out') return 'This counts as rejected. The rest appears here soon.';
+  if (state === 'expired') return 'The rest cannot be shown here any more. Leave this to go on.';
   if (state === 'missing') {
     return 'This question is not in your list of approvals. You can keep waiting, or leave it and go on here.';
   }
   return 'The rest appears here after the answer. You can close this page: the run goes on without it.';
-}
-
-function titleOf(state?: ReviewState): string {
-  if (state === 'timed_out' || state === 'timed_out_gone') return 'No answer in time';
-  return state === 'expired' ? 'A reviewer has answered' : 'Waiting for a reviewer';
 }
 
 export default function WaitingForReviewer({
@@ -41,7 +41,7 @@ export default function WaitingForReviewer({
 }: WaitingForReviewerProps) {
   const cardRef = useFocusIfLost<HTMLDivElement>();
   const titleId = useId();
-  const isGone = state === 'expired' || state === 'timed_out_gone';
+  const isExpired = state === 'expired';
 
   return (
     <div
@@ -67,12 +67,12 @@ export default function WaitingForReviewer({
         >
           Open approvals <ExternalLink size={12} aria-hidden />
         </Link>
-        {!isGone && (
+        {!isExpired && (
           <Button size="sm" variant="secondary" onClick={onStop} disabled={stopping}>
             <Square size={12} /> {stopping ? 'Stopping...' : 'Stop'}
           </Button>
         )}
-        {(canLeave || !goesOnHere || isGone || state === 'missing') && (
+        {(canLeave || !goesOnHere || isExpired || state === 'missing') && (
           <Button size="sm" variant="ghost" onClick={onLeave}>Leave</Button>
         )}
       </div>

@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import ApprovalDetailModal from '../ApprovalDetailModal';
 import type { Approval } from '../../../types/approval';
-import { approvalRow, timedOutRow, FAILURE, guard, NOT_IN_FULL, PARTLY_DONE, TOO_LONG } from '../../../__tests__/approvalRow';
+import { approvalRow, TIMED_OUT, FAILURE, guard, NOT_IN_FULL, PARTLY_DONE, TOO_LONG } from '../../../__tests__/approvalRow';
 
 const mockResolveApproval = vi.fn().mockResolvedValue({ id: 'test-1', status: 'approved' });
 const mockSubscribeToApprovalRun = vi.fn();
@@ -146,7 +146,7 @@ describe('ApprovalDetailModal', () => {
   });
 
   it('says that nobody answered in time, not that it was rejected', () => {
-    show(timedOutRow(), true);
+    show(approvalRow(TIMED_OUT), true);
     expect(screen.getByText('No answer in time.')).toBeInTheDocument();
     expect(screen.getByRole('dialog')).not.toHaveTextContent(/rejected/i);
   });

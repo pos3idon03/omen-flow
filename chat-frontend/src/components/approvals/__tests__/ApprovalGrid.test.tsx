@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ApprovalGrid from '../ApprovalGrid';
 import { listApprovals } from '../../../api/approvals';
-import { approvalRow, timedOutRow } from '../../../__tests__/approvalRow';
+import { approvalRow, TIMED_OUT } from '../../../__tests__/approvalRow';
 import { useUIStore } from '../../../stores/uiStore';
 
 vi.mock('../../../api/approvals', () => ({
@@ -139,7 +139,7 @@ describe('ApprovalGrid', () => {
   const EXPIRED_AND_REJECTED = {
     to_give: [], to_receive: [],
     done: [
-      timedOutRow({ id: 'late' }),
+      approvalRow({ ...TIMED_OUT, id: 'late' }),
       approvalRow({ id: 'no', status: 'rejected' }),
       approvalRow({ id: 'shut', status: 'superseded', metadata: { closed_by: 'new_pause' } }),
     ],

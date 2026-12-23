@@ -33,12 +33,6 @@ export function approvalRow(over: Partial<Approval> = {}): Approval {
   };
 }
 
-/** What the server makes of a request that nobody answered before its deadline. */
-export const timedOutRow = (over: Partial<Approval> = {}): Approval => approvalRow({
-  status: 'rejected', expires_at: '2026-12-02T10:00:00+00:00', resolved_at: '2026-12-02T10:00:30+00:00', ...over,
-  metadata: { ...approvalRow().metadata, ...over.metadata, resolved_via: 'expired', feedback: 'No answer in time' },
-});
-
 export const RUN_OF_ROW = 'e5f6a7b89012cdef34567890abcdef01';
 
 /** The metadata of a guarded tool with these arguments. */
@@ -50,6 +44,11 @@ export const guard = (args: Record<string, string>): Approval['metadata'] => ({
 export const REVIEW: Approval['metadata'] = {
   agent_name: 'Check', action_type: 'input', tool_name: null, tool_display_name: null,
   content_preview: { type: 'review' }, target_type: 'workflow',
+};
+
+/** What the server makes of a question from a human step that nobody answered in time. */
+export const TIMED_OUT: Partial<Approval> = {
+  status: 'rejected', resolved_at: '2026-12-01T12:00:00+00:00', metadata: { ...REVIEW, resolved_via: 'expired' },
 };
 
 const FAILED = "Tool 'create_note' has failed 3 times with a permanent error (auth). Please provide guidance: fix the "

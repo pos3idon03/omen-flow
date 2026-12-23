@@ -79,6 +79,5 @@ export function keptText(text: string, reason: unknown): string {
   return /^(approved?|yes|true)[ .!,]*$/i.test(text.trim()) && afterRefusal(null, reason) ? '' : text;
 }
 
-export const ANSWERED_LONG_AGO = 'A reviewer has answered this. What came of it cannot be shown here any more.';
-export const TIMED_OUT = 'Nobody answered this in time. What came of it cannot be shown here any more.';
+export const CLOSED_LONG_AGO = 'This no longer waits for a reviewer. What came of it cannot be shown here any more.';
 export const LEFT_QUESTION = 'You left this question. A reviewer can still answer it under Approvals.';
