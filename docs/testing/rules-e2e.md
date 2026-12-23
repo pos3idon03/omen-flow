@@ -64,6 +64,8 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | A plan that is stopped while it waits does not do the guarded step | `test_plans`: `a_plan_that_is_stopped_while_it_waits_pays_nothing` |
 | A schedule that is due runs once, one for later does not run | `test_schedules`: `a_schedule_that_is_due_runs_once_and_one_for_later_does_not` |
 | The simulator does nothing real | `test_schedules`: `the_simulator_sends_no_real_money` |
+| A workflow can be planned in a chat: it asks, corrects a wrong plan itself, changes it, and creates it only after an approval | `test_workflow_planner`: `a_workflow_is_planned_in_a_chat_and_opened_in_the_editor` |
+| Planning goes on with the page closed, and only its owner sees the conversation | `test_workflow_planner`: `a_plan_is_made_with_the_page_closed_and_only_its_owner_sees_it` |
 
 ## Documents and tools
 
