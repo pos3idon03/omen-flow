@@ -38,19 +38,24 @@ describe('ApprovalCard', () => {
     expect(screen.getByText('Test Workflow')).toBeInTheDocument();
   });
 
-  it('renders the triggering user detail', () => {
-    render(<ApprovalCard approval={baseApproval} />);
-    expect(screen.getByText('Triggered by: Jane Smith')).toBeInTheDocument();
+  it.each(['pending', 'approved', 'rejected', 'superseded'] as const)('says from whom and to whom it is when %s', (status) => {
+    const sent = { status, operational_role_name: 'Finance', requested_by_email: 'jane@example.com' };
+    const { container } = render(<ApprovalCard approval={{ ...baseApproval, ...sent }} />);
+    expect(container).not.toHaveTextContent('jane@example.com');
+    expect(screen.getByText('From: Jane Smith')).toBeInTheDocument();
+    expect(screen.getByText('To: Finance')).toBeInTheDocument();
   });
 
-  it('falls back to Unknown when triggering user is missing', () => {
+  it('says when the sender and the role are not known', () => {
     render(<ApprovalCard approval={{ ...baseApproval, requested_by_name: null }} />);
-    expect(screen.getByText('Triggered by: Unknown')).toBeInTheDocument();
+    expect(screen.getByText('From: Unknown sender')).toBeInTheDocument();
+    expect(screen.getByText('To: Anyone with the Builder role')).toBeInTheDocument();
   });
 
-  it('falls back to Unknown when triggering user is blank', () => {
+  it('says when the name of the sender is blank', () => {
     render(<ApprovalCard approval={{ ...baseApproval, requested_by_name: '   ' }} />);
-    expect(screen.getByText('Triggered by: Unknown')).toBeInTheDocument();
+    expect(screen.getByText('From: Unknown sender')).toBeInTheDocument();
+    expect(screen.getByText('To: Anyone with the Builder role')).toBeInTheDocument();
   });
 
   it('renders the date', () => {

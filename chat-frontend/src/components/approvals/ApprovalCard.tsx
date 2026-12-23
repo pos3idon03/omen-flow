@@ -1,7 +1,9 @@
 import { Ban, Clock, CheckCircle, XCircle, Inbox, Eye, Bot, Wrench } from 'lucide-react';
 import type { Approval } from '../../types/approval';
 import { isToolFailure } from '../../utils/actionReview';
+import { recipientOf, senderOf, UNKNOWN_SENDER } from '../../utils/approvalText';
 import { closedReason } from '../../utils/closedQuestion';
+import { VisibleText } from '../shared/ActionArguments';
 
 const statusConfig = {
   pending: {
@@ -43,6 +45,7 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
   const answered = approval.status === 'approved' || approval.status === 'rejected';
   const config = { ...statusConfig[approval.status], ...(isAdvice && answered ? ANSWERED : {}) };
   const Icon = config.icon;
+  const sender = senderOf(approval);
   const isAgent = meta?.target_type === 'agent';
 
   const agentName = (isAgent ? approval.workflow_name : meta?.agent_name || approval.node_name) || 'Agent';
@@ -52,7 +55,6 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
   const date = approval.created_at
     ? new Date(approval.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     : '';
-  const requestedByName = approval.requested_by_name?.trim() || 'Unknown';
 
   return (
     <div
@@ -92,7 +94,7 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
             </p>
           )}
 
-          {/* Footer: workflow name + date + triggered by */}
+          {/* Footer: workflow name + date + from whom to whom */}
           <div className="flex items-center gap-3 text-xs text-ink-subtle">
             {!isAgent && <span className="break-words">{approval.workflow_name}</span>}
             {date && (
@@ -103,9 +105,10 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
             )}
           </div>
           {!compact && (
-            <p className="mt-1 text-xs text-ink-subtle break-words">
-              Triggered by: {requestedByName}
-            </p>
+            <div className="mt-1 text-xs text-ink-subtle break-words">
+              <p>From: <VisibleText text={sender.name || sender.email || UNKNOWN_SENDER} /></p>
+              <p>To: <VisibleText text={recipientOf(approval)} /></p>
+            </div>
           )}
           {approval.status === 'superseded' && (
             <p className="mt-1 text-xs text-ink-muted break-words">{closedReason(approval)}</p>

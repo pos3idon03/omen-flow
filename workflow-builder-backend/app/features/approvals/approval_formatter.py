@@ -97,12 +97,12 @@ def _names_a_secret(name: str, value: Any) -> bool:
 
 
 # Drawn as nothing or as a space although they are letters or marks: what Unicode lets a program leave out.
-_BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
+BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
 
 
 def _is_hidden(char: str) -> bool:
     """Whether nobody could see this character, or it changes the order or the lines of the text."""
-    return char != " " and (unicodedata.category(char)[0] in "CZ" or bool(_BLANK.match(char)))
+    return char != " " and (unicodedata.category(char)[0] in "CZ" or bool(BLANK.match(char)))
 
 
 def _quote(value: Any) -> str:

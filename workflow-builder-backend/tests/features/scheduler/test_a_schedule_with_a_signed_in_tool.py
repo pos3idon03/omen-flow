@@ -69,6 +69,13 @@ async def test_a_schedule_tells_whose_account_it_runs_with(workflow, save, clien
     assert (saved["runs_as"], saved["needs_resave"]) == (shown["runs_as"], shown["needs_resave"]) == ("ann", False)
 
 
+async def test_who_saved_it_is_named_without_a_reviewer_role(workflow, save, gateway, monkeypatch):
+    monkeypatch.setenv("ENFORCE_AUTH", "false")
+    workflow()
+    gateway.contacts[BOB] = ("bob", "bob@example.com")
+    assert (await save(BOB))["runs_as"] == "bob"
+
+
 async def test_whoever_is_not_known_by_name_is_shown_as_unknown(workflow, save):
     workflow()
     assert (await save(BOB))["runs_as"] is None

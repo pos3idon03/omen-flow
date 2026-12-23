@@ -1,7 +1,9 @@
 import { Ban, Bot, CheckCircle, Clock, Eye, Inbox, Wrench, XCircle } from 'lucide-react';
 import { isToolFailure } from '../../utils/actionReview';
+import { recipientOf, senderOf, UNKNOWN_SENDER } from '../../utils/approvalText';
 import { closedReason } from '../../utils/closedQuestion';
 import type { Approval } from '../../types/approval';
+import { VisibleText } from '../shared/ActionArguments';
 
 const STATUS = {
   pending: {
@@ -35,6 +37,7 @@ export default function ApprovalCard({ approval, canAnswer, onOpen }: ApprovalCa
   const { icon: Icon, badge, color, fill } = {
     ...STATUS[approval.status], ...(isAdvice && isAnswered ? ANSWERED : {}),
   };
+  const sender = senderOf(approval);
   const isAgent = metadata?.target_type === 'agent';
   const agentName = (isAgent ? approval.workflow_name : metadata?.agent_name || approval.node_name) || 'Agent';
   const tool = metadata?.tool_display_name || metadata?.tool_name;
@@ -71,9 +74,10 @@ export default function ApprovalCard({ approval, canAnswer, onOpen }: ApprovalCa
             </span>
           )}
         </div>
-        <p className="mt-1 break-words text-xs text-ink-subtle">
-          Triggered by: {approval.requested_by_name?.trim() || 'Unknown'}
-        </p>
+        <div className="mt-1 break-words text-xs text-ink-subtle">
+          <p>From: <VisibleText text={sender.name || sender.email || UNKNOWN_SENDER} /></p>
+          <p>To: <VisibleText text={recipientOf(approval)} /></p>
+        </div>
         {approval.status === 'superseded' && (
           <p className="mt-1 break-words text-xs text-ink-muted">{closedReason(approval)}</p>
         )}

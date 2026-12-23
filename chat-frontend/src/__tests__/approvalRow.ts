@@ -15,6 +15,7 @@ export function approvalRow(over: Partial<Approval> = {}): Approval {
     operational_role_name: 'Finance',
     requested_by: '0d0d0d0d-0000-4000-8000-000000000002',
     requested_by_name: 'ana',
+    requested_by_email: 'ana@example.com',
     resolved_by: null,
     resolved_at: null,
     created_at: '2026-12-01T10:00:00+00:00',

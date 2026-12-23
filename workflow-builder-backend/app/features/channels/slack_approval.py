@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from app.features.approvals.approval_formatter import TOOL_FAILURE, is_too_long, slack_content
+from app.features.approvals.approval_formatter import BLANK, TOOL_FAILURE, is_too_long, slack_content
 from app.features.channels import channel_manager, slack_client
 from app.features.channels.channel_replier import escape_slack
 from app.features.channels.channel_secrets import get_secret
@@ -18,6 +18,7 @@ _VALUE_SEPARATOR = "|"
 
 MAX_SECTION_LENGTH = 3000  # Slack refuses the whole message above this
 SHORTENED_NOTE = "\n… (shortened; the app shows more)"
+_MAX_NAME_LENGTH = 100
 _DEFAULT_PROMPT = "Someone needs your approval."
 _FENCE = "```"
 # What ``reviewed_calls`` makes of the two answers about a failing tool.
@@ -101,6 +102,20 @@ def why_not_approved(asked: dict[str, Any], metadata: dict[str, Any] | None) -> 
     return HiddenInSlackError() if content.hides else None
 
 
+def from_to_block(sender: str | None, role: str | None, has_role: bool) -> dict[str, Any]:
+    """Who asks whom, each on its own line and as plain text, so that a name cannot add to it or look like more.
+
+    Never an email address, as a channel has many readers: of a name that is one, only the start.
+    """
+    def shown(name: str | None) -> str:
+        line = " ".join("".join(char if char.isprintable() else " " for char in BLANK.sub(" ", name or "")).split())
+        return line if len(line) <= _MAX_NAME_LENGTH else line[:_MAX_NAME_LENGTH - 1] + "…"
+
+    to = shown(role) or ("The chosen role" if has_role else "Anyone with the Builder role")
+    text = f"From: {shown((sender or '').partition('@')[0]) or 'Unknown sender'}\nTo: {to}"
+    return {"type": "section", "text": {"type": "plain_text", "text": text, "emoji": False}}
+
+
 def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[str, Any]:
     return {
         "type": "button",
@@ -112,11 +127,12 @@ def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[st
 
 
 def _build_blocks(
-    prompt: str, content: str | None, approval_id: str, no_approval: str = "",
+    from_to: dict[str, Any], prompt: str, content: str | None, approval_id: str, no_approval: str = "",
 ) -> list[dict[str, Any]]:
-    """``prompt`` is already escaped and shortened; ``content`` is raw. ``no_approval`` takes the place of Approve."""
+    """``from_to`` is a block; ``prompt`` is already escaped and shortened; ``content`` is raw. ``no_approval`` takes the place of Approve."""
     blocks: list[dict[str, Any]] = [
         {"type": "header", "text": {"type": "plain_text", "text": "Approval Required"}},
+        from_to,
         section(prompt),
     ]
     if content and content.strip():
@@ -136,6 +152,7 @@ async def send_approval_message(
     approval_id: str,
     slack_bot_id: str,
     slack_channel_id: str,
+    from_to: dict[str, Any],
     prompt: str,
     content: str | None,
     no_approval: str = "",
@@ -163,7 +180,7 @@ async def send_approval_message(
     text = shorten(prompt if prompt.strip() else _DEFAULT_PROMPT, MAX_SECTION_LENGTH)
     try:
         await slack_client.post_message(
-            token, slack_channel_id, text, blocks=_build_blocks(text, content, approval_id, no_approval),
+            token, slack_channel_id, text, blocks=_build_blocks(from_to, text, content, approval_id, no_approval),
         )
     except slack_client.SlackError as exc:
         logger.error(

@@ -44,6 +44,8 @@ export interface Approval {
   operational_role_name: string | null;
   requested_by: string | null;
   requested_by_name: string | null;
+  /** An older server does not send it. */
+  requested_by_email?: string | null;
   resolved_by: string | null;
   resolved_at: string | null;
   created_at: string | null;

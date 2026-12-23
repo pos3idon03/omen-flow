@@ -11,7 +11,7 @@ Keeps accounts in Postgres (`auth.users`, passwords as bcrypt hashes) and roles 
 | `AUTH_DB_URL` | Postgres connection string, required with `real`. Compose points it at `app-db` |
 | `AVATAR_DIR` | Folder of profile pictures (default `/data/avatars`), served at `/auth/avatars/` |
 | `JWT_SECRET` | Shared secret for HS256 (must match `workflow-builder-backend`) |
-| `AUTH_SERVICE_KEY` | Lets the backend ask for the rights of one user (below). Must match `workflow-builder-backend`. Empty turns this off |
+| `AUTH_SERVICE_KEY` | Lets the backend ask for the rights and the names of users (below). Must match `workflow-builder-backend`. Empty turns this off |
 | `JWT_EXPIRE_DAYS` | How long a sign-in lasts, in days (default `7`; set at image build via Docker `ARG`). After it the person signs in again, however often the token was renewed |
 | `ACCESS_TOKEN_MINUTES` | How long one access token lasts (default `15`). The apps renew it with `/auth/me` |
 | `MOCK_USERS_JSON` | JSON array of users when `AUTH_PROVIDER=mock` |
@@ -65,9 +65,23 @@ what that user may do now:
 ```
 
 - An unknown user has no role and no access.
-- A wrong or missing key gets 403, and after ten of them in a minute that address gets 429.
-- Without `AUTH_SERVICE_KEY` the address does not exist (404).
-- It is not in the API description. A proxy must not pass `/internal/*` to the internet.
+
+## Names and addresses of users, for the backend
+
+`POST /internal/users/contacts` with the same header and `{"user_ids": ["<uuid>", ...]}` (at most 200) answers who
+they are, so that a reviewer can reach the person who sent an approval:
+
+```json
+{"users": [{"id": "<uuid>", "username": "ann", "email": "ann@example.com"}]}
+```
+
+Unknown users are left out.
+
+For both addresses:
+
+- A wrong or missing key gets 403, and after ten of them in a minute that visitor gets 429.
+- Without `AUTH_SERVICE_KEY` they do not exist (404).
+- They are not in the API description. A proxy must not pass `/internal/*` to the internet.
 
 ## Mock provider
 

@@ -284,23 +284,17 @@ async def list_done_for_user(user_id: str | None, role_ids: list[str]) -> list[d
     return results[:50]
 
 
-async def get_usernames_for_user_ids(user_ids: list[str]) -> dict[str, str]:
-    """Return a mapping of user_id to username for the provided IDs."""
+async def get_member_contacts(user_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """``(username, email)`` by user id, of those who are members of an operational role and have a name there."""
     if not user_ids:
         return {}
-
     result = (
         db_manager.table(MEMBERS_TABLE)
-        .select("user_id,username")
+        .select("user_id,username,email")
         .in_("user_id", user_ids)
         .execute()
     )
-
-    mapping: dict[str, str] = {}
-    for row in result.data:
-        user_id = row.get("user_id")
-        username = row.get("username")
-        if not user_id or not username:
-            continue
-        mapping[str(user_id)] = str(username)
-    return mapping
+    return {
+        str(row["user_id"]): (str(row["username"]), row.get("email") or "")
+        for row in result.data if row.get("user_id") and row.get("username")
+    }

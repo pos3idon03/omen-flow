@@ -13,7 +13,7 @@ from limits import parse
 
 from app.config import get_settings
 from app.dal import database, role_dal, user_dal
-from app.dtos.rights_dto import UserRights, WorkflowRight
+from app.dtos.rights_dto import ContactsRequest, UserContact, UserContacts, UserRights, WorkflowRight
 from app.features.auth.mock_users import get_mock_user_by_id
 from app.utils.rate_limit import limiter, visitor
 
@@ -59,6 +59,17 @@ async def user_rights(user_id: str) -> UserRights:
             await role_dal.get_platform_role_for_user(conn, known_as),
             await role_dal.list_workflow_access_for_user(conn, known_as),
         )
+
+
+@router.post("/users/contacts", response_model=UserContacts)
+async def user_contacts(body: ContactsRequest) -> UserContacts:
+    """The name and the address of these users, so that a reviewer can reach who sent an approval. Unknown ones are left out."""
+    if get_settings().auth_provider == "mock":
+        found = [user for user_id in set(body.user_ids) if (user := get_mock_user_by_id(user_id))]
+        return UserContacts(users=[UserContact(id=user.id, username=user.username, email=user.email) for user in found])
+    pool = await database.get_pool()
+    async with pool.acquire() as conn:
+        return UserContacts(users=[UserContact(**row) for row in await user_dal.list_contacts(conn, body.user_ids)])
 
 
 def _rights(platform_role: str | None, access: list[dict]) -> UserRights:
