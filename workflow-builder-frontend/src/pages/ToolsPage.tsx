@@ -48,6 +48,7 @@ const DISPLAY_NAME_OVERRIDES: Record<string, string> = {
   powerpoint_toolkit: 'PowerPoint',
   markitdown_toolkit: 'MarkItDown',
   pdf_toolkit: 'PDF Converter',
+  yahoo_finance_toolkit: 'Yahoo Finance',
 };
 
 function formatToolName(name: string): string {

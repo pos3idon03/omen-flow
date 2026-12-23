@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [workflow-builder-backend, auth-gateway, documents-reader, sandbox-service, mcp-runner]
+        part: [workflow-builder-backend, auth-gateway, documents-reader, sandbox-service, mcp-runner, mcp-yahoo-finance]
     defaults:
       run:
         working-directory: ${{ matrix.part }}
@@ -68,6 +68,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 libcairo2
       - run: pip install -r ${{ matrix.part == 'workflow-builder-backend' && 'requirements-dev.txt' || 'requirements.txt' }}
+      - if: matrix.part == 'mcp-yahoo-finance'
+        run: pip install -r requirements-dev.txt
       - run: python -m pytest
 
   mcp-markitdown:

@@ -164,3 +164,6 @@ networks:
   mcp-runner:
     driver_opts:
       com.docker.network.bridge.name: omen-mcp-runner
+  yahoo-finance:
+    driver_opts:
+      com.docker.network.bridge.name: omen-yahoo

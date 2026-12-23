@@ -30,7 +30,7 @@ logger = get_logger(__name__)
 APP_SERVICES = frozenset({
     "app-db", "arq-ui", "auth-gateway", "cadvisor", "chat-frontend", "checkpoint-db", "crawl4ai", "db-migrate",
     "documents-reader", "gotenberg", "grafana", "loki", "mcp-drawio", "mcp-excel", "mcp-markitdown", "mcp-pdf",
-    "mcp-powerpoint", "mcp-runner", "mcp-word", "neo4j", "phoenix", "phoenix-db", "postgrest", "prometheus", "promtail", "redis",
+    "mcp-powerpoint", "mcp-runner", "mcp-word", "mcp-yahoo-finance", "neo4j", "phoenix", "phoenix-db", "postgrest", "prometheus", "promtail", "redis",
     "redis-exporter", "sandbox-service", "searxng", "supabase-gateway", "workflow-builder-backend",
     "workflow-builder-frontend", "workflow-worker",
 })

@@ -42,6 +42,7 @@ const BUILTIN = [
   'pdf_toolkit',
   'markitdown_toolkit',
   'file_download_toolkit',
+  'yahoo_finance_toolkit',
 ];
 
 const SEED_TOOLS: ToolResponse[] = [
@@ -73,7 +74,7 @@ describe('ToolsPage – category sidebar', () => {
     const shown = within(screen.getByTestId('category-sidebar'))
       .getAllByRole('button')
       .map((el) => el.textContent);
-    expect(shown).toEqual(['Search6/77', 'Coding1/11', 'Design1/11', 'Office6/66', 'Custom0/11']);
+    expect(shown).toEqual(['Search6/77', 'Coding1/11', 'Design1/11', 'Office6/66', 'Finance1/11', 'Custom0/11']);
   });
 
   it('opens the first category that has tools', () => {
@@ -103,6 +104,16 @@ describe('ToolsPage – category sidebar', () => {
     expect(screen.getByText('PowerPoint')).toBeInTheDocument();
     expect(screen.queryByText('Searxng News Search')).not.toBeInTheDocument();
     expect(screen.queryByText('My Custom Mcp')).not.toBeInTheDocument();
+  });
+
+  it('shows Yahoo Finance by its name, with an icon, under Finance', async () => {
+    const user = userEvent.setup();
+    open();
+
+    await user.click(screen.getByTestId('category-finance'));
+
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Finance');
+    expect(screen.getByText('Yahoo Finance').querySelector('svg')).toBeInTheDocument();
   });
 
   it('groups uncategorized tools into the Custom section', async () => {

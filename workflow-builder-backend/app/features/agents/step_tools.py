@@ -28,7 +28,7 @@ logger = get_logger(__name__)
 # their kind, as the file services, also have tools that write. A call can still carry words to the web.
 ONLY_READ = frozenset({
     "searxng_search", "searxng_academic_search", "searxng_news_search", "searxng_image_search",
-    "searxng_discussion_search", "crawl4ai", "markitdown_toolkit", google_maps.SOURCE,
+    "searxng_discussion_search", "crawl4ai", "markitdown_toolkit", google_maps.SOURCE, "yahoo_finance_toolkit",
 })
 
 

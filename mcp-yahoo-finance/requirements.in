@@ -1,0 +1,6 @@
+# What the service needs. Written out with all versions and hashes in requirements.txt, after a change with:
+#   uv pip compile requirements.in -o requirements.txt --generate-hashes --python-version 3.12 --python-platform linux
+fastapi
+mcp>=1.24,<2  # the same range as workflow-builder-backend
+uvicorn
+yfinance==1.9.0

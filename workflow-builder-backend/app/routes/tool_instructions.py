@@ -102,12 +102,11 @@ async def prettify_endpoint(tool_id: str, request: PrettifyRequest):
 @router.post(
     "/{tool_id}/instructions/draft",
     response_model=PrettifyResponse,
-    dependencies=[Depends(require_builder_dep)],
 )
-async def draft_endpoint(tool_id: str):
+async def draft_endpoint(tool_id: str, ctx: AuthContext = Depends(require_builder_dep)):
     """Draft the instructions from the tools the MCP server offers. Nothing is saved: the builder reviews it."""
     try:
-        notes = await notes_from_the_tools(tool_id)
+        notes = await notes_from_the_tools(tool_id, user_id=ctx.user_id or "")
     except Exception as e:
         raise _refused(tool_id, e) from None
     try:

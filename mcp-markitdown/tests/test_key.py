@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "shared"))
 import mcp_auth_middleware as check  # noqa: E402
 
 KEY = "made-up-key"
-SERVERS = ("excel-mcp", "mcp-markitdown", "pdf-mcp", "powerpoint-mcp", "word-mcp")
+SERVERS = ("excel-mcp", "mcp-markitdown", "mcp-yahoo-finance", "pdf-mcp", "powerpoint-mcp", "word-mcp")
 
 
 @pytest.fixture

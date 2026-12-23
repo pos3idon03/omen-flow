@@ -68,7 +68,8 @@ def sql(statement: str) -> str:
 
 _PARTS = {  # what only answers inside the networks of the app
     "mcp-word": 8025, "mcp-excel": 8023, "mcp-powerpoint": 8026, "mcp-pdf": 8027, "mcp-markitdown": 8024,
-    "mcp-drawio": 8018, "gotenberg": 3000, "searxng": 8080, "documents-reader": 8030, "sandbox-service": 8005,
+    "mcp-drawio": 8018, "mcp-yahoo-finance": 8019, "gotenberg": 3000, "searxng": 8080, "documents-reader": 8030,
+    "sandbox-service": 8005,
     "auth-gateway": 8100, "redis": 6379, "supabase-gateway": 8000, "workflow-builder-backend": 8000,
 }
 

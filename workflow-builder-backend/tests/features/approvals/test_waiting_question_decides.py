@@ -274,6 +274,29 @@ async def test_an_address_waits_for_the_reviewer(flow, team, rows, answer, monke
     assert team.ran == [(name, args)]
 
 
+@pytest.mark.parametrize("mode", ["solo", "deep_agent"])
+@pytest.mark.parametrize("guards", [{}, {"g": IN_APP}])
+async def test_a_search_at_yahoo_waits_only_behind_a_guard(flow, team, rows, answer, monkeypatch, mode, guards):
+    name, args = "yahoo_finance_find_symbol", {"query": "National Bank of Greece"}
+
+    async def ran(query: str) -> str:
+        team.ran.append((name, {"query": query}))
+        return "ETE.AT"
+
+    async def load(*a, **k):
+        metadata = [{"tool_id": "g", "name": "x", "source_tool": "yahoo_finance_toolkit", "tool_names": [name]}]
+        return [StructuredTool.from_function(coroutine=ran, name=name, description="d")], [], metadata, {name: "g"}, []
+
+    in_agent_node(monkeypatch, load_tools_and_instructions=load)
+    await flow.compile(one_agent(agent_config(mode, skills=[{"id": "g"}], skill_approval_configs=guards)))
+    team.says(asks(call(name, "c1", **args)), "Found.")
+    assert bool((await say()).get("interrupted")) is bool(guards)
+    assert team.ran == ([] if guards else [(name, args)]) and len(rows("pending")) == len(guards)
+    if guards:
+        await answer()
+    assert team.ran == [(name, args)]
+
+
 # -- after the answer ----------------------------------------------------------------------------------------------------------
 
 

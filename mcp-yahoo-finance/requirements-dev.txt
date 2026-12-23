@@ -1,0 +1,2 @@
+# What only the tests need, beside requirements.txt. The image never installs it.
+pytest==9.2.0
