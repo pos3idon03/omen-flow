@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import ApprovalSummary from '../ApprovalSummary';
 import { listApprovals } from '../../../api/approvals';
+import { approvalRow, timedOutRow } from '../../../__tests__/approvalRow';
 
 function daysAgo(n: number): string {
   const d = new Date();
@@ -66,12 +67,13 @@ describe('ApprovalSummary', () => {
     expect(screen.getByText('Approvals')).toBeInTheDocument();
   });
 
-  it('renders all four section headers', () => {
+  it('renders all five section headers', () => {
     renderWithRouter();
     expect(screen.getByText('To Give')).toBeInTheDocument();
     expect(screen.getByText('To Receive')).toBeInTheDocument();
     expect(screen.getByText('Approved')).toBeInTheDocument();
     expect(screen.getByText('Rejected')).toBeInTheDocument();
+    expect(screen.getByText('Expired')).toBeInTheDocument();
   });
 
   it('renders "View all" link', () => {
@@ -236,6 +238,18 @@ describe('ApprovalSummary', () => {
     expect(screen.queryByText('Old Rejected')).not.toBeInTheDocument();
   });
 
+  it('shows what nobody answered in time as expired, not as rejected', async () => {
+    vi.mocked(listApprovals).mockResolvedValueOnce({
+      to_give: [], to_receive: [],
+      done: [timedOutRow({ resolved_at: daysAgo(1) }), approvalRow({ id: 'old', status: 'superseded', resolved_at: daysAgo(14) })],
+    });
+    renderWithRouter();
+    await waitFor(() => expect(screen.getByTestId('section-header-expired')).toHaveTextContent('Expired1'));
+    expect(screen.getByTestId('section-header-rejected')).toHaveTextContent('Rejected0');
+    await userEvent.click(screen.getByTestId('section-header-expired'));
+    expect(screen.getByText('No answer in time.')).toBeInTheDocument();
+  });
+
   it('polls approvals periodically', async () => {
     vi.useFakeTimers();
     renderWithRouter();
@@ -252,7 +266,7 @@ describe('ApprovalSummary', () => {
     await waitFor(() => {
       expect(screen.getByTestId('section-header-toGive')).toBeInTheDocument();
     });
-    const headers = ['toGive', 'toReceive', 'approved', 'rejected'];
+    const headers = ['toGive', 'toReceive', 'approved', 'rejected', 'expired'];
     for (const key of headers) {
       const header = screen.getByTestId(`section-header-${key}`);
       const svgs = header.querySelectorAll('svg');

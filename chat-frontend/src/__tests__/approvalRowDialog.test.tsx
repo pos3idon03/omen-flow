@@ -7,7 +7,7 @@ import ApprovalColumn from '../components/approvals/ApprovalColumn';
 import { useApprovalStore } from '../stores/approvalStore';
 import { useAuthStore } from '../stores/authStore';
 import { formatApiErrorMessage } from '../utils/formatApiErrorMessage';
-import { approvalRow, FAILURE } from './approvalRow';
+import { approvalRow, FAILURE, timedOutRow } from './approvalRow';
 
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi.fn() }));
 const open = { to_give: [approvalRow()], to_receive: [], done: [] };
@@ -20,6 +20,7 @@ beforeEach(() => {
 
 it.each([
   ['closed', approvalRow({ status: 'superseded', metadata: { ...approvalRow().metadata, closed_by: 'plan_stopped' } }), 'The run was stopped.'],
+  ['timed out', timedOutRow(), 'No answer in time.'],
   ['approved', approvalRow({ status: 'approved' }), 'This was approved.'],
   ['rejected', approvalRow({ status: 'rejected' }), 'This was rejected.'],
   ['answered', approvalRow({ status: 'rejected', metadata: FAILURE }), 'This was answered.'],

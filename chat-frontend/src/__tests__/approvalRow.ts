@@ -33,6 +33,12 @@ export function approvalRow(over: Partial<Approval> = {}): Approval {
   };
 }
 
+/** What the server makes of a request that nobody answered before its deadline. */
+export const timedOutRow = (over: Partial<Approval> = {}): Approval => approvalRow({
+  status: 'rejected', expires_at: '2026-12-02T10:00:00+00:00', resolved_at: '2026-12-02T10:00:30+00:00', ...over,
+  metadata: { ...approvalRow().metadata, ...over.metadata, resolved_via: 'expired', feedback: 'No answer in time' },
+});
+
 export const RUN_OF_ROW = 'e5f6a7b89012cdef34567890abcdef01';
 
 /** The metadata of a guarded tool with these arguments. */

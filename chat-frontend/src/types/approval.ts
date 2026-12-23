@@ -32,6 +32,8 @@ export interface ApprovalMetadata {
   /** Why it was closed without an answer. `closed_reason` is a sentence, when there is one. */
   closed_by?: string;
   closed_reason?: string;
+  /** Where it was answered. 'expired': nowhere, the server rejected it after its deadline. */
+  resolved_via?: string;
   [key: string]: unknown;
 }
 
@@ -52,6 +54,8 @@ export interface Approval {
   requested_by_email?: string | null;
   resolved_by?: string | null;
   resolved_at?: string | null;
+  /** The deadline for an answer. An older server does not send it. */
+  expires_at?: string | null;
   created_at?: string | null;
   metadata?: ApprovalMetadata | null;
   run_id?: string | null;

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import ApprovalCard from '../ApprovalCard';
 import type { Approval } from '../../../types/approval';
+import { approvalRow, FAILURE, timedOutRow } from '../../../__tests__/approvalRow';
 
 const baseApproval: Approval = {
   id: 'test-1',
@@ -78,6 +79,42 @@ describe('ApprovalCard', () => {
     const rejected: Approval = { ...baseApproval, status: 'rejected' };
     render(<ApprovalCard approval={rejected} />);
     expect(screen.getByText('Rejected')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['nobody answered in time', timedOutRow(), 'No answer in time.'],
+    ['nobody gave advice in time', timedOutRow({ metadata: FAILURE }), 'No answer in time.'],
+    ['its run stopped', approvalRow({ status: 'superseded', metadata: { closed_by: 'plan_stopped' } }), 'The run was stopped.'],
+  ])('is expired, and says why, when %s', (_why, approval, reason) => {
+    render(<ApprovalCard approval={approval} />);
+    expect(screen.getByText('Expired')).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/^(Rejected|Answered)$/)).not.toBeInTheDocument();
+  });
+
+  describe('with a deadline', () => {
+    // Without a zone it is the time of this computer, so the text is the same everywhere.
+    const expires_at = '2026-03-16T15:30:00';
+    beforeEach(() => void vi.useFakeTimers({ now: new Date('2026-03-15T12:00:00') }));
+    afterEach(() => void vi.useRealTimers());
+
+    it.each([false, true])('says when it expires (compact: %s)', (compact) => {
+      render(<ApprovalCard approval={{ ...baseApproval, expires_at }} compact={compact} />);
+      expect(screen.getByText(/^Expires Mar 16, 3:30\sPM$/)).toBeInTheDocument();
+    });
+
+    it('does not say that it will expire when that time is over', () => {
+      vi.setSystemTime(new Date('2026-03-16T15:31:00'));
+      render(<ApprovalCard approval={{ ...baseApproval, expires_at }} />);
+      expect(screen.getByText(/^Time to answer ended Mar 16, 3:30\sPM$/)).toBeInTheDocument();
+    });
+
+    it.each([
+      ['it has none', { expires_at: null }], ['the server is older', {}], ['it was answered', { status: 'approved' as const, expires_at }],
+    ])('says nothing of it when %s', (_when, over) => {
+      const { container } = render(<ApprovalCard approval={{ ...baseApproval, ...over }} />);
+      expect(container).not.toHaveTextContent(/expires|time to answer/i);
+    });
   });
 
   it('shows Open button when showActions is true, status is pending, and onOpen is provided', () => {

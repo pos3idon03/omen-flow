@@ -80,4 +80,5 @@ export function keptText(text: string, reason: unknown): string {
 }
 
 export const ANSWERED_LONG_AGO = 'A reviewer has answered this. What came of it cannot be shown here any more.';
+export const TIMED_OUT = 'Nobody answered this in time. What came of it cannot be shown here any more.';
 export const LEFT_QUESTION = 'You left this question. A reviewer can still answer it under Approvals.';

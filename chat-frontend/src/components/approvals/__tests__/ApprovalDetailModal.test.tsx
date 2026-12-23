@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import ApprovalDetailModal from '../ApprovalDetailModal';
 import type { Approval } from '../../../types/approval';
-import { approvalRow, FAILURE, guard, NOT_IN_FULL, PARTLY_DONE, TOO_LONG } from '../../../__tests__/approvalRow';
+import { approvalRow, timedOutRow, FAILURE, guard, NOT_IN_FULL, PARTLY_DONE, TOO_LONG } from '../../../__tests__/approvalRow';
 
 const mockResolveApproval = vi.fn().mockResolvedValue({ id: 'test-1', status: 'approved' });
 const mockSubscribeToApprovalRun = vi.fn();
@@ -143,6 +143,17 @@ describe('ApprovalDetailModal', () => {
   it('gives the reason of a closed question', () => {
     show(approvalRow({ status: 'superseded', metadata: { ...approvalRow().metadata, closed_by: 'new_pause' } }), true);
     expect(screen.getByText('The question was replaced by a newer one.')).toBeInTheDocument();
+  });
+
+  it('says that nobody answered in time, not that it was rejected', () => {
+    show(timedOutRow(), true);
+    expect(screen.getByText('No answer in time.')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/rejected/i);
+  });
+
+  it('says when an open request expires', () => {
+    show(approvalRow({ expires_at: '2999-03-16T15:30:00' }));
+    expect(screen.getByText(/^Expires Mar 16, 2999, 3:30\sPM$/)).toBeInTheDocument();
   });
 
   it('is a dialog that has the focus', () => {

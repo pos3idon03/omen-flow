@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { waitForReviewer } from '../api/waitForReviewer';
 import { listApprovals } from '../api/approvals';
 import { followRun, getRunStatus, type RunEvent } from '../api/runs';
-import { approvalRow, RUN_OF_ROW } from './approvalRow';
+import { approvalRow, RUN_OF_ROW, timedOutRow } from './approvalRow';
 import type { Approval } from '../types/approval';
 
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
@@ -116,6 +116,19 @@ describe('waitForReviewer', () => {
       await pass(0);
       expect(getRunStatus).toHaveBeenCalledWith(RUN_OF_ROW);
       expect(seen.onState).toHaveBeenLastCalledWith(state);
+      expect(followed.signal.aborted).toBe(false);
+    });
+
+    it.each([
+      ['can still come', 'running', 5, 'timed_out'],
+      ['is gone', 'pending', 61, 'timed_out_gone'],
+    ])('does not say that somebody answered when the time was over: the rest %s', async (_what, value, minutes, state) => {
+      status(value);
+      list('done', timedOutRow({ resolved_at: ago(minutes) }));
+      waitForReviewer(RUN_OF_ROW, seen);
+      await pass(0);
+      expect(seen.onState).toHaveBeenLastCalledWith(state);
+      expect(seen.onClosed).not.toHaveBeenCalled();
       expect(followed.signal.aborted).toBe(false);
     });
 

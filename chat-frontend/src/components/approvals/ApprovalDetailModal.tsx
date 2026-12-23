@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bot, Clock, MessageSquare, Paperclip, Workflow } from 'lucide-react';
+import { Bot, Clock, MessageSquare, Paperclip, Timer, Workflow } from 'lucide-react';
 import type { Approval, ApprovalDecision, OriginalInput } from '../../types/approval';
 import { useApprovalStore } from '../../stores/approvalStore';
 import { useChatStore } from '../../stores/chatStore';
 import { isToolFailure } from '../../utils/actionReview';
-import { descriptionOf, whoAnswers } from '../../utils/approvalText';
-import { closedReason } from '../../utils/closedQuestion';
+import { deadlineOf, descriptionOf, whoAnswers } from '../../utils/approvalText';
+import { closedReason, isExpired } from '../../utils/closedQuestion';
 import { VisibleText } from '../shared/ActionArguments';
 import ActionReview from '../shared/ActionReview';
 import Modal from '../shared/Modal';
@@ -34,7 +34,7 @@ export default function ApprovalDetailModal({ approval, open, onClose, readOnly 
 /** What became of it. Somebody else can answer or close it while the dialog is open. */
 function outcomeOf(approval: Approval): string {
   if (approval.status === 'pending') return '';
-  if (approval.status === 'superseded') return closedReason(approval);
+  if (isExpired(approval)) return closedReason(approval);
   return `This was ${isToolFailure(approval.metadata ?? null) ? 'answered' : approval.status}.`;
 }
 
@@ -49,6 +49,7 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
   const canAnswer = !readOnly && approval.status === 'pending';
   const isAgent = metadata?.target_type === 'agent';
   const agentName = isAgent ? approval.workflow_name : metadata?.agent_name || approval.node_name;
+  const deadline = deadlineOf(approval);
   const date = approval.created_at
     ? new Date(approval.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
     : '';
@@ -75,6 +76,7 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
         {agentName && <span className={FACT}><Bot size={12} className="shrink-0" aria-hidden /><span className="sr-only">Agent: </span>{agentName}</span>}
         {!isAgent && <span className={FACT}><Workflow size={12} className="shrink-0" aria-hidden /><span className="sr-only">Workflow: </span>{approval.workflow_name}</span>}
         {date && <span className={FACT}><Clock size={12} className="shrink-0" aria-hidden />{date}</span>}
+        {deadline && <span className={FACT}><Timer size={12} className="shrink-0" aria-hidden />{deadline}</span>}
       </div>
 
       {/* Always there, so that a change is read out while the dialog is open. */}

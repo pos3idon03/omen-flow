@@ -1,10 +1,11 @@
 import React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ApprovalGrid from '../ApprovalGrid';
 import { listApprovals } from '../../../api/approvals';
-import { approvalRow } from '../../../__tests__/approvalRow';
+import { approvalRow, timedOutRow } from '../../../__tests__/approvalRow';
+import { useUIStore } from '../../../stores/uiStore';
 
 vi.mock('../../../api/approvals', () => ({
   listApprovals: vi.fn().mockResolvedValue({
@@ -87,6 +88,7 @@ vi.mock('../../../api/approvals', () => ({
 describe('ApprovalGrid', () => {
   afterEach(() => {
     vi.useRealTimers();
+    useUIStore.setState({ isMobile: false });
   });
 
   it('renders all category titles after loading', async () => {
@@ -97,7 +99,7 @@ describe('ApprovalGrid', () => {
     expect(screen.getAllByText('To Receive').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Approved').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Rejected').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Closed').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Expired').length).toBeGreaterThanOrEqual(1);
   });
 
   it('renders real approval cards from API', async () => {
@@ -130,8 +132,36 @@ describe('ApprovalGrid', () => {
     });
     render(<ApprovalGrid />);
     expect(await screen.findByText('The run was stopped.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Closed (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Expired (1)' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Rejected (0)' })).toBeInTheDocument();
+  });
+
+  const EXPIRED_AND_REJECTED = {
+    to_give: [], to_receive: [],
+    done: [
+      timedOutRow({ id: 'late' }),
+      approvalRow({ id: 'no', status: 'rejected' }),
+      approvalRow({ id: 'shut', status: 'superseded', metadata: { closed_by: 'new_pause' } }),
+    ],
+  };
+
+  it('shows what nobody answered in time with the closed questions, in the order of the server', async () => {
+    vi.mocked(listApprovals).mockResolvedValueOnce(EXPIRED_AND_REJECTED);
+    render(<ApprovalGrid />);
+    const expired = (await screen.findByRole('heading', { name: 'Expired (2)' })).parentElement!;
+    expect(screen.getByRole('heading', { name: 'Rejected (1)' })).toBeInTheDocument();
+    expect(within(expired).getAllByText(/^(No answer in time|The question was replaced)/).map((p) => p.textContent))
+      .toEqual(['No answer in time.', 'The question was replaced by a newer one.']);
+    expect(within(expired).queryByText('Rejected')).not.toBeInTheDocument();
+  });
+
+  it('has the same section on a phone', async () => {
+    useUIStore.setState({ isMobile: true });
+    vi.mocked(listApprovals).mockResolvedValueOnce(EXPIRED_AND_REJECTED);
+    render(<ApprovalGrid />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Expired (2)' }));
+    expect(screen.getByText('No answer in time.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rejected (1)' })).toBeInTheDocument();
   });
 
   it('keeps the list when a refresh fails, and offers to try again', async () => {
