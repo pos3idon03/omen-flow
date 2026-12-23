@@ -561,6 +561,10 @@ CREATE INDEX IF NOT EXISTS idx_approvals_plan_run     ON public.approvals((metad
 CREATE INDEX IF NOT EXISTS idx_approvals_resolved     ON public.approvals(resolved_at);
 CREATE INDEX IF NOT EXISTS idx_approvals_not_resumed  ON public.approvals(resolved_at)
     WHERE status IN ('approved', 'rejected') AND metadata->>'resume_started_at' IS NULL AND metadata->>'resume_given_up_at' IS NULL;
+-- Deadline of a request: migrations/096_approval_expiry.sql
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+COMMENT ON COLUMN public.approvals.expires_at IS 'When a request that is still pending expires. NULL: never.';
+CREATE INDEX IF NOT EXISTS idx_approvals_expiring     ON public.approvals(expires_at, id) WHERE status = 'pending' AND expires_at IS NOT NULL;
 
 -- ============================================================
 -- 11. Logger activity

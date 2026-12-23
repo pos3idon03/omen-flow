@@ -20,7 +20,8 @@ from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.dal import pending_interrupt_dal, run_origin_dal, trigger_channel_dal, video_job_dal
+from app.dal import approval_dal, pending_interrupt_dal, run_origin_dal, trigger_channel_dal, video_job_dal
+from app.features.approvals.approval_expiry import is_expired
 from app.features.channels import answer_sender, channel_replier
 from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import answer_files, pause_gate, thread_lock
@@ -34,6 +35,8 @@ logger = get_logger(__name__)
 
 REJECTED_MESSAGE = "Your request was not approved."
 STEP_REJECTED_MESSAGE = "One step was not approved. The run continues."
+EXPIRED_MESSAGE = "Your request was not approved, because nobody answered it in time."
+STEP_EXPIRED_MESSAGE = "One step was not approved, because nobody answered it in time. The run continues."
 DONE_MESSAGE = "Your request was approved. There is no text to show."
 FAILED_MESSAGE = "Your request was approved, but the workflow failed. Please check what was done before you ask again."
 STOPPED_MESSAGE = "This run was stopped."
@@ -261,7 +264,7 @@ async def run_of_job_goes_on(job_id: str) -> bool:
             return False
         if await _state_of_its_run(origin) is None:
             return False
-        await _tell_pause(origin, rejected=False)
+        await _tell_pause(origin)
         question = await _question_for_sender(origin["thread_id"])
         if question and not await pending_interrupt_dal.is_open(
             question_id(origin["thread_id"], question["interrupt_id"]),
@@ -278,7 +281,18 @@ async def run_of_job_goes_on(job_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def deliver_resumed_result(*, thread_id: str, human_input: str, result: dict[str, Any]) -> None:
+async def _nobody_answered(approval_id: str | None) -> bool:
+    """Whether the system rejected it because its time had passed. No when it cannot be read. Never raises."""
+    try:
+        return bool(approval_id) and is_expired(await approval_dal.get_approval(approval_id) or {})
+    except Exception as exc:
+        logger.warning("Approval not read for its outcome: approval=%s error=%s", approval_id, type(exc).__name__)
+        return False
+
+
+async def deliver_resumed_result(
+    *, thread_id: str, human_input: str, result: dict[str, Any], approval_id: str | None = None,
+) -> None:
     """Tell the conversation that started this thread what became of it after a reviewer's ``human_input``.
 
     Never raises. Only for a run that has let the thread go.
@@ -297,12 +311,15 @@ async def deliver_resumed_result(*, thread_id: str, human_input: str, result: di
         state = await _state_of_its_run(origin)
         if state is None:
             return
+        rejected = comment_of_rejection(human_input) is not None
+        expired = rejected and await _nobody_answered(approval_id)
         if status == "interrupted":
-            await _tell_pause(origin, rejected=comment_of_rejection(human_input) is not None)
+            said = STEP_EXPIRED_MESSAGE if expired else STEP_REJECTED_MESSAGE
+            await _tell_pause(origin, said if rejected else "")
         elif status != "completed" and await _goes_on(thread_id):
-            await _tell_pause(origin, rejected=False)  # a repeated job: the first one may not have asked
+            await _tell_pause(origin)  # a repeated job: the first one may not have asked
         else:
-            await _tell_end(thread_id, _texts_of_end(human_input, result, state), status)
+            await _tell_end(thread_id, _texts_of_end(human_input, result, state, expired), status)
     except Exception as exc:
         logger.error("Outcome not told: thread=%s error=%s", thread_id, type(exc).__name__)
 
@@ -349,19 +366,22 @@ async def send_late(origin: dict[str, Any], text: str) -> None:
     await _send(origin, [text], has_files=True)
 
 
-async def _tell_pause(origin: dict[str, Any], *, rejected: bool) -> None:
-    """The origin stays. Only the job with the result of a rejection says so; a question has a record that is made once."""
+async def _tell_pause(origin: dict[str, Any], rejection: str = "") -> None:
+    """The origin stays. ``rejection`` is what to say about a step that was just rejected.
+
+    Only the job with the result of a rejection says so; a question has a record that is made once.
+    """
     thread_id = origin["thread_id"]
     question = await _question_for_sender(thread_id)
-    if not rejected and not question:
+    if not rejection and not question:
         await tell_waits(thread_id)
         return
     channel = await _channel_of(origin)
     if channel is None:
         await run_origin_dal.take_origin(thread_id)
         return
-    if rejected:
-        await _send(origin, [STEP_REJECTED_MESSAGE])
+    if rejection:
+        await _send(origin, [rejection])
     if question:
         await store_and_notify_trigger_interrupt(
             channel, origin["channel_id"], origin["channel_type"], origin["sender_key"],
@@ -421,10 +441,12 @@ async def _send_with_files(
     )
 
 
-def _texts_of_end(human_input: str, result: dict[str, Any], state: dict[str, Any]) -> list[str]:
+def _texts_of_end(human_input: str, result: dict[str, Any], state: dict[str, Any], expired: bool) -> list[str]:
     """Empty for an answer that was refused and for a repeated job: these are no outcome."""
     status, rejection = result.get("status"), ""
-    if (reason := comment_of_rejection(human_input)) is not None:
+    if expired:
+        rejection = EXPIRED_MESSAGE
+    elif (reason := comment_of_rejection(human_input)) is not None:
         rejection = f"{REJECTED_MESSAGE} Reason: {reason}" if reason else REJECTED_MESSAGE
     if status == "completed":
         response = reply_of(result)

@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from app.dal import run_origin_dal
+from app.dal import approval_dal, run_origin_dal
 from app.features.approvals import approval_resume
 from app.features.approvals.approval_manager import resolve_approval
 from app.features.channels import channel_replier
@@ -678,3 +678,50 @@ async def test_old_origins_are_removed(fake_db, fake_redis, origins):
         fake_db.seed("run_origins", {"thread_id": str(days), "created_at": (now - timedelta(days=days)).isoformat()})
     await scheduler_loop.repair_cycle()
     assert [r["thread_id"] for r in origins()] == ["1", "29"]
+
+
+# -- nobody answered in time ----------------------------------------------------------------------------------------------
+
+async def expire(rows) -> None:  # noqa: F811
+    [row] = rows("pending")
+    row["expires_at"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    await scheduler_loop.expire_cycle()
+
+
+async def test_who_asked_reads_that_nobody_answered_in_time(start, rows, work, said, origins):  # noqa: F811
+    await start(REVIEWER)
+    await expire(rows)
+    await work()
+    assert await said() == ["Your request was not approved, because nobody answered it in time.", "Memo ready"]
+    assert origins() == []
+
+
+async def test_who_asked_reads_it_of_one_step_too(start, rows, work, said):  # noqa: F811
+    await start(REVIEWER, REVIEWER)
+    await expire(rows)
+    await work()
+    assert await said() == ["One step was not approved, because nobody answered it in time. The run continues."]
+
+
+@pytest.mark.parametrize("plan,line", [
+    ([REVIEWER], f"{REJECTED} Reason: No answer in time"), ([REVIEWER, REVIEWER], GOES_ON),
+])
+async def test_a_person_who_writes_the_same_comment_has_answered(start, answer, said, plan, line):  # noqa: F811
+    await start(*plan)
+    await answer("rejected", "No answer in time")
+    assert (await said())[0] == line
+
+
+async def test_the_outcome_is_told_when_the_approval_cannot_be_read(start, rows, work, said, monkeypatch):  # noqa: F811
+    await start(REVIEWER)
+    await expire(rows)
+    real = run_origin.deliver_resumed_result
+
+    async def deliver(**kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(approval_dal, "get_approval", down)
+            await real(**kwargs)
+
+    monkeypatch.setattr(run_origin, "deliver_resumed_result", deliver)
+    await work()
+    assert await said() == [f"{REJECTED} Reason: No answer in time", "Memo ready"]

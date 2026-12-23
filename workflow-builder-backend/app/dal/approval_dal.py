@@ -122,6 +122,21 @@ async def change(
     raise RuntimeError("The approval is written all the time.")
 
 
+async def list_due(now: str, limit: int, offset: int = 0) -> list[str]:
+    """The ids of pending approvals whose deadline has passed, the oldest deadline first."""
+    result = (
+        db_manager.table(TABLE)
+        .select("id")
+        .eq("status", "pending")
+        .lte("expires_at", now)
+        .order("expires_at", desc=False)
+        .order("id", desc=False)
+        .range(offset, offset + limit - 1)
+        .execute()
+    )
+    return [row["id"] for row in result.data]
+
+
 async def list_resumes_never_queued(
     resolved_after: str, resolved_before: str, limit: int,
 ) -> list[dict[str, Any]]:

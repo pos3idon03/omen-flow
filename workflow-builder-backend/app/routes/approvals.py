@@ -72,6 +72,7 @@ def _to_response(row: dict) -> ApprovalResponse:
         resolved_by=row.get("resolved_by"),
         resolved_at=row.get("resolved_at"),
         created_at=row.get("created_at"),
+        expires_at=row.get("expires_at"),
         metadata=row.get("metadata"),
         run_id=row.get("run_id"),
     )

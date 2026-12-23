@@ -72,6 +72,17 @@ async def run_cycle() -> None:
         logger.error("Scheduler cycle failed: %s", exc)
 
 
+async def expire_cycle() -> None:
+    """Reject the approvals that nobody answered in time."""
+    from app.features.approvals import approval_expiry
+
+    try:
+        if expired := await approval_expiry.expire_due():
+            logger.info("Approvals expired: %d", expired)
+    except Exception as exc:
+        logger.error("Due approvals not checked: error=%s", type(exc).__name__)
+
+
 async def repair_cycle() -> None:
     """Repair answers that were lost, and questions that nobody was asked. Forget what is too old."""
     from app.features.approvals import approval_resume, unasked_questions
@@ -102,12 +113,12 @@ async def _repeat(cycle: Callable[[], Awaitable[None]]) -> None:
 
 
 def start() -> list[asyncio.Task]:
-    """Schedules and repairs, each in a task of its own: a slow repair holds up no schedule."""
-    return [asyncio.create_task(_repeat(cycle)) for cycle in (run_cycle, repair_cycle)]
+    """Schedules, deadlines and repairs, each in a task of its own: a slow repair holds up nothing else."""
+    return [asyncio.create_task(_repeat(cycle)) for cycle in (run_cycle, expire_cycle, repair_cycle)]
 
 
 async def stop(tasks: list[asyncio.Task]) -> None:
-    """End both. A repair that has begun to ask a reviewer does that to its end first."""
+    """End them all. A repair that has begun to ask a reviewer does that to its end first."""
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)

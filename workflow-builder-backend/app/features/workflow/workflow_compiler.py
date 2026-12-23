@@ -7,6 +7,7 @@ from langgraph.errors import GraphInterrupt
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import RetryPolicy
 
+from app.features.approvals.approval_expiry import PERIOD_KEY, is_period
 from app.features.code_steps import ensure_all_approved
 from app.features.governance.agent_identity import build_agent_identity
 from app.features.guardrails.pii_guardrails import guard_in_run
@@ -1370,13 +1371,16 @@ def _normalise_human_node_config(config: dict[str, Any]) -> None:
     """Ensure human nodes always use ``input`` approval mode.
 
     Old DB records may still store ``"guard"`` or ``"gate"``; silently
-    normalise them so the rest of the pipeline sees only ``"input"``.
+    normalise them so the rest of the pipeline sees only ``"input"``. A period
+    that makes no sense is dropped: such a request never expires.
     """
     config.setdefault("approval_mode", "input")
     if config["approval_mode"] != "input":
         config["approval_mode"] = "input"
     config.pop("requires_approval", None)
     config.setdefault("notification_channel", DEFAULT_CHANNEL)
+    if not is_period(config.get(PERIOD_KEY)):  # a huge number could not even be stored with the question
+        config.pop(PERIOD_KEY, None)
 
 
 def _prepare_decision(
