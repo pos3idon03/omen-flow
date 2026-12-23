@@ -21,6 +21,7 @@ import SettingsPage from './pages/SettingsPage';
 import DocumentationPage from './pages/DocumentationPage';
 import ToolInstructionsPage from './pages/ToolInstructionsPage';
 import WorkflowRunDetailPage from './pages/WorkflowRunDetailPage';
+import WorkflowPlannerPage from './pages/WorkflowPlannerPage';
 import WorkflowNodeEditorPage from './pages/WorkflowNodeEditorPage';
 import ApprovalsPage from './pages/ApprovalsPage';
 import AgentsPage from './pages/AgentsPage';
@@ -51,6 +52,7 @@ export default function App() {
             <Route path="/agents" element={<AgentsPage />} />
             <Route path="/agents/planner" element={<AgentPlannerPage />} />
             <Route path="/agents/:id" element={<AgentEditorPage />} />
+            <Route path="/workflows/planner" element={<WorkflowPlannerPage />} />
             <Route path="/workflows/:id" element={<WorkflowEditorPage />} />
             <Route path="/workflows/:workflowId/nodes/:nodeId" element={<WorkflowNodeEditorPage />} />
             <Route path="/llm-compare" element={<LLMComparePage />} />

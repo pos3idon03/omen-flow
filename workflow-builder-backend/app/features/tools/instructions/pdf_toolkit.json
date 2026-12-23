@@ -1,6 +1,7 @@
 {
   "name": "pdf_toolkit",
   "source_tool": "pdf_toolkit",
+  "makes_files": true,
   "summary": "Design professional PDFs (brochures, flyers, reports, certificates) from a plan of pages, and convert existing Office documents (.docx, .pptx) to PDF.",
   "description": "Design professional PDFs, such as brochures, flyers, reports and certificates, from a plan of pages, change them later, and convert existing Office documents (.docx, .pptx) to PDF.",
   "tool_type": "mcp",

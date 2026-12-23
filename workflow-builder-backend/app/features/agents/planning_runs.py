@@ -1,8 +1,8 @@
 """The runs that a planning conversation waits for, and how each one leaves its result there exactly once.
 
 Used by the conversations of plans (``plan_conversation``) and those of the agent planner
-(``agent_planner_turns``). Both tables have the same columns, so their DALs have the same functions, and
-``dal`` is one of them.
+and the workflow planner (``agent_planner_turns``). Their tables have the same columns, so their DALs have the
+same functions, and ``dal`` is one of them.
 
 Which conversation a run belongs to is kept in Redis, where only the server writes: a client may write
 anything in its own rows, also the id of somebody else's run.
@@ -19,6 +19,7 @@ from typing import Any
 from postgrest.exceptions import APIError
 
 from app.dal import approval_dal
+from app.dal.agent_planner_dal import PlannerDal
 from app.features.queue.queue_manager import is_job_waiting
 from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import pause_gate, thread_lock
@@ -36,6 +37,8 @@ from app.utils.errors import RunStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+Conversations = ModuleType | PlannerDal  # with the same functions: see above
 
 RUNS_PREFIX = "planning_runs:"  # + a conversation: its runs, each as "<when it was asked for>|<run>"
 RUN_PREFIX = "planning_run:"  # + a run: its conversation
@@ -145,7 +148,7 @@ def result_of(messages: list[dict[str, Any]], conversation_id: str, run_id: str)
     return next((m for m in messages if m["id"] == wanted), None)
 
 
-async def save_result(dal: ModuleType, conversation_id: str, run_id: str, **row: Any) -> bool:
+async def save_result(dal: Conversations, conversation_id: str, run_id: str, **row: Any) -> bool:
     """Save what came of this run. False when it had a result already, which stays."""
     new = {"id": result_id(conversation_id, run_id), "conversation_id": conversation_id, **row}
     for is_last in (False, True):  # a connection that was idle for long fails once
@@ -165,7 +168,7 @@ async def save_result(dal: ModuleType, conversation_id: str, run_id: str, **row:
     raise AssertionError("not reached")
 
 
-async def take(dal: ModuleType, row: dict[str, Any], run_id: str, **more: Any) -> bool:
+async def take(dal: Conversations, row: dict[str, Any], run_id: str, **more: Any) -> bool:
     """Let this run have what the row offers. In one step: False when another run has taken it since the row was read."""
     taken = {**meta(row), "taken_by": run_id, "taken_at": datetime.now(UTC).isoformat(), **more}
     return bool(await dal.update_message(
@@ -173,14 +176,14 @@ async def take(dal: ModuleType, row: dict[str, Any], run_id: str, **more: Any) -
     ))
 
 
-async def give_back(dal: ModuleType, row: dict[str, Any], run_id: str) -> None:
+async def give_back(dal: Conversations, row: dict[str, Any], run_id: str) -> None:
     """Undo ``take``. The ``row`` is the one from before it."""
     await dal.update_message(
         row["id"], row["conversation_id"], {"metadata": row.get("metadata")}, only={"metadata->>taken_by": run_id},
     )
 
 
-async def take_back(dal: ModuleType, conversation_id: str, run_id: str) -> None:
+async def take_back(dal: Conversations, conversation_id: str, run_id: str) -> None:
     """Delete what was kept for a run that never begins, and open again what it had taken. Safe to repeat."""
     for row in await dal.list_messages(conversation_id):
         if run_id in (meta(row).get("run_id"), meta(row).get(FOR_RUN)):
@@ -232,7 +235,7 @@ async def end(run_id: str, save: Save, event: dict[str, Any]) -> None:
     await publish_event(run_id, event if is_new else {"type": "done"})
 
 
-async def end_lost(dal: ModuleType, conversation_id: str, run_id: str, asked_at: Any, save: Save) -> bool:
+async def end_lost(dal: Conversations, conversation_id: str, run_id: str, asked_at: Any, save: Save) -> bool:
     """End a planning without a result whose job is gone. Returns whether it has ended now."""
     is_known = await belongs_to(run_id, conversation_id)
     stopped = is_known and await is_cancellation_requested(run_id)

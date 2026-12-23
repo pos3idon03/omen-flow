@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import time
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
@@ -136,6 +137,18 @@ def test_of_several_data_in_a_text_none_is_chosen(text: str) -> None:
 def test_a_fence_that_is_no_json_does_not_hide_the_one_that_is() -> None:
     text = 'It says:\n```text\nhello\n```\nI read:\n```json\n{"note": "``` is a fence"}\n```\nDone.'
     assert code_steps.parse_input(text) == {"note": "``` is a fence"}
+
+
+@pytest.mark.parametrize("text", ["```\n" * 40_000, "a ```json\n" * 15_000, "```json\n" + "x\n" * 70_000, "` " * 75_000])
+def test_many_fences_are_read_in_a_moment(text: str) -> None:
+    began = time.perf_counter()
+    assert code_steps.json_in(text) is None
+    assert time.perf_counter() - began < 1  # not when each one looks for its end up to the last line
+
+
+def test_a_fence_may_begin_after_words_and_end_with_the_text() -> None:
+    assert code_steps.json_in('Here: ```json\n{"a": 1}\n  ```') == {"a": 1}
+    assert code_steps.json_in('```json\n{"a": 1}') is None
 
 
 # --- the step in a workflow --------------------------------------------------------------------------------------

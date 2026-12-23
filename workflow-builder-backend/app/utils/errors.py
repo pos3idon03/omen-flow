@@ -362,6 +362,17 @@ class ThreadBusyError(ConversationRefusedError):
         super().__init__("This conversation is still working on your last message.", status_code=409)
 
 
+class TooManyPlanningsError(ConversationRefusedError):
+    """The person has as many running workflow planners as they may have."""
+
+    code = "too_many_plannings"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The planner is already working on two of your workflows. Wait until one is done, or stop it.", status_code=409,
+        )
+
+
 class PlanNotWaitingError(ConversationRefusedError):
     """Another page has approved, answered or replaced this plan."""
 

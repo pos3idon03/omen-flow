@@ -88,6 +88,10 @@ vi.mock('../pages/AgentPlannerPage', () => ({
   default: () => <div>Agent Planner Page</div>,
 }));
 
+vi.mock('../pages/WorkflowPlannerPage', () => ({
+  default: () => <div>Workflow Planner Page</div>,
+}));
+
 vi.mock('../pages/SimulatorPage', () => ({
   default: () => <div>Simulator Page</div>,
 }));
@@ -141,6 +145,12 @@ describe('App routes', () => {
     window.history.pushState({}, '', '/workflows');
     render(<App />);
     expect(await screen.findByText('Dashboard Page')).toBeInTheDocument();
+  });
+
+  it('takes the planner for a page, not for a workflow with this id', async () => {
+    window.history.pushState({}, '', '/workflows/planner');
+    render(<App />);
+    expect(await screen.findByText('Workflow Planner Page')).toBeInTheDocument();
   });
 
   it('renders the workflow detail route', async () => {

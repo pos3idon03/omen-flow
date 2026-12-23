@@ -81,7 +81,7 @@ const PAGES: [string, () => ReactElement, string[], string[]][] = [
   ['agents', () => <AgentsPage />,
     ['Import', 'Create Agent', 'Duplicate agent', 'Delete agent'], ['Open agent']],
   ['workflows', () => <DashboardPage />,
-    ['Import', 'New Workflow', 'Rename workflow', 'PII Guardrails', 'Schedule', 'Delete workflow'], ['Open workflow']],
+    ['Import', 'Plan with AI', 'New Workflow', 'Rename workflow', 'PII Guardrails', 'Schedule', 'Delete workflow'], ['Open workflow']],
 ];
 
 describe.each(PAGES)('the %s page', (_name, page, changing, reading) => {

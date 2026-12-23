@@ -33,6 +33,7 @@ _KINDS = {
     "workflows liaison routing agent": "route",
     "Generate a concise chat title": "title",
     "You are the Deep Agent Orchestrator": "plan",
+    "You are the Workflow Planner of this app": "workflow_plan",
     "determine whether the agent is requesting": "clarify",
     "task-completion auditor": "task_judge",
     "impartial AI auditor": "llm_judge",

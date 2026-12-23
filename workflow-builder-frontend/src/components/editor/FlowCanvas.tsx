@@ -1,14 +1,12 @@
 import { useCallback, useMemo } from 'react';
 import {
   ReactFlow,
-  Background,
-  Controls,
   MiniMap,
-  BackgroundVariant,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useCanBuild } from '../../hooks/useRole';
 import { useFlowStore } from '../../stores/flowStore';
+import CanvasTools from './CanvasTools';
 import { nodeTypes } from './CustomNodes';
 import { drawArrows } from '../../utils/flowHelpers';
 import { NODE_TYPE_COLORS } from '../../types/node';
@@ -70,17 +68,7 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
         proOptions={{ hideAttribution: true }}
         className="bg-canvas"
       >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={20}
-          size={1}
-          color="rgb(var(--line-strong) / 0.5)"
-        />
-        <Controls
-          className="!bg-surface !border-line !rounded-lg !shadow-float
-            [&>button]:!bg-surface [&>button]:!border-line
-            [&>button]:!text-ink-muted [&>button:hover]:!bg-surface-sunken"
-        />
+        <CanvasTools />
         <MiniMap
           nodeColor={(n) => NODE_TYPE_COLORS[n.type as NodeType]}
           maskColor="rgb(var(--surface-sunken) / 0.8)"

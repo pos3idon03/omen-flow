@@ -21,6 +21,8 @@ DROP TABLE IF EXISTS public.workflow_golden_scenarios CASCADE;
 DROP TABLE IF EXISTS public.evaluations CASCADE;
 DROP TABLE IF EXISTS public.run_origins CASCADE;
 DROP TABLE IF EXISTS public.pending_route_selections CASCADE;
+DROP TABLE IF EXISTS public.workflow_planner_messages CASCADE;
+DROP TABLE IF EXISTS public.workflow_planner_conversations CASCADE;
 DROP TABLE IF EXISTS public.agent_planner_messages CASCADE;
 DROP TABLE IF EXISTS public.agent_planner_conversations CASCADE;
 DROP TABLE IF EXISTS public.agent_chat_history CASCADE;

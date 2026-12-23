@@ -12,27 +12,10 @@ from app.features.tools.loaders import mcp
 from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.workflow import workflow_compiler, workflow_manager
 from app.graph.nodes.router_node import _fits
-from app.models.enums import ApprovalMode, Capability, ExecutionMode, RouterType
+from tests.features.workflow.node_settings import assert_only_settings_that_exist
 
 DEMOS = Path(__file__).parents[4] / "docs/demo"
 NAMES = sorted(file.parent.name for file in DEMOS.glob("*/*.json"))
-CHOICES = {  # what these settings of a step can be
-    "capability": {c.value for c in Capability},
-    "execution_mode": {m.value for m in ExecutionMode},
-    "approval_mode": {m.value for m in ApprovalMode},
-    "router_type": {RouterType.RULE.value, RouterType.DECISION.value},
-    "output_format": {"json", "markdown"},
-    "transform_type": {"code"},
-}
-SETTINGS = {  # all that the demos use: a misspelled one does nothing, and nobody notices
-    "trigger": {"trigger_service"},
-    "start": set(),
-    "end": set(),
-    "agent": {"skills", "pdf_ocr_mode", "capability", "execution_mode", "output_format", "prompt", "rag_enabled", "rag_store_id"},
-    "transformer": {"transform_type", "description_of_step", "code", "sample_input", "approved_code_hash"},
-    "router": {"router_type", "conditions", "otherwise_route", "decision_instructions", "low_confidence_route"},
-    "human": {"approval_mode", "notification_channel"},
-}
 
 
 def workflow_of(name: str) -> dict:
@@ -57,11 +40,7 @@ def next_step(name: str, result: dict) -> str:
 
 @pytest.mark.parametrize("name", NAMES)
 def test_a_demo_has_only_settings_that_exist(name):
-    for node in workflow_of(name)["nodes"]:
-        config = node["config"]
-        assert config.keys() - {"position"} <= SETTINGS[node["node_type"]], node["name"]
-        for setting in config.keys() & CHOICES.keys():
-            assert config[setting] in CHOICES[setting], (node["name"], setting)
+    assert_only_settings_that_exist(workflow_of(name)["nodes"])
 
 
 @pytest.mark.parametrize("name", NAMES)

@@ -440,13 +440,18 @@ def problem_with_rule(rule: dict[str, Any]) -> str:
     return ""
 
 
+def value_at(field: str, data: Any) -> Any:
+    """What a rule reads in this data. None when it is not there. ``a.b`` is the field b of the one in a."""
+    for key in field.split("."):
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
 def _fits(condition: dict[str, str], text: str, data: Any) -> bool:
     """Whether the text, or the ``field`` of its JSON, is as the condition says. A value that is not there never is."""
     found = text
     if field := (condition.get("field") or "").strip():
-        found = data
-        for key in field.split("."):
-            found = found.get(key) if isinstance(found, dict) else None
+        found = value_at(field, data)
         if found is None:
             return False
     said, wanted = _as_text(found), _as_text(condition.get("value", ""))

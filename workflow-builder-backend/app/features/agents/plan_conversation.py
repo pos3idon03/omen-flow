@@ -14,8 +14,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.dal import agent_planner_dal, chat_dal
+from app.dal import chat_dal
 from app.dal import deep_agent_conversation_dal as dal
+from app.dal.agent_planner_dal import agent_planner, workflow_planner
 from app.dtos.deep_agent_orchestrator_dto import DeepAgentPlan
 from app.features.agents import agent_planner_turns, planning_runs, waiting_steps
 from app.features.agents.plan_attachments import ATTACHMENTS_NOTE
@@ -44,6 +45,8 @@ _NOTES = (RUN_NOTE, APPROVED_NOTE, DISMISSED_NOTE, ATTACHMENTS_NOTE)
 PLAN_ERROR, PLAN_STOPPED = "plan_error", "plan_stopped"
 
 ENDED_PREFIX = "plan_lost:"  # + a run: somebody records its end
+_PLANNINGS = (dal, agent_planner, workflow_planner)  # where the conversation of a planning can be
+
 IN_CHAT_PREFIX = "plan_in_chat:"  # + a planning: "<chat>|<message>" of ``in_chat``
 
 
@@ -322,7 +325,7 @@ async def _undo(
 async def made_in(run_id: str) -> str | None:
     """The conversation that has what this planning made, also when its events are long gone."""
     if conversation_id := await planning_runs.conversation_of(run_id):
-        for table in (dal, agent_planner_dal):  # the conversation is in one of them
+        for table in _PLANNINGS:  # the conversation is in one of them
             row = await table.get_message(planning_runs.result_id(conversation_id, run_id), conversation_id)
             if row and _kind(row) not in (PLAN_STOPPED, agent_planner_turns.STOPPED):
                 return conversation_id
@@ -332,8 +335,8 @@ async def made_in(run_id: str) -> str | None:
 async def take_back(run_id: str) -> None:
     """Let the conversation be as before this run, which was withdrawn and never begins: it can be asked for again.
 
-    For a planning, an approval, an answer, and a request to the agent planner. Any other run is left alone. The end is
-    told first, so that its job says nothing more (``deep_agent_orchestrator.is_withdrawn``). Safe to repeat after it
+    For a planning, an approval, an answer, and a request to the agent planner or the workflow planner. Any other run is
+    left alone. The end is told first, so that its job says nothing more (``deep_agent_orchestrator.is_withdrawn``). Safe to repeat after it
     raised: until it is done, the conversation refuses to be asked again.
     """
     for is_last in (False, True):  # a connection that was idle for long fails once
@@ -346,7 +349,7 @@ async def take_back(run_id: str) -> None:
                 await waiting_steps.give_pause_back(
                     run_id, _as_sent(plan), conversation_id, await run_owner(run_id), meta(plan).get("origin"),
                 )
-            for table in (dal, agent_planner_dal):  # the conversation is in one of them
+            for table in _PLANNINGS:  # the conversation is in one of them
                 await planning_runs.take_back(table, conversation_id, run_id)
             chat_id, _, message_id = (await redis_manager.redis.get(f"{IN_CHAT_PREFIX}{run_id}") or "").partition("|")
             if chat_id:

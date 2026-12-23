@@ -41,7 +41,7 @@ async def seed_builtin_tools() -> None:
         await _seed_single_tool(tool_def)
 
 
-_NON_DB_KEYS = frozenset({"summary", "reference", "recipes"})
+_NON_DB_KEYS = frozenset({"summary", "reference", "recipes", "makes_files"})
 
 
 async def _seed_single_tool(tool_def: dict[str, Any]) -> None:

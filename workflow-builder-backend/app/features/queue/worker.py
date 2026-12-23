@@ -176,6 +176,7 @@ class _HideTriggerArguments(logging.Filter):
     _JOBS = (
         ":run_routed_trigger", ":run_scheduled_workflow", ":run_user_workflow", ":run_user_resume", ":run_chat_route",
         ":run_deep_agent_execute", ":run_deep_agent_resume", ":run_evaluation", ":run_deep_agent_plan", ":run_agent_planner",
+        ":run_workflow_planner",
         ":run_memory_extraction", ":run_playground_memory_extraction",
     )
 
@@ -1182,6 +1183,15 @@ async def run_agent_planner(
     )
 
 
+async def run_workflow_planner(ctx: dict, run_id: str, conversation_id: str) -> dict[str, Any]:
+    """Answer the newest message of a conversation with the workflow planner (``planner_to_stream``)."""
+    from app.features.workflow_planner import planner, turns
+
+    return await _make(
+        ctx, run_id, partial(planner.planner_to_stream, run_id, conversation_id), partial(turns.save_end, run_id, conversation_id),
+    )
+
+
 _WORKFLOW_TIMEOUT = int(os.environ.get("WORKFLOW_JOB_TIMEOUT", "14400"))  # 4 hours default
 # Our own limit for a run, just below arq's timeout for the job, so people are
 # told instead of the job being killed silently.
@@ -1238,6 +1248,7 @@ class WorkerSettings:
         run_tool_memory_consolidation,
         func(run_deep_agent_plan, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
         func(run_agent_planner, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
+        func(run_workflow_planner, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
         func(run_deep_agent_execute, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
         func(run_deep_agent_resume, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
     ]

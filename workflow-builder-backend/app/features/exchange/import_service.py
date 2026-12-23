@@ -56,8 +56,7 @@ def validate_bundle(raw: dict[str, Any]) -> None:
 
 async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     """Parse, remap, and persist all entities from a bundle."""
-    validate_bundle(raw)
-    await _check_configs(raw)
+    await check_bundle(raw)
 
     warnings: list[ImportWarning] = []
     created_workflows: list[ImportedEntityRef] = []
@@ -82,8 +81,9 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     )
 
 
-async def _check_configs(raw: dict[str, Any]) -> None:
+async def check_bundle(raw: dict[str, Any]) -> None:
     """Refuse the bundle before anything is created, so no half import is left behind."""
+    validate_bundle(raw)
     for wf in raw["workflows"]:
         _check_nodes(wf.get("nodes", []))
         for index, node in enumerate(wf.get("nodes", [])):

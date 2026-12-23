@@ -12,6 +12,7 @@ PLAYGROUND_PROJECT = "tools-playground"
 LLM_PING_PROJECT = "llm-ping"
 TESTING_PROJECT = "workflows-testing"
 AGENT_PLANNER_PROJECT = "agent-planner"
+WORKFLOW_PLANNER_PROJECT = "workflow-planner"
 MAIN_AGENTIC_INPUT_PROJECT = "main-agentic-input"
 SIMULATOR_PROJECT = "simulator"
 _WORKFLOW_PREFIX = "wf"
@@ -37,6 +38,10 @@ def get_testing_project_name() -> str:
 
 def get_agent_planner_project_name() -> str:
     return AGENT_PLANNER_PROJECT
+
+
+def get_workflow_planner_project_name() -> str:
+    return WORKFLOW_PLANNER_PROJECT
 
 
 def get_main_agentic_input_project_name() -> str:

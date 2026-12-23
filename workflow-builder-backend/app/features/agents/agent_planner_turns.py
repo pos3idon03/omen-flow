@@ -3,6 +3,8 @@
 ``metadata.type`` says what a message of the planner is: ``tool_selection`` (with all that its event had),
 ``result`` (with the analysis and the tools), ``error`` or ``stopped``. Older messages have none. ``run_id`` is
 the run that made it, and ``taken_by`` of a choice the run that writes the prompt with the chosen tools.
+
+The workflow planner keeps its conversations the same way, without a choice of tools: it gives its own ``dal``.
 """
 
 from collections.abc import AsyncIterator
@@ -10,7 +12,7 @@ from contextlib import asynccontextmanager
 from functools import partial
 from typing import Any
 
-from app.dal import agent_planner_dal as dal
+from app.dal.agent_planner_dal import PlannerDal, agent_planner
 from app.features.agents import planning_runs
 from app.features.agents.planning_runs import meta
 from app.utils.errors import ChoiceNotOpenError, ConversationNotFoundError, RequestBeingStartedError, ThreadBusyError
@@ -60,6 +62,7 @@ def open_selection(messages: list[dict[str, Any]], conversation_id: str) -> dict
 @asynccontextmanager
 async def asked(
     run_id: str, user_id: str, conversation_id: str | None, intent: str, chosen: list[str] | None,
+    *, dal: PlannerDal = agent_planner,
 ) -> AsyncIterator[str]:
     """Keep the request, or the ``chosen`` tools, and queue the run inside. Yields the id of the conversation.
 
@@ -95,13 +98,13 @@ async def asked(
     except RequestBeingStartedError:  # nobody knows whether it was queued. ``settled`` ends it if it was not
         raise
     except Exception:
-        await _undo(run_id, user_id, conversation_id, made, row, choice if chosen is not None else None)
+        await _undo(run_id, user_id, conversation_id, made, row, choice if chosen is not None else None, dal)
         raise
 
 
 async def _undo(
     run_id: str, user_id: str, conversation_id: str, made: dict[str, Any] | None, row: dict[str, Any] | None,
-    choice: dict[str, Any] | None,
+    choice: dict[str, Any] | None, dal: PlannerDal,
 ) -> None:
     """A failure is only logged: ``settled`` ends what is left then."""
     try:
@@ -117,7 +120,7 @@ async def _undo(
 
 async def request_of(run_id: str, conversation_id: str) -> dict[str, Any] | None:
     """What ``plan_agent`` needs for this run. None when its request was taken back or deleted."""
-    messages = await dal.list_messages(conversation_id)
+    messages = await agent_planner.list_messages(conversation_id)
     said = [m for m in messages if m["message_type"] != NO_ANSWER]
     request = _newest_request(messages)
     found = {
@@ -133,7 +136,9 @@ async def request_of(run_id: str, conversation_id: str) -> dict[str, Any] | None
     return None
 
 
-async def save_result(run_id: str, conversation_id: str, event: dict[str, Any]) -> bool:
+async def save_result(
+    run_id: str, conversation_id: str, event: dict[str, Any], *, dal: PlannerDal = agent_planner,
+) -> bool:
     """Save what an event says, if it is a result. False when the run has another one already."""
     save = partial(planning_runs.save_result, dal, conversation_id, run_id, role="assistant")
     kind = event.get("type")
@@ -159,13 +164,13 @@ async def save_result(run_id: str, conversation_id: str, event: dict[str, Any]) 
     return True
 
 
-async def settled(conversation_id: str) -> list[dict[str, Any]]:
+async def settled(conversation_id: str, *, dal: PlannerDal = agent_planner) -> list[dict[str, Any]]:
     """The messages, after a run that was lost has got its end. Never raises for that."""
     messages = await dal.list_messages(conversation_id)
     try:
         waits = _waits_for(messages, conversation_id)
         if waits and await planning_runs.end_lost(
-            dal, conversation_id, *waits, partial(save_result, waits[0], conversation_id),
+            dal, conversation_id, *waits, partial(save_result, waits[0], conversation_id, dal=dal),
         ):
             return await dal.list_messages(conversation_id)
     except Exception as exc:

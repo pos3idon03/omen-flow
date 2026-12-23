@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI
 from app.features.auth.dependencies import require_platform_user_dep
 from app.routes.owned import own_attachments
 from app.routes.health import router as health_router
+from app.routes.workflow_planner import router as workflow_planner_router
 from app.routes.workflows import router as workflow_router
 from app.routes.nodes import router as node_router
 from app.routes.edges import router as edge_router
@@ -56,6 +57,7 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(health_router, tags=["Health"])
     app.include_router(stored_files_router, tags=["Stored Files"])
     app.include_router(workflow_router, prefix="/workflows", tags=["Workflows"], dependencies=_p)
+    app.include_router(workflow_planner_router, prefix="/workflow-planner", tags=["Workflow Planner"], dependencies=_p)
     app.include_router(node_router, prefix="/workflows", tags=["Nodes"], dependencies=_p)
     app.include_router(edge_router, prefix="/workflows", tags=["Edges"], dependencies=_p)
     app.include_router(execution_router, tags=["Execution"], dependencies=_p)

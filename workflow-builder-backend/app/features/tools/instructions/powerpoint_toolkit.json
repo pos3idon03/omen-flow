@@ -1,6 +1,7 @@
 {
   "name": "powerpoint_toolkit",
   "source_tool": "powerpoint_toolkit",
+  "makes_files": true,
   "summary": "Design professional PowerPoint presentations (.pptx) from a plan of slides, and edit, style, and inspect existing ones.",
   "description": "Design professional PowerPoint presentations (.pptx) from a plan of slides, change them later, and edit, style, and inspect existing files. Supports slides with multiple layouts, text boxes, images, tables, charts, shapes, connectors, diagrams, speaker notes, backgrounds, professional themes, slide management, and detailed inspection reports.",
   "tool_type": "mcp",

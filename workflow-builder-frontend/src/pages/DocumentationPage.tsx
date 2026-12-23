@@ -138,6 +138,14 @@ export default function DocumentationPage() {
 
           {/* Section 2: Steps and arrows of a workflow */}
           <CollapsibleSection title="Steps and Arrows of a Workflow">
+            <h3 className="text-base font-semibold text-ink mb-2">Let the AI propose one</h3>
+            <p className="text-sm text-ink-muted mb-8">
+              You need not draw a workflow yourself. As a Builder, press <strong className="font-medium text-ink">Plan with AI</strong> on
+              the Workflows page and say what should happen. The planner asks what it needs to know, and shows the steps as
+              a diagram with a reason for each. Ask for changes until it fits, and approve it. Then create the workflow, or
+              download it as a file for the import. Nothing is created before you approve.
+            </p>
+
             <h3 className="text-base font-semibold text-ink mt-2 mb-3">
               Steps
             </h3>

@@ -16,6 +16,7 @@ from app.features.tools import tool_playground
 from app.features.workflow import agent_tester, chat_title_generator
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.node_factory import create_node_callable
+from app.features.workflow_planner import planner
 from app.graph.nodes.agent_node.llm_setup import build_llm
 from app.graph.state import WorkflowState
 from app.utils import model_calls
@@ -290,6 +291,21 @@ async def test_the_planner_of_a_plan_has_its_name(lines, monkeypatch):
     answers(monkeypatch, says('{"type": "plan", "steps": []}'))
     _ = [event async for event in deep_agent_orchestrator.make_plan("go", [], "u")]
     assert lines() == [("deep_agent_orchestrator", "deep_agent_planner", "deep-agent-plan-u", 1100)]
+
+
+async def test_the_workflow_planner_has_its_name(lines, monkeypatch):
+    async def model(priority):
+        return GPT
+
+    async def off():
+        return False
+
+    monkeypatch.setattr(planner, "get_system_llm_config", model)
+    monkeypatch.setattr(planner, "is_sandbox_running", off)
+    answers(monkeypatch, says("Which mailbox?"))
+    _ = [event async for event in planner.plan_workflow("Sort my mail", [], None)]
+    [(source, _, _, tokens)] = lines()
+    assert (activity_manager._OTHER_SOURCE_LABELS[source], tokens) == ("Workflow Planner", 1100)
 
 
 async def test_each_call_of_the_playground_counts(team, lines, monkeypatch):  # noqa: F811

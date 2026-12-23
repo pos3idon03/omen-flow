@@ -235,8 +235,22 @@ class AgentPlannerRequest(BaseModel):
     )
 
 
+class WorkflowPlannerRequest(BaseModel):
+    """Begin or go on with a conversation with the workflow planner."""
+
+    intent: str = Field(
+        ..., min_length=1, max_length=20_000, description="What the person wrote",
+        examples=["Turn a list of open invoices into reminders, and let Finance approve the final notices"],
+    )
+    conversation_id: Optional[str] = Field(None, description="The conversation that it belongs to. Without it one is made")
+    request_id: Optional[uuid.UUID] = Field(
+        None,
+        description="Made by the client for one press. A second request with it starts nothing and gets the first answer",
+    )
+
+
 class StartAgentPlannerResponse(BaseModel):
-    """A queued run of the agent planner. Its events come on ``/runs/{run_id}/events``."""
+    """A queued run of the agent planner or the workflow planner. Its events come on ``/runs/{run_id}/events``."""
 
     run_id: str = Field(..., description="The queued run")
     conversation_id: str = Field(..., description="The conversation that keeps it, also when the server has made it")
@@ -279,7 +293,7 @@ class PlannerMessageResponse(BaseModel):
     content: str = Field(..., description="Message body text")
     message_type: str = Field(
         default="message",
-        description="Message sub-type: 'message' or 'agent_config'",
+        description="Message sub-type: 'message', 'agent_config', 'error', or 'proposal' of the workflow planner",
     )
     metadata: Optional[dict[str, Any]] = Field(
         None,
@@ -288,21 +302,37 @@ class PlannerMessageResponse(BaseModel):
     created_at: Optional[datetime] = Field(None, description="Message timestamp (UTC)")
 
 
-class PlannerConversationResponse(BaseModel):
-    """Full planner conversation with its messages."""
+class _ConversationWithPlanner(BaseModel):
+    """What the conversations of both planners have. ``messages`` is empty in the list of conversations."""
 
     id: uuid.UUID = Field(..., description="Conversation identifier")
     user_id: Optional[str] = Field(None, description="Owner user ID")
     title: str = Field(..., description="Conversation display title")
     created_at: Optional[datetime] = Field(None, description="Creation timestamp (UTC)")
     running_run_id: Optional[str] = Field(None, description="The run that is queued or at work for it")
-    tool_selection: Optional[PlannerToolSelection] = Field(
-        None, description="The choice of tools, while it is open. Not in the list of conversations",
-    )
     messages: list[PlannerMessageResponse] = Field(
         default_factory=list,
         description="Messages in chronological order",
     )
+
+
+class WorkflowPlannerConversationResponse(_ConversationWithPlanner):
+    """Conversation with the workflow planner."""
+
+
+class PlannerConversationResponse(_ConversationWithPlanner):
+    """Full conversation with the agent planner."""
+
+    tool_selection: Optional[PlannerToolSelection] = Field(
+        None, description="The choice of tools, while it is open. Not in the list of conversations",
+    )
+
+
+class WorkflowPlannerConversationListResponse(BaseModel):
+    """Paginated list of conversations with the workflow planner."""
+
+    conversations: list[WorkflowPlannerConversationResponse] = Field(..., description="Conversation records")
+    total: int = Field(..., description="Number of conversations on this page")
 
 
 class PlannerConversationListResponse(BaseModel):

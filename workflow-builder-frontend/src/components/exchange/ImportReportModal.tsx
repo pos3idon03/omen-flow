@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
 import { CheckCircle, AlertTriangle } from 'lucide-react';
@@ -7,11 +8,14 @@ interface Props {
   open: boolean;
   onClose: () => void;
   report: ImportBundleResponse | null;
+  /** Offers to open the first workflow in the editor. */
+  canOpen?: boolean;
 }
 
-export default function ImportReportModal({ open, onClose, report }: Props) {
+export default function ImportReportModal({ open, onClose, report, canOpen }: Props) {
   if (!report) return null;
 
+  const toOpen = canOpen ? report.workflows[0] : undefined;
   const totalCreated = report.workflows.length + report.agents.length;
 
   return (
@@ -87,8 +91,9 @@ export default function ImportReportModal({ open, onClose, report }: Props) {
           </div>
         )}
 
-        <div className="flex justify-end pt-2">
-          <Button onClick={onClose}>Done</Button>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant={toOpen ? 'secondary' : 'primary'} onClick={onClose}>Done</Button>
+          {toOpen && <Link to={`/workflows/${toOpen.new_id}`} className="btn btn-primary btn-md">Open in the editor</Link>}
         </div>
       </div>
     </Modal>

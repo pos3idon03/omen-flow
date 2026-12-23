@@ -47,7 +47,7 @@ export function getAutoLayout(nodes: Node[], edges: Edge[]): Node[] {
   });
 }
 
-export function apiNodesToFlow(apiNodes: NodeResponse[]): Node[] {
+export function apiNodesToFlow(apiNodes: Omit<NodeResponse, 'workflow_id'>[]): Node[] {
   return apiNodes.map((n) => {
     const saved = getSavedPosition(n.config as Record<string, unknown>);
 
@@ -70,7 +70,7 @@ export function apiNodesToFlow(apiNodes: NodeResponse[]): Node[] {
   });
 }
 
-export function apiEdgesToFlow(apiEdges: EdgeResponse[]): Edge[] {
+export function apiEdgesToFlow(apiEdges: Omit<EdgeResponse, 'workflow_id'>[]): Edge[] {
   return apiEdges.map((e) => ({
     id: e.id,
     source: e.source_id,
@@ -103,14 +103,21 @@ export function valueProblem({ operator, value }: RuleCondition): string {
   return '';
 }
 
-/** When a Decision by rule takes the arrow to this step. */
-function ruleLabel(config: RouterConfig, targetId: string): string | undefined {
-  if (config.router_type === 'decision') return undefined;
+/** One rule in words. */
+export const conditionText = (c: RuleCondition) => `${c.field || 'text'} ${OPERATOR_SIGNS[c.operator]} ${c.value ?? ''}`;
+
+/** When a Decision by rule takes the arrow to this step. Empty for one by decision model. */
+export function ruleText(config: RouterConfig, targetId: string): string {
+  if (config.router_type === 'decision') return '';
   const reasons = rulesOf(config)
     .filter((c) => c.target === targetId)
-    .map((c) => `${c.field || 'text'} ${OPERATOR_SIGNS[c.operator]} ${c.value ?? ''}`);
+    .map(conditionText);
   if (config.otherwise_route === targetId) reasons.push('Otherwise');
-  const label = reasons.join(' or ');
+  return reasons.join(' or ');
+}
+
+function ruleLabel(config: RouterConfig, targetId: string): string | undefined {
+  const label = ruleText(config, targetId);
   return label.length > LABEL_LENGTH ? `${label.slice(0, LABEL_LENGTH - 1)}…` : label || undefined;
 }
 
