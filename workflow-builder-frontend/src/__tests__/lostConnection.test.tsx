@@ -841,6 +841,19 @@ describe('the planner of prompts', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
   });
 
+  it('shows the choice of tools that a run came to when its events are gone, and no word of a lost run', async () => {
+    await ask();
+    await happens({ type: 'phase_start', phase: 'analysis' });
+    await cut();
+    events.set('run-1', []);
+    saved.push(SAVED_CHOICE);
+    state = { tool_selection: CHOICE };
+    await back();
+    expect(screen.getByRole('checkbox', { name: /Word/ })).toBeChecked();
+    expect(screen.queryByText(/can no longer be followed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+  });
+
   it('never starts what was lost on its way, and has the text in the box', async () => {
     loses = 'request';
     await ask();

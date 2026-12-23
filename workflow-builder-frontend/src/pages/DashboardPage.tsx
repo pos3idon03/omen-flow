@@ -18,7 +18,7 @@ import Button from '../components/shared/Button';
 import SearchInput from '../components/shared/SearchInput';
 import RoutingLogsTable from '../components/dashboard/RoutingLogsTable';
 import { useExchange } from '../hooks/useExchange';
-import { Plus, Loader2, PenLine, ExternalLink, Trash2, Shield, Clock, Hash, Send, MessageSquare, Download, Upload } from 'lucide-react';
+import { Plus, Loader2, PenLine, ExternalLink, Trash2, Shield, Clock, Hash, Send, MessageSquare, Download, Upload, Sparkles } from 'lucide-react';
 import { askFirst } from '../components/shared/askFirst';
 
 const TRIGGER_SERVICE_META: Record<string, { icon: React.ReactNode; label: string }> = {
@@ -175,7 +175,7 @@ export default function DashboardPage() {
   return (
     <>
       <TopBar title="Workflows">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {selectedIds.size > 0 && (
             <Button variant="secondary" onClick={handleExportSelected} disabled={exporting}>
               {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
@@ -186,6 +186,9 @@ export default function DashboardPage() {
             <>
               <Button variant="secondary" onClick={openFilePicker}>
                 <Upload size={14} /> Import
+              </Button>
+              <Button variant="secondary" onClick={() => navigate('/workflows/planner')}>
+                <Sparkles size={14} /> Plan with AI
               </Button>
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus size={16} /> New Workflow
