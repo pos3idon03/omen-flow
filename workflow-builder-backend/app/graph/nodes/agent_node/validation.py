@@ -10,7 +10,7 @@ from app.features.observability import activity_manager
 from app.features.workflow.agent_text import answer_in, best_answer, is_failed_text, is_incomplete, mark_parts, plain
 from app.features.workflow.live_status import tell
 from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
-from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
+from app.utils.image_upload import MARKDOWN_IMAGE_RE, is_paid_already
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat import without_thinking_marks
 from app.utils.logger import get_logger
@@ -65,12 +65,12 @@ def _is_image_generation_output(text: str) -> bool:
     present — short text without any image links (e.g. a placeholder like
     ``[Image URL]``) is NOT treated as successful image output.
 
-    An image that was generated but not stored counts too: another try would
-    pay for it again.
+    One that is paid, or may be, although nobody can see it counts too: another
+    try would pay for it again.
     """
     if not text:
         return False
-    if NOT_STORED in text:
+    if is_paid_already(text):
         return True
     if not MARKDOWN_IMAGE_RE.search(text):
         return False

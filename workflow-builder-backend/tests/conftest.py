@@ -57,7 +57,7 @@ def no_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         openrouter_prices, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(refuse)),
     )
-    monkeypatch.setattr(openrouter_prices, "_cache", openrouter_prices._Cache())
+    monkeypatch.setattr(openrouter_prices, "_kept", {})
 
 
 @pytest.fixture

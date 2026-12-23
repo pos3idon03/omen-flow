@@ -246,6 +246,8 @@ async def _ask(
     """
     from app.utils import config
 
+    if getattr(llm, "only_draws", False) is True:  # asked once: an image is paid each time, and comes in one piece
+        return adapter.normalize_reply(await llm.ainvoke(messages))
     idle = config.get_llm_idle_seconds()
     most_empty = _NO_TEXT_MAX_ATTEMPTS if text_only else _EMPTY_MAX_ATTEMPTS
     empty_replies = transient_failures = broken_calls = 0

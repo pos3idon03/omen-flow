@@ -3,7 +3,8 @@ import { useCanBuild } from '../../hooks/useRole';
 import Button from '../shared/Button';
 import BrandIcon from '../shared/BrandIcon';
 import SortableHeader from '../shared/SortableHeader';
-import type { LLMVendorResponse } from '../../types/llmVendors';
+import { MODALITY_OPTIONS, type LLMVendorResponse } from '../../types/llmVendors';
+import { usd } from '../../utils/mediaModels';
 import type { SortDirection } from '../../hooks/useTableSort';
 
 interface LLMVendorsTableProps {
@@ -35,6 +36,7 @@ export default function LLMVendorsTable({
           <tr className="border-b border-line text-ink-subtle text-xs">
             <SortableHeader label="Vendor" sortKey="vendor_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Model" sortKey="model_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+            <SortableHeader label="Modality" sortKey="modality" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Input Cost / 1M Tokens" sortKey="input_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Output Cost / 1M Tokens" sortKey="output_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Cached Input Cost / 1M Tokens" sortKey="cached_input_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
@@ -54,6 +56,16 @@ export default function LLMVendorsTable({
                 </span>
               </td>
               <td className="py-3 px-4 text-ink-muted">{vendor.model_name}</td>
+              <td className="py-3 px-4 text-ink-muted">
+                {MODALITY_OPTIONS.find((o) => o.value === vendor.modality)?.label}
+              </td>
+              {vendor.modality === 'image' || vendor.modality === 'video' ? (
+                <td colSpan={3} className="py-3 px-4 text-ink-muted">
+                  {vendor.price_per_unit == null
+                    ? vendor.free_test ? 'Set by provider' : 'Not known'
+                    : `${usd(vendor.price_per_unit)} / ${vendor.modality === 'image' ? 'image' : 'second'}`}
+                </td>
+              ) : <>
               <td className="py-3 px-4 text-ink-muted">{formatCost(vendor.input_cost_per_million_tokens)}</td>
               <td className="py-3 px-4 text-ink-muted">{formatCost(vendor.output_cost_per_million_tokens)}</td>
               <td className="py-3 px-4 text-ink-muted">
@@ -61,6 +73,7 @@ export default function LLMVendorsTable({
                   ? 'Same as input'
                   : formatCost(vendor.cached_input_cost_per_million_tokens)}
               </td>
+              </>}
               {canBuild && (
                 <td className="py-3 px-4">
                   <div className="flex gap-2">

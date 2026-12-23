@@ -15,9 +15,8 @@ import { useToolStore } from '../stores/toolStore';
 import { uploadAttachment } from '../api/execution';
 import { ACCEPTED_DOCUMENTS, fileTypeLabel } from '../utils/attachments';
 import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS } from '../types/tool';
+import { isChatType } from '../types/llm';
 import type { PromptResponse } from '../types/prompt';
-
-const NON_CHAT_TYPES = new Set(['embedding', 'image_generation', 'ocr', 'decision']);
 
 function constructPromptText(p: PromptResponse): string {
   const parts: string[] = [];
@@ -146,7 +145,7 @@ function CompareColumn({ slotIndex }: { slotIndex: number }) {
     }
   }, [slot.messages]);
 
-  const chatConfigs = configs.filter((c) => !NON_CHAT_TYPES.has(c.type));
+  const chatConfigs = configs.filter((c) => isChatType(c.type));
 
   const options = [
     { value: '', label: 'Select a model…' },

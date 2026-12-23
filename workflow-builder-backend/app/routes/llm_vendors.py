@@ -6,12 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.dtos.llm_vendor_dto import (
     CreateLLMVendorRequest,
+    LLMVendorModelInfoResponse,
     LLMVendorPriceResponse,
     LLMVendorResponse,
+    Modality,
     UpdateLLMVendorRequest,
 )
 from app.features.auth.dependencies import require_builder_dep
-from app.features.llm_vendor import pricing_manager, vendor_manager
+from app.features.llm_vendor import model_info, pricing_manager, vendor_manager
 from app.utils.errors import WorkflowBuilderError
 
 router = APIRouter()
@@ -43,6 +45,17 @@ async def get_model_price(
     """Return the known price of a model, to fill in the form, or a very similar name that has one."""
     try:
         return await pricing_manager.get_model_price(vendor_name, model_name)
+    except WorkflowBuilderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.get("/vendors/model-info", response_model=LLMVendorModelInfoResponse, dependencies=_BUILDER)
+async def get_model_info(
+    vendor_name: Annotated[str, Query(max_length=100)], modality: Modality, model_name: Annotated[str, Query(max_length=500)],
+):
+    """Return what the provider says about a model, to fill in the form: what it makes, its options and its prices."""
+    try:
+        return await model_info.get_model_info(vendor_name, modality, model_name)
     except WorkflowBuilderError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 

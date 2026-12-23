@@ -5,11 +5,14 @@ import Input from '../shared/Input';
 import Select from '../shared/Select';
 import Button from '../shared/Button';
 import SaveError from '../shared/SaveError';
-import { useLLMVendorPrice } from '../../hooks/useLLMVendorPrice';
-import type {
-  CreateLLMVendorRequest,
-  LLMVendorPrice,
-  LLMVendorResponse,
+import ProviderOffer from './ProviderOffer';
+import { useModelInfo } from '../../hooks/useModelInfo';
+import {
+  MODALITY_OPTIONS,
+  type CreateLLMVendorRequest,
+  type LLMVendorResponse,
+  type Modality,
+  type ModelInfo,
 } from '../../types/llmVendors';
 import { getLiteLLMProviderOptions } from '../../types/litellmProviders';
 
@@ -24,34 +27,50 @@ interface LLMVendorModalProps {
 
 /** A cost is null until the person touches it: the list price then stands in for it. '' is one the person cleared. */
 interface VendorForm {
+  modality: Modality;
   vendor_name: string;
   model_name: string;
   input_cost_per_million_tokens: number | '' | null;
   output_cost_per_million_tokens: number | '' | null;
   cached_input_cost_per_million_tokens: number | '' | null;
+  price_per_unit: number | '';
 }
 
 const EMPTY_FORM: VendorForm = {
+  modality: 'chat',
   vendor_name: '',
   model_name: '',
   input_cost_per_million_tokens: null,
   output_cost_per_million_tokens: null,
   cached_input_cost_per_million_tokens: null,
+  price_per_unit: '',
+};
+
+/** Its System One API answers decisions. It cannot chat. */
+const TYPESAFE = 'typesafe';
+
+/** A provider may list a model for one of these as another one of them, such as an OCR model as a chat model. */
+const ANSWERS_IN_TEXT = new Set<Modality>(['chat', 'audio', 'ocr', 'decision']);
+
+const labelOf = (modality: Modality) => MODALITY_OPTIONS.find((o) => o.value === modality)!.label;
+
+/** "a video model", "an OCR model" */
+const kindOf = (modality: Modality) => {
+  const name = modality === 'ocr' ? 'OCR' : modality;
+  return `${/^[aeio]/i.test(name) ? 'an' : 'a'} ${name} model`;
 };
 
 /** An empty field is not a cost of 0: Number('') is. */
 const typedCost = (value: string) => (value === '' ? '' : Number(value));
 
-function priceHint(price: LLMVendorPrice | null, differs: boolean): string {
-  if (price === null) return 'The price could not be looked up.';
-  const {
-    input_cost_per_million_tokens: input,
-    output_cost_per_million_tokens: output,
-    cached_input_cost_per_million_tokens: cached,
-  } = price;
-  if (input === null && output === null) {
-    return `No known price for this model.${price.suggested_model ? ` Did you mean ${price.suggested_model}?` : ''}`;
-  }
+const didYouMean = (info: ModelInfo) => (info.suggested_model ? ` Did you mean ${info.suggested_model}?` : '');
+
+function priceHint(info: ModelInfo | null, differs: boolean, inputOnly: boolean): string {
+  if (info === null) return 'The price could not be looked up.';
+  const input = info.input_cost_per_million_tokens;
+  const output = inputOnly ? null : info.output_cost_per_million_tokens;
+  const cached = inputOnly ? null : info.cached_input_cost_per_million_tokens;
+  if (input === null && output === null) return `No known price for this model.${didYouMean(info)}`;
 
   const listed = [
     input !== null && `$${input} input`,
@@ -61,8 +80,19 @@ function priceHint(price: LLMVendorPrice | null, differs: boolean): string {
   const found = differs
     ? `The list price is ${listed} per 1M tokens.`
     : 'List price, in USD. You can change it.';
-  if (input !== null && output !== null) return found;
+  if (input !== null && (output !== null || inputOnly)) return found;
   return `${found} No ${input === null ? 'input' : 'output'} price is known.`;
+}
+
+/** The same for a model that is paid per image or per second. */
+function offerHint(info: ModelInfo | null, isOpenRouter: boolean, hasTypedPrice: boolean): string {
+  if (info === null) return 'The model could not be looked up. You can still save it.';
+  if (info.found === false) return `The vendor does not list this model.${didYouMean(info)}`;
+  if (info.has_list === false) {
+    return hasTypedPrice ? 'The vendor publishes no price.' : 'The vendor publishes no price. Without a price, its cost is recorded as $0.';
+  }
+  const charge = isOpenRouter ? 'What OpenRouter charges is what gets recorded.' : '';
+  return info.prices.length > 0 ? charge : `No price is known for this model. ${charge}`.trim();
 }
 
 export default function LLMVendorModal({
@@ -83,29 +113,44 @@ export default function LLMVendorModal({
   const modelName = form.model_name.trim();
   const isOpenRouter = vendorName === 'openrouter';
   const hasModel = !!vendorName && !!modelName;
-  const price = useLLMVendorPrice(open, vendorName, modelName);
-  const listedInput = price?.input_cost_per_million_tokens ?? null;
-  const listedOutput = price?.output_cost_per_million_tokens ?? null;
-  const listedCached = price?.cached_input_cost_per_million_tokens ?? null;
+  const { modality } = form;
+  const media = modality === 'image' || modality === 'video' ? modality : null;
+  const inputOnly = modality === 'embedding';
+  const { info } = useModelInfo(open, vendorName, modality, modelName);
+  const listedInput = info?.input_cost_per_million_tokens ?? null;
+  const listedOutput = inputOnly ? null : info?.output_cost_per_million_tokens ?? null;
+  const listedCached = inputOnly ? null : info?.cached_input_cost_per_million_tokens ?? null;
   const inputCost = form.input_cost_per_million_tokens ?? listedInput ?? '';
-  const outputCost = form.output_cost_per_million_tokens ?? listedOutput ?? '';
-  const cachedCost = form.cached_input_cost_per_million_tokens ?? listedCached ?? '';
-  const differs = (listedInput !== null && listedInput !== inputCost)
+  const outputCost = inputOnly ? 0 : form.output_cost_per_million_tokens ?? listedOutput ?? '';
+  const cachedCost = inputOnly ? '' : form.cached_input_cost_per_million_tokens ?? listedCached ?? '';
+  const differs = !media && ((listedInput !== null && listedInput !== inputCost)
     || (listedOutput !== null && listedOutput !== outputCost)
-    || (listedCached !== null && listedCached !== cachedCost);
-  const suggestedModel = price?.suggested_model;
-  const costMissing = inputCost === '' || outputCost === '';
-  const asksForCost = hasModel && price !== undefined && costMissing;
+    || (listedCached !== null && listedCached !== cachedCost));
+  const suggestedModel = info?.suggested_model;
+  const costMissing = !media && (inputCost === '' || outputCost === '');
+  const asksForCost = hasModel && info !== undefined && costMissing;
+  const actual = info?.actual_modality;
+  const otherModality = actual && actual !== modality ? actual : null;
+  const wrongModality = !!otherModality && !(ANSWERS_IN_TEXT.has(otherModality) && ANSWERS_IN_TEXT.has(modality));
+  const asksForPrice = !!media && hasModel && info !== undefined && !info?.prices.length && !wrongModality;
+  const unit = media === 'video' ? 'second' : 'image';
 
-  let hint = 'Choose a vendor and a model to look up the price, in USD.';
-  if (hasModel && price === undefined) {
-    hint = `Looking up the price...${costMissing ? ' You can also enter it yourself.' : ''}`;
-  } else if (hasModel && price !== undefined) {
-    hint = priceHint(price, differs);
+  let hint = `Choose a vendor and a model to look up the ${media ? 'model' : 'price, in USD'}.`;
+  if (hasModel && info === undefined) {
+    hint = media
+      ? 'Looking up the model...'
+      : `Looking up the price...${costMissing ? ' You can also enter it yourself.' : ''}`;
+  } else if (hasModel && info !== undefined) {
+    hint = media ? offerHint(info, isOpenRouter, form.price_per_unit !== '') : priceHint(info, differs, inputOnly);
   }
   if (asksForCost) {
-    const missing = inputCost !== '' ? 'the output cost' : outputCost !== '' ? 'the input cost' : 'both costs';
+    const missing = inputCost !== '' ? 'the output cost'
+      : outputCost !== '' ? 'the input cost' : 'both costs';
     hint += ` ${suggestedModel ? 'If not, enter' : 'Enter'} ${missing} to save, or 0 if it is free.`;
+  }
+  if (otherModality) {
+    const what = `This is ${kindOf(otherModality)}.`;
+    hint = wrongModality ? `${what} It cannot be saved as ${kindOf(modality)}.` : `${what} ${hint}`;
   }
 
   useEffect(() => {
@@ -115,11 +160,13 @@ export default function LLMVendorModal({
 
     if (vendor) {
       setForm({
+        modality: vendor.modality,
         vendor_name: vendor.vendor_name,
         model_name: vendor.model_name,
         input_cost_per_million_tokens: vendor.input_cost_per_million_tokens,
         output_cost_per_million_tokens: vendor.output_cost_per_million_tokens,
         cached_input_cost_per_million_tokens: vendor.cached_input_cost_per_million_tokens ?? '',
+        price_per_unit: vendor.price_per_unit ?? '',
       });
       return;
     }
@@ -128,7 +175,7 @@ export default function LLMVendorModal({
   }, [open, vendor]);
 
   // A cost that was cleared in a new entry may be filled again once it is about another model.
-  const changeModel = (change: Partial<Pick<VendorForm, 'vendor_name' | 'model_name'>>) => {
+  const changeModel = (change: Partial<Pick<VendorForm, 'vendor_name' | 'model_name' | 'modality'>>) => {
     const refillable = (cost: number | '' | null) => (cost === '' && !vendor ? null : cost);
     setForm((current) => ({
       ...current,
@@ -140,10 +187,15 @@ export default function LLMVendorModal({
   };
 
   const handleSubmit = async () => {
+    const model = { vendor_name: vendorName, model_name: modelName, modality };
+    if (media) {
+      const typedPrice = form.price_per_unit === '' ? null : form.price_per_unit;
+      await onSave({ ...model, price_per_unit: info?.prices.length ? null : typedPrice });
+      return;
+    }
     if (inputCost === '' || outputCost === '') return;
     await onSave({
-      vendor_name: vendorName,
-      model_name: modelName,
+      ...model,
       input_cost_per_million_tokens: inputCost,
       output_cost_per_million_tokens: outputCost,
       cached_input_cost_per_million_tokens: cachedCost === '' ? null : cachedCost,
@@ -162,8 +214,8 @@ export default function LLMVendorModal({
     hintRef.current?.focus();
   };
 
-  const takeSuggestedModel = (name: string) => {
-    changeModel({ model_name: name });
+  const takeSuggestion = (change: Parameters<typeof changeModel>[0]) => {
+    changeModel(change);
     hintRef.current?.focus();
   };
 
@@ -173,19 +225,30 @@ export default function LLMVendorModal({
       onClose={onClose}
       title={vendor ? 'Edit LLM Vendor' : 'Create LLM Vendor'}
       hasUnsavedInput={
-        form.vendor_name !== (vendor?.vendor_name ?? '') || form.model_name !== (vendor?.model_name ?? '')
-        || inputCost !== (vendor?.input_cost_per_million_tokens ?? '')
+        modality !== (vendor?.modality ?? 'chat') || form.price_per_unit !== (vendor?.price_per_unit ?? '')
+        || form.vendor_name !== (vendor?.vendor_name ?? '') || form.model_name !== (vendor?.model_name ?? '')
+        || (!media && (inputCost !== (vendor?.input_cost_per_million_tokens ?? '')
         || outputCost !== (vendor?.output_cost_per_million_tokens ?? '')
-        || cachedCost !== (vendor?.cached_input_cost_per_million_tokens ?? '')
+        || cachedCost !== (vendor?.cached_input_cost_per_million_tokens ?? '')))
       }
     >
       <div className="space-y-4">
+        <Select
+          label="Modality"
+          tooltip="What the model makes. It decides how the model is paid and what it can be used for."
+          value={modality}
+          onChange={(e) => changeModel({ modality: e.target.value as Modality })}
+          options={MODALITY_OPTIONS}
+        />
         <Select
           label="Vendor"
           tooltip="LiteLLM provider. Requests are sent as <vendor>/<model>."
           value={form.vendor_name}
           aria-describedby={isOpenRouter ? privacyId : undefined}
-          onChange={(e) => changeModel({ vendor_name: e.target.value })}
+          onChange={(e) => changeModel({
+            vendor_name: e.target.value,
+            ...(e.target.value === TYPESAFE && { modality: 'decision' }),
+          })}
           options={[
             { value: '', label: '-- Select provider --' },
             ...getLiteLLMProviderOptions(vendor?.vendor_name),
@@ -215,7 +278,19 @@ export default function LLMVendorModal({
           value={form.model_name}
           onChange={(e) => changeModel({ model_name: e.target.value.toLowerCase() })}
         />
-        <div className="grid grid-cols-2 gap-3">
+        {media && info && !wrongModality && <ProviderOffer info={info} />}
+        {asksForPrice && (
+          <Input
+            label={`Price per ${unit} (optional)`}
+            tooltip={`In USD. Used to show what ${media === 'video' ? 'a video' : 'an image'} costs, because the vendor gives no price.`}
+            type="number"
+            min="0"
+            step="0.000001"
+            value={form.price_per_unit}
+            onChange={(e) => setForm((current) => ({ ...current, price_per_unit: typedCost(e.target.value) }))}
+          />
+        )}
+        {!media && !wrongModality && <div className="grid grid-cols-2 gap-3">
           <Input
             label="Input Cost / 1M Tokens"
             type="number"
@@ -228,7 +303,7 @@ export default function LLMVendorModal({
               input_cost_per_million_tokens: typedCost(e.target.value),
             }))}
           />
-          <Input
+          {!inputOnly && <><Input
             label="Output Cost / 1M Tokens"
             type="number"
             min="0"
@@ -254,21 +329,32 @@ export default function LLMVendorModal({
           />
           <p id={cachedHintId} className="self-end pb-2 text-xs text-ink-muted">
             Optional. If empty, the normal input price is used.
-          </p>
-        </div>
+          </p></>}
+        </div>}
         <div className="flex items-center justify-between gap-3">
           <p
             ref={hintRef}
             id={hintId}
             role="status"
             tabIndex={-1}
-            className={`min-w-0 break-words text-xs ${asksForCost ? 'text-warning' : 'text-ink-muted'}`}
+            className={`min-w-0 break-words text-xs ${asksForCost || wrongModality ? 'text-warning' : 'text-ink-muted'}`}
           >
             {hint}
           </p>
-          {differs && (
+          {differs && !wrongModality && (
             <Button type="button" size="sm" variant="secondary" onClick={takeListedPrice} aria-label="Use the list price">
               Use
+            </Button>
+          )}
+          {otherModality && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="shrink-0"
+              onClick={() => takeSuggestion({ modality: otherModality })}
+            >
+              Switch to {labelOf(otherModality)}
             </Button>
           )}
           {suggestedModel && (
@@ -277,7 +363,7 @@ export default function LLMVendorModal({
               size="sm"
               variant="secondary"
               className="shrink-0"
-              onClick={() => takeSuggestedModel(suggestedModel)}
+              onClick={() => takeSuggestion({ model_name: suggestedModel })}
               aria-label={`Use name ${suggestedModel}`}
             >
               Use name
@@ -289,7 +375,7 @@ export default function LLMVendorModal({
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button
             onClick={handleSubmit}
-            disabled={!hasModel || costMissing || saving}
+            disabled={!hasModel || costMissing || wrongModality || (!!media && info === undefined) || saving}
           >
             {saving ? 'Saving...' : vendor ? 'Update' : 'Create'}
           </Button>

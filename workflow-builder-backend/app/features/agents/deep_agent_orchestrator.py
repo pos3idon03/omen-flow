@@ -55,7 +55,7 @@ from app.features.templates.template_manager import begin_with_templates
 from app.features.agents.plan_attachments import add_attachments, attachments_of, with_fresh_links
 from app.features.guardrails.pii_guardrails import strictest_guard, text_to_search_with
 from app.features.tools.web_tools import SAID_BEFORE as _SAID_BEFORE, framed
-from app.features.workflow.agent_text import IF_NOT_GIVEN, NO_ANSWER, NO_ORDERS, is_no_answer, quoted
+from app.features.workflow.agent_text import ASKED_NOW, IF_NOT_GIVEN, NO_ANSWER, NO_ORDERS, is_no_answer, quoted
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
@@ -1033,7 +1033,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     message = step.get("expected_input", "") or description
     place = _place_in_plan(run.plan["steps"], step)
     if told := run.context + place:
-        message = f"{told}\nCurrent task: {message}"  # the last, as an agent with knowledge searches with both ends
+        message = f"{told}{ASKED_NOW}{message}"  # the last, as an agent with knowledge searches with both ends
 
     step_text_parts: list[str] = []
     thinking_parts: list[str] = []

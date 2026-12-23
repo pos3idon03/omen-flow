@@ -74,9 +74,10 @@ async def calculate_usage_cost(
     completion_tokens: int = 0,
     cached_prompt_tokens: int = 0,
     charge: Charge | None = None,
+    images: int = 0,
 ) -> dict[str, float | str]:
     """What a call has cost in USD: the ``charge``, or else by its price. ``cached_prompt_tokens`` are a part of
-    ``prompt_tokens``."""
+    ``prompt_tokens``. ``images`` is how many it has made, for a model with a price per image."""
     resolved_vendor_name = vendor_name.strip().lower()
     resolved_model_name = model_name.strip().lower()
 
@@ -94,6 +95,9 @@ async def calculate_usage_cost(
         total_cost = round(total, 6)
         prompt_tokens_cost = round(total * (await _input_share(*usage) if share is None else share), 6)
         completion_tokens_cost = round(total_cost - prompt_tokens_cost, 6)
+    elif (per_image := await price_per_image(resolved_vendor_name, resolved_model_name) if images else None) is not None:
+        prompt_tokens_cost, total_cost = 0.0, round(images * per_image, 6)
+        completion_tokens_cost = total_cost
     else:
         prompt_tokens_cost, completion_tokens_cost = (round(cost, 6) for cost in await _cost_by_price(*usage))
         total_cost = round(prompt_tokens_cost + completion_tokens_cost, 6)
@@ -117,6 +121,19 @@ async def _input_share(vendor: str, model: str, prompt_tokens: int, completion_t
     return given / (given + output) if given + output else 0.0
 
 
+async def entry_of(vendor: str, model: str) -> dict[str, Any] | None:
+    """The entry of this model in the LLM vendors. Some are saved as "openai/gpt-4o"."""
+    by_name = llm_vendor_dal.get_llm_vendor_by_name
+    return await by_name(vendor, model) or await by_name(vendor, f"{vendor}/{model}")
+
+
+async def price_per_image(vendor: str, model: str) -> float | None:
+    """The price that was entered for this image model. 0 is free, None is not known."""
+    entry = await entry_of(vendor, model) or {}
+    price = entry.get("price_per_unit") if entry.get("modality") == "image" else None
+    return None if price is None else float(price)
+
+
 async def _cost_by_price(
     resolved_vendor_name: str, resolved_model_name: str, prompt_tokens: int, completion_tokens: int, cached_prompt_tokens: int,
 ) -> tuple[float, float]:
@@ -132,13 +149,7 @@ async def _cost_by_price(
         )
         return 0.0, 0.0
 
-    pricing_row = await llm_vendor_dal.get_llm_vendor_by_name(
-        resolved_vendor_name,
-        resolved_model_name,
-    ) or await llm_vendor_dal.get_llm_vendor_by_name(  # some are saved as "openai/gpt-4o"
-        resolved_vendor_name,
-        f"{resolved_vendor_name}/{resolved_model_name}",
-    )
+    pricing_row = await entry_of(resolved_vendor_name, resolved_model_name)
 
     if pricing_row:
         input_rate = float(pricing_row.get("input_cost_per_million_tokens") or 0.0)

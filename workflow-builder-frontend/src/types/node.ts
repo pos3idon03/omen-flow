@@ -1,3 +1,5 @@
+import type { MediaOptions } from './llmVendors';
+
 export type NodeType =
   | 'agent'
   | 'router'
@@ -75,6 +77,8 @@ export interface InlineLLMConfig {
   temperature: number;
   base_url?: string;
   config_id?: string;
+  /** Only for an image or video model. */
+  media_options?: MediaOptions;
 }
 
 export interface ToolInstanceConfig {

@@ -128,6 +128,12 @@ class LLMConfigResponse(BaseModel):
     notes: Optional[str] = Field(None, description="Free-text admin notes")
 
 
+class SampleImageResponse(BaseModel):
+    image: str = Field(..., description="The image as a data URL. It is not stored.")
+    cost_usd: float | None = Field(default=None, description="What it has cost. Null when that is not known.")
+    latency_ms: float
+
+
 class TestLLMConnectionResponse(BaseModel):
     """Result of a connectivity test against an LLM configuration."""
 

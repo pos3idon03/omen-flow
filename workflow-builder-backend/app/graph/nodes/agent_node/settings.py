@@ -4,11 +4,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.features.skills.for_agents import CONFIG_KEY
+from app.features.workflow.llm_provider import makes_images
 from app.models.agent_feedback import _SUMMARY_MAX_LEN
 from app.models.nodes import PlanExecuteConfig
 from app.models.prompt import prompt_of
 from app.utils.config import capped_iterations, get_env_bool, get_env_int
-from app.utils.llm_compat import is_image_generation_model
 from app.utils.logger import get_logger
 
 from .solo_loop import DEFAULT_ATTEMPTS_TO_GO_ON, MAX_TOOL_ROUNDS
@@ -28,6 +28,8 @@ class AgentSettings:
 
     llm_config: dict[str, Any] = field(repr=False)  # holds the key
     is_image_model: bool
+    # It takes one text and answers with one image, and each call is paid: no tools, no knowledge, no second attempt.
+    only_draws: bool = field(default=False, kw_only=True)
     pii_guard_config: dict[str, Any] | None
 
     prompt_data: dict[str, Any] = field(repr=False)
@@ -72,6 +74,11 @@ class AgentSettings:
         return self.llm_config.get("name") or ""
 
 
+def of_this_agent(by_name: dict[str, Any], settings: AgentSettings) -> Any:
+    """What stands for this agent in a part of the state. It can be there under either of its names."""
+    return by_name.get(settings.graph_name) or by_name.get(settings.node_name)
+
+
 def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSettings:
     """The settings in ``config``, for an agent that uses the model of ``llm_config``."""
     prompt_data = prompt_of(config)
@@ -87,7 +94,7 @@ def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSe
         workflow_name=config.get("_workflow_name", ""),
         dry_run=dry_run,
         llm_config=llm_config,
-        is_image_model=is_image_generation_model(llm_config.get("name") or ""),
+        is_image_model=makes_images(llm_config),
         pii_guard_config=config.get("pii_guard_config"),
         prompt_data=prompt_data,
         strategy=_strategy(config.get("strategy"), execution_mode, prompt_data, skills, node_name),

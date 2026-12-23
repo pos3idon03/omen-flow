@@ -172,7 +172,7 @@ async def test_names_have_a_length(client):
 
 async def test_only_sane_names_are_kept(openrouter, ask):
     await ask("openrouter", "openai/gpt-4o")
-    kept = set(openrouter_prices._cache.prices)
+    kept = set(openrouter_prices._kept["models"].content)
     assert {"maker/tiny", "~anthropic/claude-sonnet-latest", "openai/gpt-4o:batch"} <= kept
     assert not any(len(name) > 200 or set(name) & set("ä< ") or not name for name in kept)
 

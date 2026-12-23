@@ -640,6 +640,43 @@ ALTER TABLE public.llm_vendors
 COMMENT ON COLUMN public.llm_vendors.cached_input_cost_per_million_tokens IS
     'Price of input tokens from the provider''s cache. NULL: not known, charge input_cost_per_million_tokens. 0: free.';
 
+-- Kind of model, and price per image or second: migrations/094_llm_vendor_modality.sql
+ALTER TABLE public.llm_vendors
+    ADD COLUMN IF NOT EXISTS modality text
+        CONSTRAINT llm_vendors_modality_check
+        CHECK (modality IN ('chat', 'image', 'video', 'embedding', 'audio', 'ocr', 'decision')),
+    ALTER COLUMN modality SET DEFAULT 'chat', -- for new rows only
+    ADD COLUMN IF NOT EXISTS price_per_unit numeric(12, 6)
+        CONSTRAINT llm_vendors_price_per_unit_check CHECK (price_per_unit >= 0);
+
+WITH configs AS (
+    SELECT lower(btrim(vendor_name)) AS vendor, lower(btrim(name)) AS model,
+           CASE WHEN type = 'image_generation' THEN 'image'
+                WHEN type IN ('video', 'embedding', 'audio', 'ocr', 'decision') THEN type
+                ELSE 'chat' END AS modality
+    FROM public.llm_configs
+), entries AS (
+    SELECT id, lower(btrim(vendor_name)) AS vendor, lower(btrim(model_name)) AS model
+    FROM public.llm_vendors
+    WHERE modality IS NULL
+), found AS (
+    SELECT e.id, CASE WHEN e.vendor = 'typesafe' THEN 'decision' -- it has no other models
+                      WHEN count(DISTINCT c.modality) = 1 THEN min(c.modality) ELSE 'chat' END AS modality
+    FROM entries e
+    LEFT JOIN configs c ON c.vendor = e.vendor
+        -- Either may be saved as "openai/gpt-4o".
+        AND (c.model IN (e.model, e.vendor || '/' || e.model) OR e.model = c.vendor || '/' || c.model)
+    GROUP BY e.id, e.vendor
+)
+UPDATE public.llm_vendors v SET modality = found.modality FROM found WHERE found.id = v.id;
+
+ALTER TABLE public.llm_vendors ALTER COLUMN modality SET NOT NULL;
+
+COMMENT ON COLUMN public.llm_vendors.modality IS
+    'What the model makes. It decides which types an LLM config of this model can have.';
+COMMENT ON COLUMN public.llm_vendors.price_per_unit IS
+    'USD per image (modality image) or per second (video), for a vendor that publishes no price. NULL: not known. 0: free.';
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_llm_vendors_vendor_model ON public.llm_vendors(vendor_name, model_name);
 CREATE INDEX IF NOT EXISTS idx_llm_vendors_created             ON public.llm_vendors(created_at DESC);
 

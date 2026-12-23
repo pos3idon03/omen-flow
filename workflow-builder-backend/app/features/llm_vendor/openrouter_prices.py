@@ -1,9 +1,10 @@
-"""The public price list of OpenRouter. LiteLLM's catalog has only a few of its models."""
+"""The public lists of OpenRouter, and of them the one with the prices. LiteLLM's catalog has only a few of its models."""
 
 import asyncio
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from time import monotonic as _now
 from typing import Any
@@ -14,7 +15,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_URL = "https://openrouter.ai/api/v1/models"
+_URL = "https://openrouter.ai/api/v1/"
 _TIMEOUT_SECONDS = 4  # for all of it: the form waits
 _MAX_BYTES = 10 * 1024 * 1024  # it is 1 MB today
 _KEEP_SECONDS = 3600
@@ -32,15 +33,17 @@ class _UnusableListError(ValueError):
 
 
 @dataclass
-class _Cache:
-    prices: dict[str, Costs] = field(default_factory=dict)
+class _Kept:
+    """The last copy of one list."""
+
+    content: dict[str, Any] = field(default_factory=dict)
     fetched_at: float = 0.0
     next_fetch_at: float = 0.0
     next_warning_at: float = 0.0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
-_cache = _Cache()
+_kept: dict[str, _Kept] = {}  # by the path of the list
 
 
 def _client() -> httpx.AsyncClient:
@@ -49,37 +52,44 @@ def _client() -> httpx.AsyncClient:
 
 async def get_prices() -> dict[str, Costs]:
     """The costs by model id, in small letters. An older list, or an empty one, when OpenRouter cannot be asked."""
-    async with _cache.lock:  # whoever comes during a request gets its answer
-        if _now() >= _cache.next_fetch_at:
+    return await read_list("models", _read_prices, "LiteLLM's catalog")
+
+
+async def read_list[T](path: str, read: Callable[[bytes], dict[str, T]], otherwise: str) -> dict[str, T]:
+    """What ``read`` finds in the public list at ``path``, kept for an hour. An older copy, or nothing, when OpenRouter
+    cannot be asked. ``otherwise`` is what is in use then, for the log."""
+    kept = _kept.setdefault(path, _Kept())
+    async with kept.lock:  # whoever comes during a request gets its answer
+        if _now() >= kept.next_fetch_at:
             try:
                 async with asyncio.timeout(_TIMEOUT_SECONDS):
-                    _cache.prices = await asyncio.to_thread(_read, await _fetch())
-                _cache.fetched_at, _cache.next_warning_at = _now(), 0.0
-                _cache.next_fetch_at = _now() + _KEEP_SECONDS
+                    kept.content = await asyncio.to_thread(read, await _fetch(path))
+                kept.fetched_at, kept.next_warning_at = _now(), 0.0
+                kept.next_fetch_at = _now() + _KEEP_SECONDS
             except (httpx.HTTPError, TimeoutError, _UnusableListError) as exc:
-                _cache.next_fetch_at = _now() + _WAIT_AFTER_FAILURE_SECONDS
-                _log_failure(exc)
-        return _cache.prices
+                kept.next_fetch_at = _now() + _WAIT_AFTER_FAILURE_SECONDS
+                _log_failure(exc, kept, otherwise)
+        return kept.content
 
 
-def _log_failure(exc: Exception) -> None:
+def _log_failure(exc: Exception, kept: _Kept, otherwise: str) -> None:
     """A warning at first and then once a day, as the form asks for a price at every pause in typing."""
     level = logging.DEBUG
-    if _now() >= _cache.next_warning_at:
-        level, _cache.next_warning_at = logging.WARNING, _now() + _WARN_AGAIN_SECONDS
+    if _now() >= kept.next_warning_at:
+        level, kept.next_warning_at = logging.WARNING, _now() + _WARN_AGAIN_SECONDS
     reason = type(exc).__name__
     if isinstance(exc, httpx.HTTPStatusError):
         reason = f"status {exc.response.status_code}"
     elif isinstance(exc, _UnusableListError):
         reason = str(exc)
-    in_use = f"the copy of {(_now() - _cache.fetched_at) / 3600:.0f} hours ago" if _cache.prices else "LiteLLM's catalog"
-    logger.log(level, "The price list of OpenRouter could not be read (%s). In use: %s", reason, in_use)
+    in_use = f"the copy of {(_now() - kept.fetched_at) / 3600:.0f} hours ago" if kept.content else otherwise
+    logger.log(level, "A list of OpenRouter could not be read (%s). In use: %s", reason, in_use)
 
 
-async def _fetch() -> bytes:
+async def _fetch(path: str) -> bytes:
     content = bytearray()
     # Not compressed, and counted as it comes: a small answer could become a huge one.
-    async with _client() as client, client.stream("GET", _URL, headers={"Accept-Encoding": "identity"}) as response:
+    async with _client() as client, client.stream("GET", _URL + path, headers={"Accept-Encoding": "identity"}) as response:
         response.raise_for_status()
         async for chunk in response.aiter_raw():
             content += chunk
@@ -88,19 +98,28 @@ async def _fetch() -> bytes:
     return bytes(content)
 
 
-def _read(content: bytes) -> dict[str, Costs]:
+def json_of(content: bytes) -> dict[str, Any]:
     try:
         data = json.loads(content)
     except (ValueError, RecursionError):
         raise _UnusableListError("not JSON") from None
-    models = data.get("data") if isinstance(data, dict) else None
-    prices = {
-        model["id"].lower(): _costs(model) for model in (models if isinstance(models, list) else [])
+    return data if isinstance(data, dict) else {}
+
+
+def read_models[T](content: bytes, read: Callable[[dict[str, Any]], T]) -> dict[str, T]:
+    """What ``read`` says about each model of a list, by its id in small letters."""
+    models = json_of(content).get("data")
+    found = {
+        model["id"].lower(): read(model) for model in (models if isinstance(models, list) else [])
         if isinstance(model, dict) and isinstance(model.get("id"), str) and _MODEL_ID.fullmatch(model["id"])
     }
-    if not prices:
+    if not found:
         raise _UnusableListError("no models")
-    return prices
+    return found
+
+
+def _read_prices(content: bytes) -> dict[str, Costs]:
+    return read_models(content, _costs)
 
 
 def names_to_suggest(prices: dict[str, Costs]) -> list[str]:

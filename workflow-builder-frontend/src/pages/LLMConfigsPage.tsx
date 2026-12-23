@@ -10,22 +10,30 @@ import SortableHeader from '../components/shared/SortableHeader';
 import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
 import Select from '../components/shared/Select';
-import { Plus, Zap, Loader2, Edit2, Trash2 } from 'lucide-react';
+import SampleImageModal from '../components/modals/SampleImageModal';
+import ModelTypeSelect, { typesFor } from '../components/shared/ModelTypeSelect';
+import { Plus, Zap, Loader2, Edit2, Trash2, Image } from 'lucide-react';
 import TextArea from '../components/shared/TextArea';
 import BrandIcon from '../components/shared/BrandIcon';
 import { useTableSort } from '../hooks/useTableSort';
 import {
   LLM_STATUS_OPTIONS,
-  LLM_TYPE_OPTIONS,
   type CreateLLMConfigRequest,
   type LLMConfigResponse,
+  type LLMType,
 } from '../types/llm';
 import type { LLMVendorResponse } from '../types/llmVendors';
 import { isLost, LOST_REQUEST } from '../utils/failedRequest';
+import { mediaOf } from '../utils/mediaModels';
 import { keyFits, keyOptions } from '../utils/savedKey';
 
 /** Its configs answer decisions at the System One API (Settings → Decision Models). */
 const TYPESAFE = 'typesafe';
+
+function testHint(c: LLMConfigResponse, isFree: boolean): string | undefined {
+  if (isFree) return 'Checks the key and the model. Nothing is generated.';
+  return c.type === 'image_generation' ? 'Makes one image, which the provider charges for.' : undefined;
+}
 
 export default function LLMConfigsPage() {
   const canBuild = useCanBuild();
@@ -46,6 +54,7 @@ export default function LLMConfigsPage() {
   const [editingConfig, setEditingConfig] = useState<LLMConfigResponse | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [sampleConfig, setSampleConfig] = useState<LLMConfigResponse | null>(null);
   const [confirmDeleteConfig, setConfirmDeleteConfig] = useState<LLMConfigResponse | null>(null);
 
   const filteredConfigs = useMemo(() => {
@@ -68,7 +77,8 @@ export default function LLMConfigsPage() {
 
   const [vendorName, setVendorName] = useState('');
   const [modelName, setModelName] = useState('');
-  const [type, setType] = useState('read_only');
+  /** Null until the person chooses one: the vendor entry then decides. */
+  const [chosenType, setChosenType] = useState<LLMType | null>(null);
   const [status, setStatus] = useState('production');
   const [maxTokens, setMaxTokens] = useState(4096);
   const [temperature, setTemperature] = useState(0);
@@ -79,6 +89,16 @@ export default function LLMConfigsPage() {
   const [chosenSourceId, setChosenSourceId] = useState('');
   const [removeKey, setRemoveKey] = useState(false);
   const [saveError, setSaveError] = useState('');
+
+  const entryOf = (vendor: string, model: string) =>
+    vendorCatalog.find((v) => v.vendor_name === vendor && v.model_name === model);
+  /** Whether the vendor can be asked about the model without having it make something. */
+  const testsForFree = (c: LLMConfigResponse) => !!mediaOf(c.type) && !!entryOf(c.vendor_name, c.name)?.free_test;
+  const entry = entryOf(vendorName, modelName);
+  const isSavedModel = editingConfig?.vendor_name === vendorName && editingConfig.name === modelName;
+  const savedType = isSavedModel ? editingConfig.type : undefined;
+  const type = chosenType ?? savedType ?? typesFor(entry)[0] ?? 'read_only';
+  const media = mediaOf(type);
 
   const keySources = keyOptions(configs.filter((c) => c.id !== editingConfig?.id), vendorName, baseUrl);
   // A source that was chosen for another vendor or address does not count any more.
@@ -102,7 +122,7 @@ export default function LLMConfigsPage() {
     setEditingConfig(null);
     setVendorName('');
     setModelName('');
-    setType('read_only');
+    setChosenType(null);
     setStatus('production');
     setMaxTokens(4096);
     setTemperature(0);
@@ -117,7 +137,7 @@ export default function LLMConfigsPage() {
     setEditingConfig(c);
     setVendorName(c.vendor_name);
     setModelName(c.name);
-    setType(c.type);
+    setChosenType(null);
     setStatus(c.status);
     setMaxTokens(c.max_tokens);
     setTemperature(c.temperature);
@@ -140,9 +160,9 @@ export default function LLMConfigsPage() {
       if (editingConfig) {
         await updateConfig(editingConfig.id, {
           vendor_name: vendorName, name: modelName,
-          type: type as CreateLLMConfigRequest['type'],
+          type,
           status: status as CreateLLMConfigRequest['status'],
-          max_tokens: maxTokens, temperature,
+          ...(media ? {} : { max_tokens: maxTokens, temperature }),
           ...credentialPayload,
           base_url: baseUrl || null,
           notes: notes.trim() || null,
@@ -151,9 +171,9 @@ export default function LLMConfigsPage() {
       } else {
         await createConfig({
           vendor_name: vendorName, name: modelName,
-          type: type as CreateLLMConfigRequest['type'],
+          type,
           status: status as CreateLLMConfigRequest['status'],
-          max_tokens: maxTokens, temperature,
+          ...(media ? {} : { max_tokens: maxTokens, temperature }),
           ...credentialPayload,
           base_url: baseUrl || null,
           notes: notes.trim() || null,
@@ -289,8 +309,8 @@ export default function LLMConfigsPage() {
                       {c.status}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-ink-muted">{c.temperature}</td>
-                  <td className="py-3 px-4 text-ink-muted">{c.max_tokens}</td>
+                  <td className="py-3 px-4 text-ink-muted">{mediaOf(c.type) ? '-' : c.temperature}</td>
+                  <td className="py-3 px-4 text-ink-muted">{mediaOf(c.type) ? '-' : c.max_tokens}</td>
                   <td className="py-3 px-4">
                     <span className={`text-xs ${c.has_api_key ? 'text-accent-ink' : 'text-ink-subtle'}`}>
                       {c.has_api_key ? 'Set' : 'Default'}
@@ -304,7 +324,7 @@ export default function LLMConfigsPage() {
                   </td>
                   {canBuild && (
                     <td className="py-3 px-4">
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2 whitespace-nowrap">
                         <Button size="sm" variant="ghost" aria-label={`Edit ${c.vendor_name} / ${c.name}`} onClick={() => openEdit(c)}>
                           <Edit2 size={12} />
                         </Button>
@@ -313,10 +333,16 @@ export default function LLMConfigsPage() {
                           variant="ghost"
                           onClick={() => handleTest(c.id)}
                           disabled={testing === c.id}
+                          title={testHint(c, testsForFree(c))}
                         >
                           {testing === c.id ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />}
-                          Test
+                          {testsForFree(c) ? 'Test (free)' : 'Test'}
                         </Button>
+                        {c.type === 'image_generation' && (
+                          <Button size="sm" variant="ghost" onClick={() => setSampleConfig(c)}>
+                            <Image size={12} /> Make a sample
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="ghost"
@@ -372,7 +398,7 @@ export default function LLMConfigsPage() {
             value={vendorName}
             onChange={(e) => {
               setVendorName(e.target.value);
-              if (e.target.value === TYPESAFE) setType('decision'); // it cannot chat
+              setChosenType(null);
             }}
             options={hasVendorCatalog ? vendorOptions : [{ value: '', label: 'No vendors available' }]}
             disabled={!hasVendorCatalog}
@@ -380,17 +406,15 @@ export default function LLMConfigsPage() {
           <Select
             label="Model Name"
             value={modelName}
-            onChange={(e) => setModelName(e.target.value)}
+            onChange={(e) => {
+              setModelName(e.target.value);
+              setChosenType(null);
+            }}
             options={modelOptions.length > 0 ? modelOptions : [{ value: '', label: 'No models available' }]}
             disabled={!vendorName || modelOptions.length === 0}
           />
           <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Type"
-              value={type}
-              onChange={(e) => setType(e.target.value)}
-              options={LLM_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-            />
+            <ModelTypeSelect entry={entry} savedType={savedType} value={type} onChange={setChosenType} />
             <Select
               label="Status"
               value={status}
@@ -406,10 +430,10 @@ export default function LLMConfigsPage() {
             maxLength={2000}
             rows={3}
           />
-          <div className="grid grid-cols-2 gap-3">
+          {!media && <div className="grid grid-cols-2 gap-3">
             <Input label="Max Tokens" type="number" value={maxTokens} onChange={(e) => setMaxTokens(Number(e.target.value))} />
             <Input label="Temperature" type="number" step="0.1" min="0" max="2" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))} />
-          </div>
+          </div>}
           {vendorName.toLowerCase() === TYPESAFE ? (
             <div className="space-y-1.5">
               <Input label="Base URL" placeholder="Empty for api.typesafe.ai" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
@@ -484,6 +508,14 @@ export default function LLMConfigsPage() {
           </div>
         </div>
       </Modal>
+
+      {sampleConfig && (
+        <SampleImageModal
+          config={sampleConfig}
+          entryPrice={entryOf(sampleConfig.vendor_name, sampleConfig.name)?.price_per_unit}
+          onClose={() => setSampleConfig(null)}
+        />
+      )}
 
       <Modal open={!!confirmDeleteConfig} onClose={() => setConfirmDeleteConfig(null)} title="Delete LLM Config">
         <div className="space-y-4">

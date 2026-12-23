@@ -172,6 +172,10 @@ class Story:
     # -- what came out --------------------------------------------------------------------------------------------------
 
     async def outcome(self) -> list[str]:
+        # A Stop that comes while the thread is let go of does not wait for that: it goes on in a task of its own.
+        if held := thread_lock._held.get("t-1"):
+            assert held.released, "nobody lets go of the thread"
+            await asyncio.wait({held._closing}, timeout=5)
         assert thread_lock._held == {} and not self.redis.redis.store.get("thread_run:t-1")
         lines = list(self.told)
         for key in self.redis.redis.streams:

@@ -16,6 +16,7 @@ class OpenRouterAdapter(VendorAdapter):
 
     decisions_host = "https://openrouter.ai/api"  # /v1/systemone is added to it
     decisions_key_variable = "OPENROUTER_API_KEY"
+    lists_media_models = True
 
     def draws_over_images_api(self, name: str, api_base: str | None) -> bool:
         return False

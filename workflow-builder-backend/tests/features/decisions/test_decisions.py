@@ -370,7 +370,7 @@ async def test_a_fallback_must_be_one_of_its_steps(fake_db, fake_redis):
 
 async def test_a_builder_saves_jev_and_tests_it(client, as_role, fake_db, typesafe):
     as_role("Builder")
-    fake_db.seed("llm_vendors", {"id": "v", "vendor_name": "typesafe", "model_name": "jev-latest"})
+    fake_db.seed("llm_vendors", {"id": "v", "vendor_name": "typesafe", "model_name": "jev-latest", "modality": "decision"})
     saved = await client.post("/llm/configs", json={
         "vendor_name": "TypeSafe", "name": "jev-latest", "type": "decision", "api_key": "ts-key",
         "base_url": "https://my-foundry.example.com/typesafe",

@@ -6,13 +6,17 @@ import Button from '../shared/Button';
 import { useLLMStore } from '../../stores/llmStore';
 import { useLLMVendorsStore } from '../../stores/llmVendorsStore';
 import type { LLMConfigResponse, LLMStatus, LLMType } from '../../types/llm';
-import { LLM_STATUS_OPTIONS, LLM_TYPE_OPTIONS } from '../../types/llm';
+import { isChatType, LLM_STATUS_OPTIONS } from '../../types/llm';
 import type { InlineLLMConfig } from '../../types/node';
-import type { LLMVendorResponse } from '../../types/llmVendors';
+import type { LLMVendorResponse, MediaOptions } from '../../types/llmVendors';
+import MediaOptionsFields from '../shared/MediaOptionsFields';
+import ModelTypeSelect, { typesFor } from '../shared/ModelTypeSelect';
 import TextArea from '../shared/TextArea';
 import { Zap } from 'lucide-react';
+import { useModelInfo } from '../../hooks/useModelInfo';
 import { useCanBuild } from '../../hooks/useRole';
 import { isLost, LOST_REQUEST } from '../../utils/failedRequest';
+import { invalidOptions, mediaOf, optionsToSave, VIDEO_NOT_YET } from '../../utils/mediaModels';
 import { keyOptions } from '../../utils/savedKey';
 
 const SYSTEM_DEFAULT = 'system-default';
@@ -23,6 +27,8 @@ interface LLMConfigModalProps {
   current?: InlineLLMConfig;
   /** Without a model: the system default is to be used. */
   onSelect: (config?: InlineLLMConfig) => void;
+  /** The step needs a model that chats, so no other is offered. */
+  chatOnly?: boolean;
 }
 
 export default function LLMConfigModal({
@@ -30,9 +36,11 @@ export default function LLMConfigModal({
   onClose,
   current,
   onSelect,
+  chatOnly = false,
 }: LLMConfigModalProps) {
   const canBuild = useCanBuild();
-  const configs = useLLMStore((s) => s.configs);
+  const allConfigs = useLLMStore((s) => s.configs);
+  const configs = chatOnly ? allConfigs.filter((c) => isChatType(c.type)) : allConfigs;
   const fetchConfigs = useLLMStore((s) => s.fetchConfigs);
   const createConfig = useLLMStore((s) => s.createConfig);
   const vendorCatalog = useLLMVendorsStore((s) => s.vendors);
@@ -40,21 +48,66 @@ export default function LLMConfigModal({
   const vendorCatalogError = useLLMVendorsStore((s) => s.error);
 
   const [mode, setMode] = useState<'select' | 'create'>('select');
-  const [selectedId, setSelectedId] = useState('');
+  /** Null until something is chosen. */
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  /** Null until an option is changed: what the agent has saved then counts. */
+  const [chosenOptions, setChosenOptions] = useState<MediaOptions | null>(null);
   const [vendorName, setVendorName] = useState('');
   const [modelName, setModelName] = useState('');
   const [maxTokens, setMaxTokens] = useState(current?.max_tokens || 4096);
   const [temperature, setTemperature] = useState(current?.temperature || 0);
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(current?.base_url || '');
-  const [llmType, setLlmType] = useState<LLMType>('read_only');
+  /** Null until the person chooses one: the vendor entry then decides. */
+  const [chosenType, setChosenType] = useState<LLMType | null>(null);
   const [llmStatus, setLlmStatus] = useState<LLMStatus>('production');
   const [notes, setNotes] = useState('');
   const [chosenSourceId, setChosenSourceId] = useState('');
   const [loading, setLoading] = useState(false);
   const [saveError, setSaveError] = useState('');
 
-  const keySources = keyOptions(configs, vendorName, baseUrl);
+  const entryOf = (vendor: string, name: string) =>
+    vendorCatalog.find((v) => v.vendor_name === vendor && v.model_name === name);
+  const newEntry = entryOf(vendorName, modelName);
+  const newType = chosenType ?? typesFor(newEntry)[0] ?? 'read_only';
+
+  // The image model that the agent has now is there at once, so that its options can be changed.
+  const currentImage = configs.find((c) => c.id === current?.config_id && mediaOf(c.type));
+  const selectedId = chosenId ?? currentImage?.id ?? '';
+  const selected = configs.find((c) => c.id === selectedId);
+
+  const isNew = mode === 'create';
+  const type = isNew ? newType : selected?.type;
+  const media = mediaOf(type);
+  const mediaVendor = isNew ? vendorName : selected?.vendor_name ?? '';
+  const mediaModel = isNew ? modelName : selected?.name ?? '';
+  const { info, retry } = useModelInfo(open && !!media, mediaVendor, media ?? 'image', mediaModel);
+  // After a look at another config, what was saved only comes back where it can be checked.
+  const canShowSaved = !isNew && selectedId === currentImage?.id && (chosenId === null || !!info?.found);
+  const savedOptions = canShowSaved ? current?.media_options : undefined;
+  const options = chosenOptions ?? savedOptions ?? {};
+  const mediaPayload = media ? { media_options: optionsToSave(info, options) } : {};
+  const notUsable = (chatOnly && type && !isChatType(type) && 'This step needs a chat model.') || (media === 'video' && VIDEO_NOT_YET) || '';
+  const cannotUse = !!notUsable || (!!media && (info === undefined || invalidOptions(info, options).length > 0));
+
+  const modelFields = (
+    <>
+      {notUsable && <p className="text-sm text-warning">{notUsable}</p>}
+      {media === 'image' && !notUsable && (
+        <p className="text-sm text-ink-muted">Each message draws a new picture. Earlier pictures are not edited.</p>
+      )}
+      {media && <MediaOptionsFields
+        media={media}
+        info={info}
+        chosen={options}
+        onChange={setChosenOptions}
+        onRetry={retry}
+        entryPrice={entryOf(mediaVendor, mediaModel)?.price_per_unit}
+      />}
+    </>
+  );
+
+  const keySources = keyOptions(allConfigs, vendorName, baseUrl);
   // A source that was chosen for another vendor or address does not count any more.
   const copyFromConfigId = keySources.some((s) => s.value === chosenSourceId) ? chosenSourceId : '';
 
@@ -70,13 +123,14 @@ export default function LLMConfigModal({
       return;
     }
 
-    setSelectedId('');
+    setChosenId(null);
+    setChosenOptions(null);
     setMode('select');
     setMaxTokens(current?.max_tokens || 4096);
     setTemperature(current?.temperature || 0);
     setApiKey('');
     setBaseUrl(current?.base_url || '');
-    setLlmType('read_only');
+    setChosenType(null);
     setLlmStatus('production');
     setNotes('');
     setChosenSourceId('');
@@ -111,14 +165,15 @@ export default function LLMConfigModal({
       onClose();
       return;
     }
-    const cfg = configs.find((c) => c.id === selectedId);
-    if (!cfg) return;
+    if (!selected) return;
+    const cfg = selected;
     onSelect({
       llm: { vendor_name: cfg.vendor_name, name: cfg.name },
       max_tokens: cfg.max_tokens,
       temperature: cfg.temperature,
       ...(cfg.base_url ? { base_url: cfg.base_url } : {}),
       config_id: cfg.id,
+      ...mediaPayload,
     });
     onClose();
   };
@@ -133,13 +188,12 @@ export default function LLMConfigModal({
       const created = await createConfig({
         vendor_name: vendorName,
         name: modelName,
-        type: llmType,
+        type: newType,
         status: llmStatus,
         ...credentialPayload,
         base_url: baseUrl || null,
         notes: notes.trim() || null,
-        max_tokens: maxTokens,
-        temperature,
+        ...(media ? {} : { max_tokens: maxTokens, temperature }),
       });
       onSelect({
         llm: { vendor_name: created.vendor_name, name: created.name },
@@ -147,6 +201,7 @@ export default function LLMConfigModal({
         temperature: created.temperature,
         ...(created.base_url ? { base_url: created.base_url } : {}),
         config_id: created.id,
+        ...mediaPayload,
       });
       onClose();
     } catch (err) {
@@ -167,7 +222,7 @@ export default function LLMConfigModal({
       const snip = n.length > 60 ? `${n.slice(0, 60)}…` : n;
       parts.push(snip);
     }
-    parts.push(`temp:${c.temperature}, tokens:${c.max_tokens}`);
+    if (!mediaOf(c.type)) parts.push(`temp:${c.temperature}, tokens:${c.max_tokens}`);
     return parts.join(' ');
   };
   const vendorOptions = getVendorNames(
@@ -191,7 +246,10 @@ export default function LLMConfigModal({
       <div className="flex gap-2 mb-4">
         <button
           type="button"
-          onClick={() => setMode('select')}
+          onClick={() => {
+            setMode('select');
+            setChosenOptions(null);
+          }}
           className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors
             ${mode === 'select' ? 'bg-accent-soft text-accent-ink' : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'}`}
         >
@@ -202,7 +260,8 @@ export default function LLMConfigModal({
             type="button"
             onClick={() => {
               setMode('create');
-              setLlmType('read_only');
+              setChosenType(null);
+              setChosenOptions(null);
               setLlmStatus('production');
               setNotes('');
             }}
@@ -224,16 +283,20 @@ export default function LLMConfigModal({
           <Select
             label="LLM Configuration"
             value={selectedId}
-            onChange={(e) => setSelectedId(e.target.value)}
+            onChange={(e) => {
+              setChosenId(e.target.value);
+              setChosenOptions(null);
+            }}
             options={[
               { value: '', label: '-- Select --' },
               { value: SYSTEM_DEFAULT, label: 'System default model' },
               ...configs.map((c) => ({ value: c.id, label: configToLabel(c) })),
             ]}
           />
+          {modelFields}
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
-            <Button onClick={handleSelectExisting} disabled={!selectedId}>
+            <Button onClick={handleSelectExisting} disabled={!selectedId || cannotUse}>
               <Zap size={14} /> Use Config
             </Button>
           </div>
@@ -255,24 +318,27 @@ export default function LLMConfigModal({
           <Select
             label="Vendor Name"
             value={vendorName}
-            onChange={(e) => setVendorName(e.target.value)}
+            onChange={(e) => {
+              setVendorName(e.target.value);
+              setChosenType(null);
+              setChosenOptions(null);
+            }}
             options={hasVendorCatalog ? vendorOptions : [{ value: '', label: 'No vendors available' }]}
             disabled={!hasVendorCatalog}
           />
           <Select
             label="Model Name"
             value={modelName}
-            onChange={(e) => setModelName(e.target.value)}
+            onChange={(e) => {
+              setModelName(e.target.value);
+              setChosenType(null);
+              setChosenOptions(null);
+            }}
             options={modelOptions.length > 0 ? modelOptions : [{ value: '', label: 'No models available' }]}
             disabled={!vendorName || modelOptions.length === 0}
           />
           <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Type"
-              value={llmType}
-              onChange={(e) => setLlmType(e.target.value as LLMType)}
-              options={LLM_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-            />
+            <ModelTypeSelect entry={newEntry} value={newType} onChange={setChosenType} />
             <Select
               label="Status"
               value={llmStatus}
@@ -280,7 +346,8 @@ export default function LLMConfigModal({
               options={LLM_STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          {modelFields}
+          {!media && <div className="grid grid-cols-2 gap-3">
             <Input
               label="Max Tokens"
               type="number"
@@ -296,7 +363,7 @@ export default function LLMConfigModal({
               value={temperature}
               onChange={(e) => setTemperature(Number(e.target.value))}
             />
-          </div>
+          </div>}
           <TextArea
             label="Notes (optional)"
             placeholder="Shown in this list to tell configs apart"
@@ -339,7 +406,7 @@ export default function LLMConfigModal({
           )}
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!vendorName || !modelName || !hasVendorCatalog || loading}>
+            <Button onClick={handleCreate} disabled={!vendorName || !modelName || !hasVendorCatalog || cannotUse || loading}>
               {loading ? 'Creating...' : 'Create & Use'}
             </Button>
           </div>

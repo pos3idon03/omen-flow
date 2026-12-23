@@ -28,6 +28,11 @@ export const LLM_TYPE_OPTIONS: { value: LLMType; label: string }[] = [
   { value: 'decision', label: 'Decision (Jev / System One)' },
 ];
 
+const NON_CHAT_TYPES = new Set<LLMType>(['embedding', 'image_generation', 'video', 'ocr', 'audio', 'decision']);
+
+/** Whether a model of this type can chat. The server draws the same line (settings_manager.NON_CHAT_TYPES). */
+export const isChatType = (type: LLMType) => !NON_CHAT_TYPES.has(type);
+
 export const LLM_STATUS_OPTIONS: { value: LLMStatus; label: string }[] = [
   { value: 'production', label: 'Production' },
   { value: 'beta', label: 'Beta' },
@@ -56,8 +61,9 @@ export interface CreateLLMConfigRequest {
   api_key?: string | null;
   base_url?: string | null;
   notes?: string | null;
-  max_tokens: number;
-  temperature: number;
+  /** Left out for an image or video model, which has neither. */
+  max_tokens?: number;
+  temperature?: number;
   copy_credentials_from_config_id?: string | null;
 }
 
@@ -78,5 +84,13 @@ export interface TestLLMConnectionResponse {
   config_id: string;
   status: string;
   message: string;
+  latency_ms: number;
+}
+
+export interface SampleImageResponse {
+  /** A data URL. */
+  image: string;
+  /** Null: the provider did not say. */
+  cost_usd: number | null;
   latency_ms: number;
 }

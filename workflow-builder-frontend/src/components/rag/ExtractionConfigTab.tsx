@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { RAGStoreDetail, RAGStoreConfig, RAGStoreMode } from '../../types/rag';
 import { useLLMStore } from '../../stores/llmStore';
+import { isChatType } from '../../types/llm';
 import { useCanBuild } from '../../hooks/useRole';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
@@ -67,10 +68,16 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
   useEffect(() => { fetchLLMConfigs(); }, [fetchLLMConfigs]);
 
   const embeddingModels = llmConfigs.filter((c) => c.type === 'embedding');
-  const extractionModels = llmConfigs.filter((c) => c.type !== 'embedding');
+  const extractionModels = llmConfigs.filter((c) => isChatType(c.type));
 
   const toLitellmId = (c: { vendor_name: string; name: string }) =>
     `${c.vendor_name}/${c.name}`;
+
+  /** The chat models, and a saved model that is not one of them (any more), until another one is chosen. */
+  const modelOptions = (saved?: string | null) => {
+    const options = extractionModels.map((c) => ({ value: toLitellmId(c), label: `${c.name} (${c.vendor_name})` }));
+    return !saved || options.some((o) => o.value === saved) ? options : [...options, { value: saved, label: saved }];
+  };
 
   useEffect(() => {
     if (!store.config) return;
@@ -97,10 +104,10 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
         }
       }
 
-      const llmOpts = llmConfigs.filter((c) => c.type !== 'embedding');
+      const llmOpts = llmConfigs.filter((c) => isChatType(c.type));
       if (llmOpts.length > 0) {
         const llmIds = llmOpts.map(toLitellmId);
-        if (!base.extraction_llm_model || !llmIds.includes(base.extraction_llm_model)) {
+        if (!base.extraction_llm_model) {
           base.extraction_llm_model = llmIds[0];
         }
       }
@@ -386,14 +393,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
             tooltip={"The LLM used for entity and relationship extraction.\nLarger models (GPT-4o, Claude) produce higher quality extractions but cost more.\nSmaller models are faster and cheaper for simple documents.\nAlso serves as the default for other stages when not overridden."}
             value={config.extraction_llm_model}
             onChange={(e) => setConfig((prev) => ({ ...prev, extraction_llm_model: e.target.value }))}
-            options={
-              extractionModels.length > 0
-                ? extractionModels.map((c) => ({
-                    value: toLitellmId(c),
-                    label: `${c.name} (${c.vendor_name})`,
-                  }))
-                : [{ value: config.extraction_llm_model, label: config.extraction_llm_model }]
-            }
+            options={modelOptions(config.extraction_llm_model)}
           />}
           <Select
             label="Embedding Model"
@@ -437,10 +437,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
             }
             options={[
               { value: NONE_VALUE, label: '— Use default (system primary) —' },
-              ...extractionModels.map((c) => ({
-                value: toLitellmId(c),
-                label: `${c.name} (${c.vendor_name})`,
-              })),
+              ...modelOptions(config.evaluator_llm_model),
             ]}
           />
           <Select
@@ -455,10 +452,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
             }
             options={[
               { value: NONE_VALUE, label: '— Use default (extraction model) —' },
-              ...extractionModels.map((c) => ({
-                value: toLitellmId(c),
-                label: `${c.name} (${c.vendor_name})`,
-              })),
+              ...modelOptions(config.synthetic_llm_model),
             ]}
           />
         </div>
@@ -523,10 +517,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
                 }
                 options={[
                   { value: NONE_VALUE, label: '— Use default (extraction model) —' },
-                  ...extractionModels.map((c) => ({
-                    value: toLitellmId(c),
-                    label: `${c.name} (${c.vendor_name})`,
-                  })),
+                  ...modelOptions(config.retrieval.multi_query_llm_model),
                 ]}
               />
             </>
@@ -541,10 +532,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
               }
               options={[
                 { value: NONE_VALUE, label: '— Use default (extraction model) —' },
-                ...extractionModels.map((c) => ({
-                  value: toLitellmId(c),
-                  label: `${c.name} (${c.vendor_name})`,
-                })),
+                ...modelOptions(config.retrieval.rerank_llm_model),
               ]}
             />
           )}

@@ -21,6 +21,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.utils.errors import IMAGE_LATE, ImageNotMadeError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_calls import count_call
@@ -30,6 +31,8 @@ logger = get_logger(__name__)
 _IMAGE_GEN_TIMEOUT = 120
 
 _OPENAI_PROVIDER_PREFIX = "openai/"
+
+DRAW_NOW = "Draw this now:\n"  # before the request, in a prompt that also says other things
 
 
 def _ensure_provider_prefix(model: str) -> str:
@@ -54,10 +57,12 @@ class OpenAIImageChatWrapper:
         *,
         api_key: str | None = None,
         api_base: str | None = None,
+        quality: str | None = None,
     ) -> None:
         self.model = _ensure_provider_prefix(model)
         self.api_key = api_key
         self.api_base = api_base
+        self.quality = quality
 
     def bind_tools(self, tools: Any, **kwargs: Any) -> "OpenAIImageChatWrapper":
         return self
@@ -68,9 +73,9 @@ class OpenAIImageChatWrapper:
     async def ainvoke(
         self, messages: list[Any], **kwargs: Any
     ) -> AIMessage:
-        from litellm import aimage_generation
+        from litellm import Timeout, aimage_generation
 
-        prompt = _extract_image_prompt(messages)
+        prompt = image_prompt(messages)
         logger.info(
             "OpenAIImageChatWrapper: generating image with model=%s, prompt of %d chars",
             self.model, len(prompt),
@@ -81,6 +86,7 @@ class OpenAIImageChatWrapper:
             "prompt": prompt,
             "n": 1,
             "size": "1024x1024",
+            "max_retries": 0,  # after a timeout the first image may be paid already
         }
         if self.api_key:
             gen_kwargs["api_key"] = self.api_key
@@ -90,44 +96,37 @@ class OpenAIImageChatWrapper:
         base = self.model.lower().split("/")[-1]
         if not base.startswith("gpt-image"):
             gen_kwargs["response_format"] = "b64_json"
+        elif self.quality:
+            gen_kwargs["quality"] = self.quality
 
         began = datetime.now(UTC)
-        response = await asyncio.wait_for(
-            aimage_generation(**gen_kwargs),
-            timeout=_IMAGE_GEN_TIMEOUT,
-        )
+        try:
+            response = await asyncio.wait_for(
+                aimage_generation(**gen_kwargs),
+                timeout=_IMAGE_GEN_TIMEOUT,
+            )
+        except (TimeoutError, Timeout):
+            raise ImageNotMadeError(IMAGE_LATE) from None
         reply = _image_response_to_ai_message(response, prompt)
         await count_call(reply, self.model, began)  # no callback of LangChain sees this call
         return reply
 
 
-def _extract_image_prompt(messages: list[Any]) -> str:
-    """Build an image-generation prompt from a conversation message list.
+def image_prompt(messages: list[Any]) -> str:
+    """What to draw: the last request of these messages, which is the task of the agent.
 
-    Uses the last ``HumanMessage`` whose content is an actual user query
-    (not an orchestration/supervisor task prefix) as the primary prompt.
-    Falls back to the system message when no human message is present.
+    Not a "SYSTEM ERROR:" that follows it, which is how an agent sends its model back. Without a request, the system message.
     """
-    last_human: str = ""
-    last_real_human: str = ""
-    system_text: str = ""
+    texts = [
+        extract_text_content(m.content).removeprefix("[Supervisor Task] ").strip() for m in reversed(messages)
+        if isinstance(m, HumanMessage)
+    ] + [extract_text_content(m.content) for m in reversed(messages) if isinstance(m, SystemMessage)]
+    return next((text for text in texts if text and not text.startswith("SYSTEM ERROR:")), "Generate an image")
 
-    for msg in messages:
-        if isinstance(msg, HumanMessage):
-            text = extract_text_content(msg.content)
-            last_human = text
-            if not text.startswith(("[Supervisor Task]", "SYSTEM ERROR:")):
-                last_real_human = text
-        elif isinstance(msg, SystemMessage):
-            system_text = extract_text_content(msg.content)
 
-    if last_real_human:
-        return last_real_human
-    if last_human:
-        return last_human
-    if system_text:
-        return system_text
-    return "Generate an image"
+def caption(prompt: str) -> str:
+    """What stands beside the image: the request, without the rules and the notes before it."""
+    return f"Generated image for: {prompt.rpartition(DRAW_NOW)[2][:200]}"
 
 
 def _image_response_to_ai_message(response: Any, prompt: str) -> AIMessage:
@@ -151,7 +150,7 @@ def _image_response_to_ai_message(response: Any, prompt: str) -> AIMessage:
         if response.data
         else None
     )
-    text = revised or f"Generated image for: {prompt[:200]}"
+    text = revised or caption(prompt)
 
     usage = getattr(response, "usage", None)
     return AIMessage(
