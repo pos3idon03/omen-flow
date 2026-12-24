@@ -10,7 +10,7 @@ from app.dal import workflow_dal
 from app.features.workflow import workflow_compiler
 from app.features.workflow.agent_text import REQUEST
 from app.features.workflow_planner.builder import NO_BRANDS, SHOW_WHAT_WAS_MADE, build_bundle, last_after_media
-from app.features.workflow_planner.checks import claims, find_problems, models_of, notes_on_costs
+from app.features.workflow_planner.checks import claims, find_problems, go_by_images, models_of, notes_on_costs
 from app.features.workflow_planner.media import makers_here
 from app.features.workflow_planner.plan import check_plan
 from app.features.workflow_planner.prompt import PROMPT_OF_CHANGES, SYSTEM_PROMPT, system_prompt
@@ -214,7 +214,7 @@ async def test_a_step_that_makes_media_is_told_once_to_keep_brands_out(openroute
 @pytest.mark.parametrize("rules", [SYSTEM_PROMPT, PROMPT_OF_CHANGES])
 def test_the_planner_keeps_brands_out_of_what_is_drawn(rules):
     for told in ("only the brief", "No caption or hashtags", "names of brands", "logos", "real people", "#1A73E8", "constraints of the brief writer",
-                 "may name the brand", "a person adds the logo afterwards"):
+                 "may name the brand", "no prompt names a logo"):
         assert told in rules, told
 
 
@@ -231,7 +231,12 @@ async def test_the_proposal_says_what_it_costs_and_never_guesses(openrouter, sav
     assert film["price"].startswith("About $") and film["price"].endswith(" per video")
     assert other == {"step": "Other", "kind": "image", "model": "dall-e-3", "options": {}, "price": None}
     notes = notes_on_costs([draw, other])
-    assert "about $" in notes[0] and "is not known here" in notes[1]
+    assert "about $" in notes[0] and "is not known here" in notes[1] and "goes by" not in str(notes)
+    with_image = check_plan(plan(draws("Draw", "End", templates=["Garden", "Red"])))
+    here = [{"id": "1", "name": "Garden", "category": "image"}, {"id": "2", "name": "Red", "category": "palette"}]
+    [note] = notes_on_costs(await models_of(with_image, makers), go_by_images(with_image, here))
+    assert note.endswith("with the model FLUX, plus what the provider asks for the images it goes by.".replace("FLUX", draw["model"]))
+    assert go_by_images(check_plan(plan(draws("Draw", "End", templates=["Red"]))), here) == set()
 
     fake_db.seed("llm_vendors", {"id": "v", "vendor_name": "openai", "model_name": "dall-e-3", "modality": "image", "price_per_unit": 0.04})
     assert (await models_of(made, makers))[2]["price"] == "About $0.04 per image"

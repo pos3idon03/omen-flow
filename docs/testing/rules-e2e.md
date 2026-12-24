@@ -60,6 +60,7 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | An error of the model is told, a busy model is asked again | `test_runs`: `an_error_of_the_model_is_told`, `a_busy_model_is_asked_again` |
 | A plan runs each step once, also through reload and reopening from Threads | `test_plans`: `a_plan_runs_each_step_once_also_when_the_page_is_left` |
 | A video of an agent is ordered and paid once, is played and downloaded where it was asked for, and is there after a reload, also when the worker was killed while it was made | `test_videos`: `a_video_is_made_in_the_chat`, `a_killed_worker_does_not_lose_a_video_or_pay_it_twice` |
+| A logo, colours and an image are uploaded once and chosen in an agent. The colours are in what its model is asked, names are not, and the app puts the logo on the finished image. Who deletes one sees which agents use it | `test_artifacts`: `artifacts_of_the_settings_are_in_the_picture_of_an_agent` |
 | An agent with a plan shows its steps while it works, and its report is there once, also after a reload | `test_live_status`: `the_chat_shows_the_plan_and_the_report_once`, `the_test_chat_of_the_builder_does_so_too` |
 | A plan that is stopped while it waits does not do the guarded step | `test_plans`: `a_plan_that_is_stopped_while_it_waits_pays_nothing` |
 | A schedule that is due runs once, one for later does not run | `test_schedules`: `a_schedule_that_is_due_runs_once_and_one_for_later_does_not` |
@@ -68,6 +69,7 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | Planning goes on with the page closed, and only its owner sees the conversation | `test_workflow_planner`: `a_plan_is_made_with_the_page_closed_and_only_its_owner_sees_it` |
 | For a saved workflow the planner lists what to change and changes nothing itself; what a person has done is no longer open | `test_workflow_planner`: `a_saved_workflow_is_changed_by_a_person_who_follows_the_list` |
 | A changed copy is a new workflow, made only after each warning is confirmed; the original stays as it is. By hand, a new step needs only its name | `test_workflow_planner`: `steps_are_added_by_hand_or_in_a_changed_copy` |
+| The Soul Agent asks, proposes texts for the SOUL description, and saves only the sections that a person approves. What was typed in the form stays | `test_soul_agent`: `only_what_is_approved_of_a_proposal_is_saved` |
 
 ## Documents and tools
 

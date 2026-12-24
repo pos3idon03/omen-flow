@@ -24,7 +24,9 @@ from typing import Any, TypedDict
 from langchain_core.messages import AIMessage
 
 from app.dal import chat_dal, local_files, run_origin_dal, storage_dal, video_job_dal
+from app.features.llm_vendor.openrouter_media import FRAMES
 from app.features.queue.rate_limiter import limit_subject
+from app.features.templates import for_media
 from app.features.workflow import thread_lock
 from app.features.workflow.live_status import tell
 from app.features.workflow.run_event_stream import is_deleted
@@ -104,6 +106,7 @@ class Caller(TypedDict, total=False):
     plan_run_id: str
     origin: dict[str, Any]  # the channel, as in ``run_origins``
     sender: str  # with their channel: who counts as the person where a shared bot has no user
+    notes: str  # about the artifacts, for the end of the answer
     heard: bool  # the run got to know why there is no video, so it may have said it
 
 
@@ -149,17 +152,20 @@ def tested_by(user_id: str | None) -> Iterator[None]:
 
 
 class OpenRouterVideoModel:
-    """In the place of a chat model, as ``OpenRouterImageModel``. ``options`` says what to send next to the prompt."""
+    """In the place of a chat model, as ``OpenRouterImageModel``. ``options`` says what to send next to the prompt, and
+    ``with_image`` puts the image of the agent into an order."""
 
     only_draws = True
 
     def __init__(
         self, name: str, *, api_key: str | None, api_base: str | None, config_id: str,
         options: Callable[[], Awaitable[dict[str, Any]]],
+        with_image: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self.name = name
         self._at = provider.place_of(api_key, api_base)
         self._api_base, self._config_id, self._options = api_base, config_id, options
+        self._with_image = with_image
 
     def bind_tools(self, tools: Any, **_: Any) -> "OpenRouterVideoModel":
         return self
@@ -173,14 +179,20 @@ class OpenRouterVideoModel:
         prompt = image_prompt(messages).encode("utf-8", "ignore").decode().replace("\0", "")
         body = {"model": self.name, "prompt": prompt, **await self._options()}
         job = await _new_job(body, self._at, self._api_base, self._config_id)
-        return AIMessage("", additional_kwargs={"video": await _result_of(job, self._at)})
+        job["request"] = for_media.with_colours(await self._with_image(body) if self._with_image else body)
+        if notes := for_media.notes(of_a_video=True):
+            job["caller"]["notes"] = notes
+        made = await _result_of(job, self._at)  # with the notes of when it was ordered, which can be before this run of the step
+        notes = made["caller"].get("notes")
+        return AIMessage("", additional_kwargs={"video": made["storage_path"], **({"video_notes": notes} if notes else {})})
 
 
 # -- for the run -------------------------------------------------------------------------
 
 
 async def _new_job(body: dict[str, Any], at: provider.Place, api_base: str | None, config_id: str) -> dict[str, Any]:
-    """The row to insert. What stands in ``caller`` beside the columns is for ``video_finisher``."""
+    """The row to insert. What stands in ``caller`` beside the columns is for ``video_finisher``. The ``body`` has nothing
+    of the artifacts yet: when they are read again and are not the same, it is still the same order."""
     from app.features.workflow import chat_turns
 
     asked, caller = _for.get(), current_caller()
@@ -235,8 +247,8 @@ async def _count_others(new: dict[str, Any]) -> int:
     return sum(not any(mine.get(key) and mine[key] == other.get(key) for key in ("run_id", "plan_run_id")) for other in others)
 
 
-async def _result_of(new: dict[str, Any], at: provider.Place) -> str:
-    """Where the video of this job is stored. The job goes on when the waiting for it ends."""
+async def _result_of(new: dict[str, Any], at: provider.Place) -> dict[str, Any]:
+    """The job with its stored video. It goes on when the waiting for it ends."""
     try:
         # The DAL does not give way, so that no other request of this process comes in between. One of another can.
         count = await _count_others(new)
@@ -264,7 +276,7 @@ async def _result_of(new: dict[str, Any], at: provider.Place) -> str:
     if done["status"] != "stored":
         await _note_heard(done)
         raise VideoNotMadeError(done["reason"])
-    return done["storage_path"]
+    return done
 
 
 async def _note_heard(job: dict[str, Any]) -> None:
@@ -382,7 +394,8 @@ async def _order(
             return await _end(lease, "lost", NO_VIDEO + VIDEO_LATE)
         try:
             job_id, address = await provider.order(at, job["id"], job["request"])
-            return await lease.change(status="making", provider_job_id=job_id, polling_url=address)
+            order = {key: value for key, value in job["request"].items() if key != FRAMES}  # nobody needs the image again
+            return await lease.change(status="making", provider_job_id=job_id, polling_url=address, request=order)
         except provider.RefusedError as exc:
             seen = str(exc)
             if not (sent and exc.status in _NOT_NOW):

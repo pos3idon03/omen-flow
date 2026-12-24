@@ -47,8 +47,9 @@ describe('the log of nginx', () => {
 
 describe('the places that could load something a model named', () => {
   it('are the known ones: a new one has to decide what it loads', () => {
-    // ModelImage decides; the two others show the QR code of a second factor and the photo of the person.
-    expect(filesWith(/<img\b.*(?:\n\s*)?src=/).filter((file) => !/settings\//.test(file))).toEqual(['components/shared/ModelImage.tsx']);
+    // ModelImage decides; the others show the QR code of a second factor, the photo of the person, and in the builder a
+    // stored artifact, which only usePicture loads, from the address that the server of the app gives.
+    expect(filesWith(/<img\b.*(?:\n\s*)?src=/).filter((file) => !/settings\/|artifacts\/ArtifactPreview/.test(file))).toEqual(['components/shared/ModelImage.tsx']);
     expect(filesWith(/<ReactMarkdown/)).toEqual([expect.stringMatching(/^components\/shared\/(ChatMarkdown|MarkdownContent)\.tsx$/)]);
     // Only a stored video, from the address that the server of the app gives.
     expect(filesWith(/<video/)).toEqual(['components/shared/ModelVideo.tsx']);

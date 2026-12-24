@@ -11,6 +11,8 @@ export interface PlanStep {
   why: string;
   /** Only an agent has it. */
   needs_knowledge?: boolean;
+  /** The names of the artifacts it uses. */
+  templates?: string[];
 }
 
 /** A node of the bundle. */
@@ -21,6 +23,7 @@ export type StepEdge = Omit<EdgeResponse, 'workflow_id'>;
 export interface Step extends StepNode {
   why: string;
   needsKnowledge: boolean;
+  templates: string[];
 }
 
 /** What a person has to confirm. Without a text: this step only reads with these tools. */

@@ -142,7 +142,7 @@ async def test_the_parts_of_the_prompt_have_this_order_and_each_is_there_once(ag
         "# ROLE\nClerk", "# EXECUTION PROTOCOL (SOP)\nSearch the web", "# CONSTRAINTS\nBe short",
         "## Available Tools\n- **Web**: Finds pages", "## Toolkit Reference", "<manual>\n### Web\nGive it words.\n</manual>",
         "## Runtime Directives\n- You MUST format your final response as valid JSON.", "## Tool Usage Protocol",
-        "## Document Templates", "## Relevant Company Context\nWe sell lamps.", "## Past Experience",
+        "## Templates and artifacts", "## Relevant Company Context\nWe sell lamps.", "## Past Experience",
         "[Generated Files — Ready to Attach]", "Your final response is delivered to the Telegram sender",
         "## Current Date/Time", "## Knowledge Store Retrieval", *last, "## Long documents in this conversation",
         "## Execution Plan\nFollow these steps in order to complete the task:\n1. Search for the hours\n2. Write them down",

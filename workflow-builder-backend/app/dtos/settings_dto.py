@@ -1,9 +1,9 @@
 """Request/Response DTOs for system settings endpoints."""
 
 import uuid
-from typing import Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 
 class UpdateSystemSettingsRequest(BaseModel):
@@ -165,3 +165,58 @@ class SystemSettingsResponse(BaseModel):
     )
     created_at: Optional[str] = Field(None, description="ISO-8601 UTC creation timestamp")
     updated_at: Optional[str] = Field(None, description="ISO-8601 UTC last-update timestamp")
+
+
+class SoulMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+_FormText = Annotated[str, Field(max_length=20_000)]  # more than the agents read, so that a long text can be shortened
+
+
+class SoulFields(BaseModel):
+    """What stands in the form now, saved or not. Empty text for an empty section."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    soul_north_star: _FormText
+    soul_entity_profile: _FormText
+    soul_voice_tone_style: _FormText
+    soul_operational_logic: _FormText
+    soul_cultural_values: _FormText
+
+
+class DraftSoulRequest(BaseModel):
+    messages: list[SoulMessage] = Field(
+        ..., min_length=1, max_length=40, description="The conversation, oldest first. The last message is of the user",
+    )
+    fields: SoulFields
+    proposed: dict[str, _FormText] = Field(
+        default_factory=dict,
+        description="The texts of the agent that still wait for approval, by section. Empty for a section that would be cleared",
+    )
+
+    @field_validator("proposed")
+    @classmethod
+    def _only_sections(cls, proposed: dict[str, str]) -> dict[str, str]:
+        if not proposed.keys() <= SoulFields.model_fields.keys():
+            raise ValueError("Only the sections of the SOUL description can be proposed.")
+        return proposed
+
+    @field_validator("messages")
+    @classmethod
+    def _the_user_speaks_last(cls, messages: list[SoulMessage]) -> list[SoulMessage]:
+        if messages[-1].role != "user":
+            raise ValueError("The last message must be of the user.")
+        return messages
+
+
+class DraftSoulResponse(BaseModel):
+    """An answer of the Soul Agent. Nothing of it is saved."""
+
+    say: str
+    fields: Optional[dict[str, str]] = Field(
+        None, description="The whole new text of each section that differs from the form with the waiting proposals, empty to clear it. "
+        "The text of the form itself when the section goes back to it. Null for a question",
+    )

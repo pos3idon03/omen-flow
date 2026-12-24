@@ -268,6 +268,7 @@ class PlannerToolSelection(BaseModel):
     message: str
     planner_analysis: dict[str, Any] = Field(default_factory=dict)
     recommended_tools: list[Any] = Field(default_factory=list)
+    recommended_artifacts: Optional[list[dict[str, str]]] = Field(None, description="Those that are here, each with id, name, category and reason")
     analysis: Optional[dict[str, Any]] = None
 
 

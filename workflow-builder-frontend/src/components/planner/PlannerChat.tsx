@@ -6,13 +6,13 @@ import ChatMarkdown from '../shared/ChatMarkdown';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
 import LostConnection from '../shared/LostConnection';
 import MessageExportMenu from '../shared/MessageExportMenu';
-import type { PlannerState } from '../../hooks/usePlanner';
+import type { PlannerChatState } from '../../hooks/usePlanner';
 import { WAITS_FOR_PLACE } from '../../hooks/useWaitsForPlace';
 import type { PlannerLine } from '../../types/planner';
 import { firstPress } from '../../utils/firstPress';
 
 interface PlannerChatProps<Line extends PlannerLine> {
-  chat: PlannerState<Line>;
+  chat: PlannerChatState<Line>;
   title: string;
   /** What the planner does now. */
   doing: string;
@@ -45,7 +45,7 @@ export default function PlannerChat<Line extends PlannerLine>({
   chat, title, doing, onSend, sendLabel, boxLabel, placeholder, boxRef, isLarge, isClosed = false, empty, actionsOf,
   belowAnswer, isWide, active = true, children,
 }: PlannerChatProps<Line>) {
-  const { messages, input, setInput, running, loadingHistory, isNotLoaded, problem, notice } = chat;
+  const { messages, input, setInput, running, loadingHistory = false, isNotLoaded = false, problem, notice } = chat;
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastRef = useRef<HTMLDivElement>(null);
   const last = messages[messages.length - 1];
@@ -113,7 +113,8 @@ export default function PlannerChat<Line extends PlannerLine>({
             >
               {msg.role === 'assistant' ? (
                 <>
-                  <ChatMarkdown content={msg.content} className="max-w-none break-words text-sm leading-relaxed" />
+                  {/* It can repeat what the person has pasted from anywhere. */}
+                  <ChatMarkdown untrusted content={msg.content} className="max-w-none break-words text-sm leading-relaxed" />
                   {belowAnswer?.(msg)}
                   {msg.content.trim() && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -133,7 +134,7 @@ export default function PlannerChat<Line extends PlannerLine>({
         {children}
 
         {running && (
-          <LostConnection connection={chat.connection} goesOn="The planner keeps working on the server." isHidden={!active} />
+          <LostConnection connection={chat.connection ?? 'open'} goesOn="The planner keeps working on the server." isHidden={!active} />
         )}
         {notice && <p role="status" className="text-xs text-ink-muted">{notice}</p>}
         {problem && <p role="alert" className="text-sm text-danger break-words">{problem}</p>}

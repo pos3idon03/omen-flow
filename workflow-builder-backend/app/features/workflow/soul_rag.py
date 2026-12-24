@@ -22,6 +22,7 @@ from app.features.rag.embedding_manager import (
     generate_embeddings,
 )
 from app.features.settings.settings_manager import (
+    SOUL_SECTIONS,
     get_soul_description,
     get_system_embedding_model_string,
 )
@@ -51,23 +52,6 @@ _CHUNK_OVERLAP = 100
 _DEFAULT_TOP_K = 5
 _MAX_QUERIES = 4
 _MIN_SIMILARITY = 0.3
-
-# ── SOUL fields and their human-readable headings ──────────────────────
-_SOUL_FIELDS = [
-    "soul_north_star",
-    "soul_entity_profile",
-    "soul_voice_tone_style",
-    "soul_operational_logic",
-    "soul_cultural_values",
-]
-
-_SOUL_HEADINGS: dict[str, str] = {
-    "soul_north_star": "North Star (Vision & Mission)",
-    "soul_entity_profile": "Entity Profile",
-    "soul_voice_tone_style": "Voice, Tone, and Style",
-    "soul_operational_logic": "Operational Logic & Workflows",
-    "soul_cultural_values": "Cultural Context & Values",
-}
 
 # ── Intent mapping table ───────────────────────────────────────────────
 # Each entry: (frozenset of trigger keywords, query template)
@@ -249,7 +233,7 @@ def _chunk_soul_sections(soul_markdown: str) -> list[dict[str, Any]]:
             global_idx += 1
         return raw
 
-    heading_to_field = {v: k for k, v in _SOUL_HEADINGS.items()}
+    heading_to_field = {v: k for k, v in SOUL_SECTIONS.items()}
 
     i = 1
     while i < len(splits):

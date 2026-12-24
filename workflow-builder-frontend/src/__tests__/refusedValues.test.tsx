@@ -7,7 +7,7 @@ import JobPositionsPage from '../pages/JobPositionsPage';
 import LLMVendorsPage from '../pages/LLMVendorsPage';
 import OfficePage from '../pages/OfficePage';
 import RAGDetailPage from '../pages/RAGDetailPage';
-import TemplateUploadModal from '../components/modals/TemplateUploadModal';
+import ArtifactModal from '../components/artifacts/ArtifactModal';
 import apiClient from '../api/client';
 import { useUIStore } from '../stores/uiStore';
 import { asRole } from './asRole';
@@ -116,11 +116,12 @@ it('says when a department could not be deleted', async () => {
   expect(screen.getByText('Finance')).toBeInTheDocument();
 });
 
-it('says at the form why a template was not taken', async () => {
+it('says at the form why an artifact was not taken', async () => {
   const onClose = vi.fn();
-  render(<TemplateUploadModal open onClose={onClose} onUpload={() => Promise.reject(refused(400, 'This type is not allowed.'))} />);
-  await userEvent.type(screen.getByLabelText('Template Name'), 'Deck');
-  await userEvent.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, new File(['x'], 'deck.pdf'));
+  post.mockRejectedValue(refused(400, 'This type is not allowed.'));
+  render(<ArtifactModal editing="file" onClose={onClose} onSaved={vi.fn()} />);
+  await userEvent.selectOptions(screen.getByLabelText('Category'), 'report');
+  await userEvent.upload(screen.getByLabelText('File'), new File(['x'], 'deck.pdf'));
   await press('Upload');
   await showsAtForm('This type is not allowed.');
   expect(onClose).not.toHaveBeenCalled();

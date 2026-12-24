@@ -217,7 +217,7 @@ async def test_the_example_is_a_good_plan_and_the_prompt_stays_short(fake_db):
     space: dict = {}
     exec(EXAMPLE["steps"][1]["code"], space)  # our own
     assert space["run"](EXAMPLE["steps"][1]["sample_input"]) == {"status": "needs_approval", "amount": "240"}
-    assert len(SYSTEM_PROMPT) <= 14_862
+    assert len(SYSTEM_PROMPT) <= 16_300  # each turn pays for it, and a model follows fewer rules of a longer one
 
 
 def test_the_model_knows_what_is_here():

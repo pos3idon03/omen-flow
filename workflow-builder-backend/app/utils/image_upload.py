@@ -30,8 +30,9 @@ from langchain_core.messages import AIMessage
 
 from app.dal import storage_dal
 from app.features.shared_files import names
+from app.features.templates import for_media
 from app.utils.errors import IMAGE_NOT_STORED as NOT_STORED
-from app.utils.errors import MAY_BE_PAID, FileStorageError, VideoNotReadyError
+from app.utils.errors import ABOUT_ARTIFACTS, MAY_BE_PAID, FileStorageError, VideoNotReadyError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
@@ -50,7 +51,10 @@ _HTTP_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 # a limit for the text before it, a long text made of beginnings of images is read at once.
 MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]{0,500}\]\((https?://[^\s()]+)\)")
 
-_VIDEO_RE = re.compile(r"\[Generated video\]\(https?://[^\s()]+/storage/v1/object/sign/[^\s()]+\)")
+_ADDRESS = "Generated Image URL: "
+_NOTE = rf"{re.escape(ABOUT_ARTIFACTS)}[^\n]*"
+_NOTES_RE = re.compile(rf"^{_NOTE}$", re.MULTILINE)
+_VIDEO_RE = re.compile(rf"\[Generated video\]\(https?://[^\s()]+/storage/v1/object/sign/[^\s()]+\)(?:\s*\n{_NOTE})*")
 
 _KNOWN_EPHEMERAL_HOSTS = frozenset({
     "oaidalleapiprodscus.blob.core.windows.net",
@@ -69,17 +73,22 @@ _EXT_TO_MIME: dict[str, str] = {v: k for k, v in _MIME_TO_EXT.items()}
 
 def is_paid_already(text: str) -> bool:
     """Whether another try at this answer would pay again: it is a video, or tells of an image or a video that is paid, or
-    may be, although nobody can see it."""
-    return is_video(text) or any(words in text for words in MAY_BE_PAID)
+    may be, although nobody can see it, or is an image with a note about artifacts. Who only repeats such a note made nothing."""
+    return is_video(text) or any(words in text for words in MAY_BE_PAID) or _ADDRESS in text and ABOUT_ARTIFACTS in text
 
 
 def video_link(signed_url: str) -> str:
-    """The whole answer of a video model."""
+    """The whole answer of a video model, but for the notes about artifacts."""
     return f"[Generated video]({signed_url})"
 
 
 def is_video(text: str) -> bool:
     return bool(_VIDEO_RE.fullmatch(text.strip()))
+
+
+def without_notes(text: str) -> str:
+    """For a model that draws, which would draw the words of the notes about artifacts too."""
+    return _NOTES_RE.sub("", text)
 
 
 IMAGE_FOLDER = f"{storage_dal.MADE_BY_RUNS}/image"
@@ -93,10 +102,13 @@ class _NotStoredError(Exception):
 
 
 def keep_notice(answer: Any, sources: Iterable[str]) -> Any:
-    """The content of an answer, with ``NOT_STORED`` when one of its sources says so: a model that sums up can leave it out."""
-    notice = next((s[s.index(NOT_STORED):].split("\n", 1)[0] for s in sources if NOT_STORED in s), "")
-    text = extract_text_content(answer)
-    return answer if not notice or NOT_STORED in text else f"{text}\n\n{notice}".strip()
+    """The content of an answer, with ``NOT_STORED`` and the notes about artifacts when its sources have them: a model that
+    sums up can leave them out."""
+    sources, text = list(sources), extract_text_content(answer)
+    lost = next((s[s.index(NOT_STORED):].split("\n", 1)[0] for s in sources if NOT_STORED in s), "")
+    notices = [lost] if lost and NOT_STORED not in text else []
+    notices += [note for note in dict.fromkeys(note for s in sources for note in _NOTES_RE.findall(s)) if note not in text]
+    return f"{text}\n\n{'\n'.join(notices)}".strip() if notices else answer
 
 
 async def extract_and_upload_images(msg: AIMessage) -> AIMessage:
@@ -127,6 +139,7 @@ async def extract_and_upload_images(msg: AIMessage) -> AIMessage:
 
 async def _link_video(msg: AIMessage) -> AIMessage:
     """The link to the stored video in ``additional_kwargs["video"]``. Made here, as the guard could change its address."""
+    notes = msg.additional_kwargs.pop("video_notes", "")
     if not (path := msg.additional_kwargs.pop("video", None)):
         return msg
     try:
@@ -136,7 +149,7 @@ async def _link_video(msg: AIMessage) -> AIMessage:
         link = ""
     if not link:  # it is there, and whoever finishes the job tries again
         raise VideoNotReadyError()
-    msg.content = video_link(link)
+    msg.content = "\n\n".join(filter(None, [video_link(link), notes]))
     return msg
 
 
@@ -174,9 +187,9 @@ async def _upload_image_blocks(msg: AIMessage) -> AIMessage:
 
     if markdown_parts or lost:
         url_section = "\n".join(
-            f"Generated Image URL: {u}" for u in uploaded_urls
+            f"{_ADDRESS}{u}" for u in uploaded_urls
         )
-        image_md = "\n\n".join(filter(None, [*markdown_parts, url_section, lost]))
+        image_md = "\n\n".join(filter(None, [*markdown_parts, url_section, lost, markdown_parts and for_media.notes()]))
         existing = extract_text_content(msg.content or "")
         existing = existing.strip().strip("\u200b").strip()
         msg.content = f"{existing}\n\n{image_md}" if existing else image_md
@@ -283,9 +296,10 @@ async def _upload_from_http(url: str, label: Any) -> str | None:
 
 
 async def _do_upload(file_bytes: bytes, mime: str, label: Any) -> str:
-    """Upload raw bytes to the storage and return the signed URL. ``_NotStoredError`` when there is none."""
+    """Upload a generated picture, with the logo of its agent, and return the signed URL. ``_NotStoredError`` when there is none."""
     ext = _MIME_TO_EXT.get(mime, "png")
     filename = f"generated_image.{ext}"
+    file_bytes = await for_media.with_logo(file_bytes)
 
     try:
         result = await storage_dal.upload_file(

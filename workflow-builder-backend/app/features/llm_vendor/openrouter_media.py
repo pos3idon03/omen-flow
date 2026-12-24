@@ -3,14 +3,17 @@
 import itertools
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from app.dtos.llm_vendor_dto import MediaChoice, MediaOption, MediaPrice
 from app.features.llm_vendor.openrouter_prices import json_of, read_list, read_models
+from app.features.templates.pictures import PictureLimits
 from app.utils.errors import NO_VIDEO, ImageNotMadeError, VideoNotMadeError
 
+FRAMES, _FIRST = "frame_images", "first_frame"
+_MOST_REFERENCES = 16  # that OpenRouter takes
 _OPTIONS = ("resolution", "aspect_ratio", "quality", "output_format")
 _SOUND = "generate_audio"
 _VALUE = re.compile(r"[A-Za-z0-9.:_-]{1,20}")
@@ -25,6 +28,7 @@ _FOR_WHAT_IS_SENT = re.compile(
     r"cents_per_second_(video_continuation|reference)_.+|cents_per_image_input|reference_images|input_video_seconds(_.+)?"
 )
 
+ImageParts = Callable[[PictureLimits | None], Awaitable[list[dict[str, Any]]]]  # the images of an agent for a model that takes so many
 _Rows = list[tuple[dict[str, MediaChoice], float]]  # for which options, and the price
 
 
@@ -34,6 +38,7 @@ class MediaModel:
     options: tuple[MediaOption, ...] = ()
     prices: tuple[MediaPrice, ...] = ()  # of an image model: ``image_prices``
     only_vector: bool = False
+    takes: PictureLimits | None = None  # images to go by, or for a video the one that it begins with
 
 
 async def image_models() -> dict[str, MediaModel]:
@@ -80,6 +85,27 @@ async def video_options_to_send(name: str, chosen: dict[str, MediaChoice]) -> di
     return _with_defaults(model, chosen)
 
 
+async def image_options(name: str, chosen: dict[str, MediaChoice], images: ImageParts) -> dict[str, Any]:
+    """``options_to_send``, with the images of the agent as ``input_references``:
+    https://openrouter.ai/docs/guides/overview/multimodal/image-generation"""
+    options = await options_to_send(name, chosen)
+    model = (await image_models()).get(name.lower())
+    parts = await images(model.takes if model else None)
+    return {**options, "input_references": parts} if parts else options
+
+
+async def with_first_frame(name: str, chosen: dict[str, MediaChoice], images: ImageParts, order: dict[str, Any]) -> dict[str, Any]:
+    """This order of a video, which begins with the image of the agent and has its shape when nobody has chosen another:
+    https://openrouter.ai/docs/guides/overview/multimodal/video-generation"""
+    model = (await video_models()).get(name.lower())
+    parts = await images(model.takes if model else None)
+    if not parts:
+        return order
+    if "aspect_ratio" not in chosen:
+        order = {option: value for option, value in order.items() if option != "aspect_ratio"}
+    return {**order, FRAMES: [{**part, "frame_type": _FIRST} for part in parts]}
+
+
 def _with_defaults(model: MediaModel, chosen: dict[str, MediaChoice]) -> dict[str, MediaChoice]:
     return {option.name: chosen.get(option.name, option.default) for option in model.options}
 
@@ -119,7 +145,17 @@ def _image_model(model: dict[str, Any]) -> MediaModel:
         writes_text=writes_text,
         options=_options(given),
         only_vector=formats == ["svg"],
+        takes=_limits(parameters.get("input_references")),
     )
+
+
+def _limits(said: Any) -> PictureLimits | None:
+    most, *others = (_whole(said.get(name)) for name in ("max", "min_edge", "max_edge", "max_pixels")) if isinstance(said, dict) else (None,)
+    return PictureLimits(min(most, _MOST_REFERENCES), others[0] or 1, *others[1:]) if most else None
+
+
+def _whole(value: Any) -> int | None:
+    return value if type(value) is int and value > 0 else None
 
 
 def _video_model(model: dict[str, Any]) -> MediaModel:
@@ -133,7 +169,11 @@ def _video_model(model: dict[str, Any]) -> MediaModel:
         ][:_MOST_VALUES],
         _SOUND: [False, True] if _sound_can_be_chosen(model) else [],
     })
-    return MediaModel(options=options, prices=tuple(_video_prices(model.get("pricing_skus"), options, model.get("generate_audio") is True)))
+    frames = model.get("supported_frame_images")
+    return MediaModel(
+        options=options, prices=tuple(_video_prices(model.get("pricing_skus"), options, model.get("generate_audio") is True)),
+        takes=PictureLimits(1) if isinstance(frames, list) and _FIRST in frames else None,
+    )
 
 
 def _sound_can_be_chosen(model: dict[str, Any]) -> bool:
@@ -185,7 +225,7 @@ def _prices_of_endpoint(endpoint: Any, options: tuple[MediaOption, ...]) -> list
     for line in lines if isinstance(lines, list) else []:
         if not isinstance(line, dict):
             return []
-        if line.get("billable") in ("input_image", "input_reference"):  # an agent sends none
+        if line.get("billable") in ("input_image", "input_reference"):  # only for the images of an agent: the price is that of the result
             continue
         variant = line.get("variant")
         when = _when(variant.split("_") if isinstance(variant, str) else [], options)

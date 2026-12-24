@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardCheck, Wrench } from 'lucide-react';
+import { ClipboardCheck, Palette, Wrench } from 'lucide-react';
 import Button from '../shared/Button';
 import PlannerChat from '../planner/PlannerChat';
 import { getPlannerConversation, startAgentPlanner } from '../../api/agents';
+import { useTemplateStore } from '../../stores/templateStore';
+import { CATEGORIES } from '../../utils/artifacts';
 import { usePlanner } from '../../hooks/usePlanner';
 import { parsePlannedPrompt, type PlannedPrompt } from '../../utils/parsePlannedPrompt';
 import type {
@@ -11,6 +13,7 @@ import type {
   PlannerAnalysis,
   PlannerConversation,
   PlannerConversationMessage,
+  PlannerRecommendedArtifact,
   PlannerRecommendedTool,
   PlannerToolSelection,
 } from '../../types/agent';
@@ -28,6 +31,8 @@ interface AgentPlannerChatPanelProps {
 interface ChatLine extends PlannerLine {
   /** The tools that the person ticked for this answer, and what it was made from. Not known in an older conversation. */
   tools?: PlannerRecommendedTool[];
+  /** All that were recommended for it, also those that the person left out. */
+  artifacts?: PlannerRecommendedArtifact[] | null;
   analysis?: PlannerAnalysis;
 }
 
@@ -44,13 +49,54 @@ async function readConversation(id: string): Promise<PlannerConversation> {
 }
 
 const lineOf = ({ role, content, metadata }: PlannerConversationMessage): ChatLine => ({
-  role, content, tools: metadata?.recommended_tools, analysis: metadata?.analysis,
+  role,
+  content,
+  tools: metadata?.recommended_tools,
+  artifacts: metadata?.recommended_artifacts,
+  analysis: metadata?.analysis,
 });
 
 /** The lines of the log for an event about a phase. */
 function logged({ type, phase, content }: AgentPlannerStreamEvent): string[] {
   if (type === 'phase_update') return content ? [content] : [];
   return [`${type === 'phase_start' ? 'Start' : 'Done'}: ${phase || 'unknown'}`];
+}
+
+interface ChoiceCardProps {
+  name: string;
+  kind?: string;
+  reason: string;
+  checked: boolean;
+  onToggle: () => void;
+}
+
+function ChoiceCard({ name, kind, reason, checked, onToggle }: ChoiceCardProps) {
+  return (
+    <label className="flex items-start gap-2 cursor-pointer rounded border border-line bg-surface p-2">
+      <input type="checkbox" className="mt-0.5" checked={checked} onChange={onToggle} />
+      <span className="flex flex-col gap-0.5 min-w-0 break-words">
+        <span className="text-xs font-medium text-ink">{name}</span>
+        {kind && <span className="text-xs text-ink-subtle">{kind}</span>}
+        <span className="text-xs text-ink-muted">{reason}</span>
+      </span>
+    </label>
+  );
+}
+
+/** The set with the item, or without it when it was there. */
+function toggled(set: Set<string>, item: string): Set<string> {
+  const next = new Set(set);
+  if (!next.delete(item)) next.add(item);
+  return next;
+}
+
+const isLogo = ({ category }: PlannerRecommendedArtifact) => category === 'logo';
+
+/** All but the logos, and one logo: the one that the person ticked, or else the first. `choices` has what the person decided, by id. */
+function tickedOf(artifacts: PlannerRecommendedArtifact[], choices: Record<string, boolean>): PlannerRecommendedArtifact[] {
+  const logos = artifacts.filter(isLogo);
+  const logo = logos.find(({ id }) => choices[id]) ?? logos[0];
+  return artifacts.filter((one) => (!isLogo(one) || one === logo) && choices[one.id] !== false);
 }
 
 /** The planner that writes the prompt of an agent. */
@@ -63,6 +109,9 @@ export default function AgentPlannerChatPanel({
 }: AgentPlannerChatPanelProps) {
   const [toolSelection, setToolSelection] = useState<PlannerToolSelection | null>(null);
   const [selectedToolSet, setSelectedToolSet] = useState<Set<string>>(new Set());
+  /** Of recommended artifacts, see `tickedOf`. The server does not keep them, so they can also be made at the answer. */
+  const [choices, setChoices] = useState<Record<string, boolean>>({});
+  const fetchTemplates = useTemplateStore((s) => s.fetchTemplates);
   const autoStartedRef = useRef(false);
 
   const choose = useCallback((selection: PlannerToolSelection | null) => {
@@ -84,9 +133,18 @@ export default function AgentPlannerChatPanel({
       }
       if (event.type !== 'result' || !event.content) return undefined;
       choose(null);
-      return { role: 'assistant', content: event.content, tools: event.recommended_tools, analysis: event.analysis };
+      return {
+        role: 'assistant',
+        content: event.content,
+        tools: event.recommended_tools,
+        artifacts: event.recommended_artifacts,
+        analysis: event.analysis,
+      };
     },
-    onOpen: (talk) => choose(talk?.tool_selection ?? null),
+    onOpen: (talk) => {
+      choose(talk?.tool_selection ?? null);
+      if (!talk) setChoices({});
+    },
     isAnswered: (talk) => !!talk.tool_selection,
     outdatedCodes: ['choice_not_open'],
   });
@@ -96,6 +154,9 @@ export default function AgentPlannerChatPanel({
   const analysis = toolSelection?.analysis ?? last?.analysis;
   const proposedTools = toolSelection?.recommended_tools ?? [];
   const usedTools = last?.tools ?? [];
+  const artifacts = (toolSelection ?? { recommended_artifacts: last?.artifacts }).recommended_artifacts ?? [];
+  const ticked = tickedOf(artifacts, choices);
+  const hasArtifacts = messages.some((line) => line.artifacts?.length) || artifacts.length > 0;
   const log = chat.progress.flatMap(logged);
   const phase = chat.progress.filter((event) => event.type === 'phase_start').pop()?.phase ?? '';
 
@@ -123,21 +184,28 @@ export default function AgentPlannerChatPanel({
     return () => clearTimeout(timer);
   }, [initialIntent, runPlanner]);
 
-  const toggleTool = (name: string) => {
-    setSelectedToolSet((prev) => {
-      const n = new Set(prev);
-      if (n.has(name)) n.delete(name);
-      else n.add(name);
-      return n;
-    });
+  // "Use this prompt" has to know which of the chosen ones is a logo, and what is still stored.
+  useEffect(() => {
+    if (hasArtifacts) void fetchTemplates();
+  }, [hasArtifacts, fetchTemplates]);
+
+  const chooseArtifacts = (isChosen: (one: PlannerRecommendedArtifact) => boolean) =>
+    setChoices((prev) => ({ ...prev, ...Object.fromEntries(artifacts.map((one) => [one.id, isChosen(one)])) }));
+
+  const toggleArtifact = (own: PlannerRecommendedArtifact) => {
+    const isTicked = !ticked.includes(own);
+    chooseArtifacts((one) => (one === own ? isTicked : ticked.includes(one) && !(isTicked && isLogo(own) && isLogo(one))));
   };
 
-  const selectAllTools = () => {
+  const selectAll = () => {
     setSelectedToolSet(new Set(proposedTools.map((t) => t.name)));
+    const logo = ticked.find(isLogo) ?? artifacts.find(isLogo);
+    chooseArtifacts((one) => !isLogo(one) || one === logo);
   };
 
-  const clearAllTools = () => {
+  const clearAll = () => {
     setSelectedToolSet(new Set());
+    chooseArtifacts(() => false);
   };
 
   /** "Use this prompt", at an answer that is one. */
@@ -147,13 +215,31 @@ export default function AgentPlannerChatPanel({
       <Button
         size="sm"
         type="button"
-        onClick={() => onUsePrompt?.({ ...planned, tools: line.tools?.map((t) => t.name) ?? planned.tools })}
+        onClick={() => onUsePrompt?.({
+          ...planned,
+          tools: line.tools?.map((t) => t.name) ?? planned.tools,
+          artifacts: tickedOf(line.artifacts ?? [], choices),
+        })}
       >
         <ClipboardCheck size={12} />
         Use this prompt
       </Button>
     );
   };
+
+  const artifactCards = artifacts.map((one) => (
+    <ChoiceCard
+      key={one.id}
+      name={one.name}
+      kind={CATEGORIES.find(({ value }) => value === one.category)?.label ?? one.category}
+      reason={one.reason}
+      checked={ticked.includes(one)}
+      onToggle={() => toggleArtifact(one)}
+    />
+  ));
+  const oneLogo = artifacts.filter(isLogo).length > 1 && (
+    <p className="my-2 text-xs text-ink-muted">An agent has one logo. Tick the one that fits.</p>
+  );
 
   return (
     <PlannerChat
@@ -193,29 +279,28 @@ export default function AgentPlannerChatPanel({
               </p>
             ) : (
               proposedTools.map((tool) => (
-              <label
-                key={tool.name}
-                className="flex items-start gap-2 cursor-pointer rounded border border-line bg-surface p-2"
-              >
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
+                <ChoiceCard
+                  key={tool.name}
+                  name={tool.name}
+                  reason={tool.reason}
                   checked={selectedToolSet.has(tool.name)}
-                  onChange={() => toggleTool(tool.name)}
+                  onToggle={() => setSelectedToolSet((prev) => toggled(prev, tool.name))}
                 />
-                <span className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-xs font-medium text-ink">{tool.name}</span>
-                  <span className="text-xs text-ink-muted">{tool.reason}</span>
-                </span>
-              </label>
               ))
             )}
           </div>
+          {artifacts.length > 0 && (
+            <fieldset className="min-w-0">
+              <legend className="mb-2 text-xs font-medium text-accent-ink">Templates / Artifacts</legend>
+              {oneLogo}
+              <div className="space-y-2 max-h-48 overflow-y-auto">{artifactCards}</div>
+            </fieldset>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" type="button" onClick={selectAllTools}>
+            <Button size="sm" variant="secondary" type="button" onClick={selectAll}>
               Select all
             </Button>
-            <Button size="sm" variant="secondary" type="button" onClick={clearAllTools}>
+            <Button size="sm" variant="secondary" type="button" onClick={clearAll}>
               Clear all
             </Button>
             <Button
@@ -277,6 +362,19 @@ export default function AgentPlannerChatPanel({
             ))}
           </div>
         </div>
+      )}
+
+      {!toolSelection && artifacts.length > 0 && (
+        <fieldset className="min-w-0 rounded-lg border border-accent/40 bg-accent-soft p-3">
+          <legend className="sr-only">Templates / Artifacts for this agent</legend>
+          <div aria-hidden className="flex items-center gap-1.5">
+            <Palette size={12} className="text-accent-ink" />
+            <p className="text-xs font-medium text-accent-ink">Templates / Artifacts for this agent</p>
+          </div>
+          <p className="my-2 text-xs text-ink-muted">"Use this prompt" adds those that are ticked.</p>
+          {oneLogo}
+          <div className="space-y-2">{artifactCards}</div>
+        </fieldset>
       )}
     </PlannerChat>
   );

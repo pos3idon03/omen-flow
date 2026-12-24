@@ -14,7 +14,8 @@ import CopyButton from './CopyButton';
 import StepModelLine from './StepModelLine';
 
 const TABS: Record<string, string> = {
-  general: 'General', llm: 'LLM', prompt: 'Prompt', skills: 'Skills', knowledge: 'Knowledge', templates: 'Templates', config: 'Config',
+  general: 'General', llm: 'LLM', prompt: 'Prompt', skills: 'Skills', knowledge: 'Knowledge', templates: 'Templates / Artifacts',
+  config: 'Config',
 };
 const isCode = (key: string | null) => key === 'code' || key === 'sample_input';
 /** What a person does with a field that is to have no value. */
@@ -22,6 +23,8 @@ const EMPTIED: Record<string, string> = {
   rules: 'Remove this rule.',
   tools: 'Choose none.',
   knowledge_store: 'Choose none.',
+  templates: 'Choose none.',
+  logo_placement: 'Choose bottom right and small.',
   makes: 'Choose the system default model.',
 };
 const emptiedOf = (key: string | null) => EMPTIED[key ?? ''] ?? 'Empty this field.';

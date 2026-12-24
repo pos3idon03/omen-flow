@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.dal import llm_dal, rag_dal, tool_dal
+from app.features.templates.catalogue import artifacts_here
 from app.features.workflow.arrows import APPROVED, REJECTED, has_supervisor
 from app.features.workflow.workflow_manager import get_manifest
 from app.features.workflow_planner.editor_fields import (
@@ -77,6 +78,7 @@ async def known_here(makers: Sequence[Maker]) -> Known:
         stores={str(row["id"]): row["name"] for row in await rag_dal.list_stores(include_thread_scoped=False)},
         models={str(row["id"]): f"{row['vendor_name']}/{row['name']}" for row in await llm_dal.list_llm_configs()},
         makers=makers,
+        artifacts=await artifacts_here(),
     )
 
 

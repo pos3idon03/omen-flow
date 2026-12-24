@@ -214,6 +214,20 @@ export default function DocumentationPage() {
             </div>
           </CollapsibleSection>
 
+          <CollapsibleSection title="Templates / Artifacts">
+            <p className="text-sm text-ink-muted mb-3">
+              Images, logos, color palettes and documents are stored once under Settings and used in all agents and
+              workflows. Choose them in the tab <strong className="font-medium text-ink">Templates / Artifacts</strong> of
+              an agent or a step, or upload a new one there. Everyone who can sign in to the builder can see them.
+            </p>
+            <ul className="list-disc space-y-1.5 pl-4 text-sm text-ink-muted marker:text-ink-subtle">
+              <li>Write a good description: agents and planners choose by it.</li>
+              <li>An agent that makes images gets chosen images as references, if its model takes them, and colors as codes.</li>
+              <li>The app puts the logo onto the finished image, in the corner and size you choose. It is not sent to the model.</li>
+              <li>An agent that makes videos takes one image as the first frame, if its model can. It uses no logo.</li>
+            </ul>
+          </CollapsibleSection>
+
           {/* Section 3: Reasoning Strategies */}
           <CollapsibleSection title="Reasoning Strategies">
             <p className="text-sm text-ink-muted mb-4">

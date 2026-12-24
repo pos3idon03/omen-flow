@@ -13,6 +13,7 @@ from app.dtos.exchange_dto import (
     ExportedWorkflow,
     ImportWarning,
 )
+from app.features.exchange.artifact_references import name_artifacts
 from app.features.exchange.sanitizer import (
     sanitize_agent_for_export,
     sanitize_workflow_for_export,
@@ -48,6 +49,7 @@ async def export_bundle(
     for wf_id in workflow_ids:
         wf_data = await _export_single_workflow(wf_id)
         sanitized, warnings = sanitize_workflow_for_export(wf_data)
+        await name_artifacts([node["config"] for node in sanitized.get("nodes", [])], [node.get("config") or {} for node in wf_data.get("nodes", [])])
         for node in sanitized.get("nodes", []):
             name_tools(node["config"], node.get("name", ""), "node", tools, warnings)
         all_warnings.extend(warnings)
@@ -56,6 +58,7 @@ async def export_bundle(
     for ag_id in agent_ids:
         ag_data = await _export_single_agent(ag_id)
         sanitized, warnings = sanitize_agent_for_export(ag_data)
+        await name_artifacts([sanitized["config"]], [ag_data["config"] or {}])
         name_tools(sanitized["config"], sanitized["name"], "agent", tools, warnings)
         all_warnings.extend(warnings)
         exported_agents.append(ExportedAgent(**sanitized))

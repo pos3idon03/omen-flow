@@ -198,7 +198,7 @@ describe('WorkflowNodeEditorPage', () => {
     expect(screen.getByRole('button', { name: 'LLM' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Prompt' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Skills' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Templates' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Templates / Artifacts' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Config' })).toBeInTheDocument();
   });
 

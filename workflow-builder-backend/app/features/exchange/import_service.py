@@ -14,8 +14,10 @@ from app.dtos.exchange_dto import (
     ImportedEntityRef,
 )
 from app.features.approvals.approval_settings import validate_approval_settings
+from app.features.exchange.artifact_references import find_artifacts
 from app.features.exchange.tool_references import Installation, check_tools, find_tools, warn_without_role
 from app.features.rag.conversation_stores import check_connection
+from app.features.templates.placement import validate_artifacts
 from app.features.workflow import workflow_manager
 from app.features.workflow.llm_provider import check_keys_of_config, media_options_of, validate_model_address
 from app.graph.nodes.router_node import problem_with_shape
@@ -56,9 +58,9 @@ def validate_bundle(raw: dict[str, Any]) -> None:
 
 async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     """Parse, remap, and persist all entities from a bundle."""
-    await check_bundle(raw)
-
     warnings: list[ImportWarning] = []
+    await check_bundle(raw, warnings)
+
     created_workflows: list[ImportedEntityRef] = []
     created_agents: list[ImportedEntityRef] = []
 
@@ -81,8 +83,11 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     )
 
 
-async def check_bundle(raw: dict[str, Any]) -> None:
-    """Refuse the bundle before anything is created, so no half import is left behind."""
+async def check_bundle(raw: dict[str, Any], warnings: list[ImportWarning] | None = None) -> None:
+    """Refuse the bundle before anything is created, so no half import is left behind.
+
+    For an import, which gives its ``warnings``, the configs get the artifacts that are here first.
+    """
     validate_bundle(raw)
     for wf in raw["workflows"]:
         _check_nodes(wf.get("nodes", []))
@@ -90,10 +95,13 @@ async def check_bundle(raw: dict[str, Any]) -> None:
             workflow_manager.validate_node_type(node.get("node_type", "agent"))
             workflow_manager.validate_single(node.get("node_type", "agent"), wf["nodes"][:index])
     nodes = [node for wf in raw["workflows"] for node in wf.get("nodes", [])]
-    for item in [*nodes, *raw["agents"]]:
+    for kind, item in [*(("node", node) for node in nodes), *(("agent", agent) for agent in raw["agents"])]:
+        if warnings is not None and isinstance(item.get("config"), dict):
+            item["config"] = await find_artifacts(item["config"], str(item.get("name") or "Unnamed"), kind, warnings)
         prompt_of(item.get("config") or {})
         check_tools(item.get("config") or {}, item.get("name") or "Unnamed")
         await validate_approval_settings(item.get("config") or {})
+        await validate_artifacts(item.get("config") or {})
         await check_connection(item.get("config") or {})
         llm_config = (item.get("config") or {}).get("llm_config")
         if isinstance(llm_config, dict):

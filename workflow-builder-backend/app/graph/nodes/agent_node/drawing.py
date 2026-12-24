@@ -16,6 +16,7 @@ from app.graph.nodes.node_utils import handoff_of, normalize_node_name, steps_at
 from app.graph.state import WorkflowState
 from app.utils.agent_summary import sanitize_internal_urls
 from app.utils.answer_words import approves
+from app.utils.image_upload import without_notes
 from app.utils.llm_compat.openai_image import DRAW_NOW
 from app.utils.llm_content import extract_text_content
 
@@ -34,8 +35,11 @@ _OF_THE_APP = re.compile(r"^(?:Result from step |Step \d+ \(.*\) failed: |It had
 _LINES_ABOUT_FILES = re.compile(rf"^{SERVER_LINE}.*$|^using the excel_\* tools.*$", re.MULTILINE)
 
 
-def what_to_draw(state: WorkflowState, messages: list[Any], instruction: str, mode: str, settings: AgentSettings) -> str:
-    """The prompt for this run. ``instruction`` and ``mode`` are what the supervisor chose, or what the agent has by itself."""
+def what_to_draw(
+    state: WorkflowState, messages: list[Any], instruction: str, mode: str, settings: AgentSettings, colours: str = "",
+) -> str:
+    """The prompt for this run. ``instruction`` and ``mode`` are what the supervisor chose, or what the agent has by itself.
+    ``colours`` is the line about its palettes."""
     data = of_this_agent(state.get("agent_data") or {}, settings) or {}
     material = ["\n".join(f"{key}: {value}" for key, value in data.items())]
     if mode != "prompt_only":
@@ -54,7 +58,7 @@ def what_to_draw(state: WorkflowState, messages: list[Any], instruction: str, mo
         elif requests := [turn["content"] for turn in conversation(messages) if turn["role"] == "user" and turn["content"]]:
             *earlier, instruction = requests
             material.insert(1, _text_of_files(asked))  # it came before the agents spoke
-    return _prompt(instruction, earlier, [text for text in material if text.strip()], settings)
+    return _prompt(instruction, earlier, [text for text in map(without_notes, material) if text.strip()], settings, colours)
 
 
 def _only_approves(message: Any) -> bool:
@@ -63,7 +67,7 @@ def _only_approves(message: Any) -> bool:
     return bool(marks.get(ANSWER)) and not marks.get("in_response_to") and approves(extract_text_content(message.content))
 
 
-def _prompt(request: str, earlier: list[str], material: list[str], settings: AgentSettings) -> str:
+def _prompt(request: str, earlier: list[str], material: list[str], settings: AgentSettings, colours: str) -> str:
     request = request.strip()
     task, rules = ((settings.prompt_data.get(name) or "").strip() for name in ("task", "constraints"))
     if _plain(task) == _plain(request):
@@ -71,7 +75,7 @@ def _prompt(request: str, earlier: list[str], material: list[str], settings: Age
     is_video = makes_videos(settings.llm_config)
     parts = [
         ("How to make each video:" if is_video else "How to draw each image:", task[:_RULES_CHARS]),
-        ("Always keep to:", rules[:_RULES_CHARS]),
+        ("Always keep to:", "\n".join(filter(None, [rules[:_RULES_CHARS], colours]))),
         ("What it is about:", "\n".join(_shared(material))),
         (_EARLIER_REQUESTS, "\n".join(f"{i}. {_short(text, _EARLIER_CHARS)}" for i, text in enumerate(earlier[-_EARLIER:], 1))),
     ]

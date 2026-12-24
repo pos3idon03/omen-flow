@@ -28,7 +28,9 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from app.features.claims.check import add_to_material, material_of_run
+from app.features.guardrails.pii_guardrails import holds_back_images
 from app.features.skills.for_agents import READ_SKILL
+from app.features.templates import for_media
 from app.features.workflow import video_jobs
 from app.features.workflow.agent_text import is_failed_text, is_incomplete, links_left_out, not_made, said_by_agent
 from app.features.workflow.live_status import agent_at_work, tell
@@ -54,7 +56,7 @@ from .attempts import retries_in
 from .base_prompt import build_base_prompt
 from .cut_off import goes_on, is_unfinished, mark_unfinished, perhaps_done, steps_before
 from .documents import cleanup_document_resources, clear_scratchpad_only, notes_owner
-from .llm_setup import build_llm
+from .llm_setup import build_llm, with_images
 from .manuals import Manuals, manuals_of
 from .modes import (
     WITHOUT_TOOLS,
@@ -116,9 +118,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         settings = agent.settings
         tool_names = {getattr(t, "name", "") for t in agent.tools.tools if hasattr(t, "name")}
         # For each run: an agent can live for days, and the shared folder does not keep the files of its templates so long.
-        templates = settings.template_ids and await build_template_context(
-            settings.template_ids, settings.node_name, available_tool_names=tool_names,
-        )
+        artifacts = await for_media.load(config) if settings.makes_media and settings.template_ids else None
+        if artifacts and holds_back_images(settings.pii_guard_config):  # they go beside the messages, where the guard does not look
+            artifacts.hold_back_images()
+        documents = settings.template_ids if not artifacts else [] if settings.only_draws else artifacts.documents
+        templates = documents and await build_template_context(documents, settings.node_name, available_tool_names=tool_names)
+        if artifacts and not makes_videos(settings.llm_config):  # ``video_jobs`` puts them into the order
+            templates = "\n\n".join(filter(None, [templates, artifacts.colours]))
 
         conversation = state.get("messages", [])
         begun: list[dict[str, Any]] = []
@@ -136,6 +142,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         with (
             once_it_has_acted(), memories_for(state.get("agent_id"), config.get("extra_skills") or ()),
             agent_at_work(settings.node_name, settings.pii_guard_config), written_down, video_jobs.works_for(state),
+            for_media.at_work(artifacts),
         ):
             try:
                 return await run_in_steps(
@@ -186,7 +193,7 @@ async def _build(config: dict[str, Any]) -> _Agent:
     only_draws = getattr(llm, "only_draws", False) is True
     if only_draws:  # it reads no answers of tools or colleagues, and each time that it is asked is one more image to pay
         settings = replace(
-            settings, only_draws=True, execution_mode="solo", skills=[], library_skills=[], template_ids=[], tools_optional=True,
+            settings, only_draws=True, execution_mode="solo", skills=[], library_skills=[], tools_optional=True,
             task_validation_enabled=False,
         )
     rag_runtime = None if only_draws else await load_rag_config(config.get("rag_config"))
@@ -316,6 +323,8 @@ async def _work_on(
                 messages, tools.knowledge, settings.node_name, settings.pii_guard_config,
             )
             add_to_material(messages)
+        if settings.makes_media and not settings.only_draws:
+            messages = await with_images(messages, settings.llm_config)
         messages, (said, status, waiting) = await _first_attempt(
             agent, state, messages, work, request_text=request_text, transcript=transcript, asked=asked,
         )

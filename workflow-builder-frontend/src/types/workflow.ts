@@ -23,7 +23,7 @@ export interface PIIGuardConfig {
 }
 
 export const HOLD_BACK_IMAGES_HELP =
-  "Images can't be checked for personal data. When on, they are not sent to a model, and scans are read only on this server, which can be less accurate. It then applies to the whole workflow. Your administrator can turn this on for everyone.";
+  "Images can't be checked for personal data. When on, they are not sent to a model, which includes models that make images or videos, and scans are read only on this server, which can be less accurate. It then applies to the whole workflow. Your administrator can turn this on for everyone.";
 
 export interface WorkflowScheduleInfo {
   id: string;

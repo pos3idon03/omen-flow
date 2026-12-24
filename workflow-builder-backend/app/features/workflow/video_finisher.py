@@ -166,7 +166,7 @@ async def _text_for(job: dict[str, Any]) -> str:
         return job["reason"]
     if not (link := await storage_dal.get_signed_url(job["storage_path"])):
         raise RuntimeError("no link")
-    return f"{_READY}\n\n{video_link(link)}"
+    return "\n\n".join(filter(None, [_READY, video_link(link), job["caller"].get("notes")]))
 
 
 async def _to_plan(job: dict[str, Any], conversation_id: str) -> str:
