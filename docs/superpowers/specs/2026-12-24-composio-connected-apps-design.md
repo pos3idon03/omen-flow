@@ -1,6 +1,6 @@
 # Connected apps through Composio
 
-Status: draft, waiting for approval
+Status: owner's decisions recorded 2026-12-24, phase 0 is next
 Date: 2026-12-24
 
 ## Intent
@@ -54,13 +54,17 @@ because the site itself could not be reached. Phase 0 checks each one against th
 | Microsoft | Outlook, OneDrive, SharePoint, Teams, Excel | | |
 | Team chat | Slack | | |
 | CRM and support | HubSpot, Zoho, Pipedrive, Dynamics 365, Attio, Zendesk, Intercom | | Salesforce: the marketing page says one click |
-| ERP and accounting | QuickBooks | **NetSuite, Xero**: our own OAuth app. **Odoo**: an API key | SAP, Business Central, and any local ERP |
+| ERP and accounting | QuickBooks | **NetSuite, Xero**: our own OAuth app. **Odoo**: an API key. **SAP S/4HANA Cloud Public Edition**: a user name and password for its API | Business Central and any local ERP. SAP Business One and older or private SAP systems were not found |
 | Commerce | | **Shopify**: our own OAuth app | Stripe |
 | Work and files | Notion, Airtable, Asana, ClickUp, Calendly, Dropbox | | |
 
 **ERP is the weak spot.** Most of these systems have no shared app, so the admin of each
 installation registers one, or people enter a key. The catalogue says so before
 somebody starts. An ERP that Composio lacks is added as an MCP server, as today.
+
+SAP has 552 actions, so the short list matters most there. Its sign-in is a technical user,
+which makes it a company account, not a personal one. Its version is given as `00000000_00`,
+so phase 0 checks whether its actions can be fixed at a version at all.
 
 Work or school accounts can also be blocked by their own organisation: a Google
 Workspace or Microsoft 365 administrator may have to allow the app first. The message
@@ -127,10 +131,32 @@ Agent step ──► tool_manager ──► loaders/composio.py ──► approv
 | Variable | Meaning |
 |---|---|
 | `COMPOSIO_API_KEY` | Unset: the feature is off. Only the backend and the worker read it |
-| `COMPOSIO_REGION` | `us` or `eu`. The host follows from it, so nobody can enter another address |
 
-**Choose the region before the first connection.** Keys, apps and connections exist in one
-region only. We recommend `eu` for customers in the EU.
+**Region: EU, for development too.** The host `backend-eu.composio.dev` is fixed in the code,
+so nobody can enter another one. The key must come from `dashboard-eu.composio.dev`: a
+key of the US region does not work there. Composio's own OAuth apps are offered in the EU
+region. Its Instant tools and Firewall are not, and we use neither.
+
+### Who keeps the content: a decision of each customer
+
+Each customer's installation has its own Composio project and key, so one customer's choice
+and data do not touch another's. Before the first app can be turned on, an admin chooses:
+
+| Choice | Meaning | Composio plan |
+|---|---|---|
+| **Composio keeps logs** | Content of actions is kept for up to a year | Any, also the free one |
+| **No content kept** (zero data retention) | Only metadata is kept | Paid, at extra cost |
+
+- The screen says what each choice means and preselects neither. Who chose, and when, is
+  recorded.
+- The choice is shown to people next to Connect.
+- The option itself is turned on in Composio's dashboard. If its API tells whether it is on,
+  we check it and refuse to turn on apps while it contradicts the choice. If not,
+  the screen says that we cannot check it. Phase 0 finds out.
+- A customer who wants neither leaves `COMPOSIO_API_KEY` empty.
+
+**Development uses the free plan, where Composio keeps the logs.** So it is used with test
+accounts and invented data only, never with a customer's or a colleague's real mailbox.
 
 ### Data
 
@@ -141,7 +167,7 @@ New columns on `tools`:
 | `composio_toolkit` | `gmail`, `outlook`, ... |
 | `composio_auth_config_id` | Composio's record of how this app signs in. Never sent to people who are not admins |
 | `composio_version` | The fixed version of the actions, such as `20261216_00` |
-| `composio_actions` | The allowed actions: `[{"slug": "...", "reads_only": true}]` |
+| `composio_actions` | The allowed actions: `[{"slug": "...", "reads_only": true, "always_asks": false}]` |
 | `account_kind` | `personal` or `company` |
 | `allow_shared_bots` | Company tools only. Default false |
 
@@ -226,7 +252,13 @@ Long answers, such as a mailbox, go through the existing preprocessing of tool r
 actions of Composio tools as well.
 
 - When a builder adds a connected app to a step, approval is **on**. Reading actions run
-  freely, and all others ask. Turning it off is a choice of the builder per step.
+  freely, and all others ask. A builder may turn it off per step, **with two exceptions
+  that always ask**: sending from a personal account, and any change in an ERP or
+  accounting app.
+- Those actions carry `always_asks`. The backend enforces it when the step runs, whatever
+  the workflow says, so an imported or older workflow cannot get around it. In apps of the
+  ERP group it is set for every action that changes something. For an action
+  that the admin adds, it is on until the admin says that the action sends nothing.
 - For a personal account the person whose account it is decides by default, not a shared
   reviewer: the card can show their private mail.
 - Imported workflows keep approval on, as for other tools that change something.
@@ -282,10 +314,10 @@ needs an account that is missing, the answer has a Connect button.
 
 ## Privacy and security
 
-- Composio holds the tokens and sees the content of each action. It keeps logs for up to
-  a year. Its zero data retention option stores no content; it is part of paid plans at
-  extra cost. **We recommend it before any customer's mailbox is connected**, along with
-  its data processing agreement and an entry in the list of processors.
+- Composio holds the tokens and sees the content of each action. Whether it also keeps the
+  content is [the customer's choice](#who-keeps-the-content-a-decision-of-each-customer).
+  A customer with personal data also needs its data processing agreement, which Composio offers
+  on paid plans, and an entry in their list of processors.
 - The API key reaches every connection of the installation. It is stored like
   `ENCRYPTION_KEY`, is never logged or sent to a browser, and is not given to the sandbox
   or `mcp-runner`.
@@ -300,7 +332,7 @@ needs an account that is missing, the answer has a Connect button.
 | Risk | What limits it |
 |---|---|
 | Composio is down | Agents say so. All other tools go on |
-| Composio is breached | Short list of actions, EU region, no content kept, revoking all connections with one script |
+| Composio is breached | Short list of actions, EU region, no content kept where the customer chose so, revoking all connections with one script |
 | Its prices change. Published figures on the free plan disagree today | Check before launch. The loader is one file, so the vendor can be exchanged |
 | Its shared apps have shared rate limits, and its name is on the sign-in page | Move busy apps to our own OAuth app. **Everybody then connects again**, so do this early for apps where it is likely |
 | Leaving Composio | Tokens cannot be moved: everybody connects again |
@@ -309,10 +341,11 @@ needs an account that is missing, the answer has a Connect button.
 
 | # | Phase | Done when |
 |---|---|---|
-| 0 | **Check with a real key**: region, sign-in of each app, the redirect secret, action hints, prices | The table of apps has no unconfirmed entry, and the open questions below are answered |
+| 0 | **Check with a real key** of the EU region on the free plan: sign-in of each app, the redirect secret, action hints, prices | The table of apps has no unconfirmed entry, and the open questions below are answered |
 | 1 | **Gmail, Calendar, Outlook, Slack, HubSpot**, reading and approved writing, personal accounts | Two people in one workflow each reach only their own mailbox |
 | 2 | **Files**, with Drive, Docs, Sheets, OneDrive, SharePoint, Teams. **Company accounts** | An invoice from a mail is filed in Drive by a schedule |
-| 3 | **ERP and other CRM**: QuickBooks, Odoo, Xero, NetSuite, Pipedrive, Zoho, Dynamics 365, Zendesk | An approved invoice is booked in one ERP, and exactly once |
+| 3 | **ERP**: QuickBooks, Odoo, SAP S/4HANA Cloud Public Edition | An approved invoice is booked in each of them, and exactly once |
+| Later | By demand: Xero, NetSuite, Pipedrive, Zoho, Dynamics 365, Zendesk | |
 | 4 | **Start from events**: new mail, changed deal. Own design | A new mail starts a workflow without polling |
 
 Phase 1 comes first because mail, calendar, chat and one CRM serve three of the six
@@ -328,7 +361,8 @@ With a fake Composio server, as `tests/features/tools/oauth_server.py` is for OA
 - The callback is refused with another person's session, a wrong or missing
   `connected_account_id`, a used state and an expired one.
 - An action that changes something asks first; one without a hint asks too; it is not
-  repeated after a timeout.
+  repeated after a timeout. One with `always_asks` asks although the step turned approval off.
+- No app can be turned on before the choice about logs is made.
 - Deleting a person, a tool or a connection leads to revoking and then deleting, also after
   Composio was away.
 - No key, connection id or content in API answers, logs or exports.
@@ -337,25 +371,26 @@ With a fake Composio server, as `tests/features/tools/oauth_server.py` is for OA
 A test with real accounts needs a Composio key and test accounts, which only the owner can
 supply. Without them it is reported as not done.
 
-## Decisions for the owner
+## Decisions of the owner, 2026-12-24
 
-1. **Is it acceptable that Composio processes customers' mail and ERP data?** If not, this
-   design does not fit, and only its self-hosted enterprise offer or our own OAuth apps remain.
-2. **Region.** Recommended: EU.
-3. **Which CRM and ERP come first?** Assumed: HubSpot, then QuickBooks and Odoo.
-4. **May builders turn approval off for a step?** Recommended: yes, but not for sending from
-   a personal account or booking in an ERP.
+1. **Composio and its logs**: each customer decides. Development uses the free plan, with logs.
+2. **Region**: EU.
+3. **First apps**: HubSpot as CRM; QuickBooks, Odoo and SAP as ERP.
+4. **Approval**: builders may turn it off per step, except for sending from a personal
+   account and for changes in an ERP.
 
 ## Open questions for phase 0
 
 - Does the link page reveal the `connected_account_id` before the sign-in?
-- Are Composio's own OAuth apps offered for the same apps in the EU region?
+- Does the EU region offer the free plan, and Composio's OAuth apps for all apps of phases 1 to 3?
+- Can its API tell whether zero data retention is on?
 - Which scopes do they ask for, and can they be reduced to our actions?
 - Which providers support revoking?
-- What does a run of each showcase workflow cost, with zero data retention?
+- What does a run of each showcase workflow cost, with and without zero data retention?
 
 ## Sources
 
+- [SAP S/4HANA](https://docs.composio.dev/toolkits/sap_s4hana)
 - [Managed OAuth apps](https://docs.composio.dev/toolkits/managed-auth) and
   [managed or own app](https://docs.composio.dev/docs/authentication/custom-app-vs-managed-app)
 - [Connecting an account](https://docs.composio.dev/docs/tools-direct/authenticating-tools) and
