@@ -316,15 +316,8 @@ async def get_fallback_llm_configs(
     return rows
 
 
-_SOUL_FIELDS = [
-    "soul_north_star",
-    "soul_entity_profile",
-    "soul_voice_tone_style",
-    "soul_operational_logic",
-    "soul_cultural_values",
-]
-
-_SOUL_HEADINGS = {
+# The sections of the SOUL description in their order, with their headings.
+SOUL_SECTIONS = {
     "soul_north_star": "North Star (Vision & Mission)",
     "soul_entity_profile": "Entity Profile",
     "soul_voice_tone_style": "Voice, Tone, and Style",
@@ -340,10 +333,9 @@ async def get_soul_description() -> Optional[str]:
         return None
 
     sections: list[str] = []
-    for idx, field in enumerate(_SOUL_FIELDS, start=1):
+    for idx, (field, heading) in enumerate(SOUL_SECTIONS.items(), start=1):
         content = settings.get(field)
         if content:
-            heading = _SOUL_HEADINGS[field]
             sections.append(f"## {idx}. {heading}\n{content}")
 
     return "\n\n".join(sections) if sections else None

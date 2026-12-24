@@ -25,10 +25,12 @@ async def upsert_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Create or update the single system_settings row.
 
     If a row already exists its id is reused; otherwise a new row is inserted.
-    The ``updated_at`` timestamp is refreshed automatically.
+    The ``updated_at`` timestamp is refreshed automatically. None is written only over a value: the page
+    sends all models, and a database made from ``schema_backend.sql`` alone lacks the columns of some.
     """
     existing = await get_settings()
 
+    data = {k: v for k, v in data.items() if v is not None or (existing or {}).get(k) is not None}
     data["updated_at"] = "now()"
 
     if existing:

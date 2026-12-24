@@ -24,7 +24,6 @@ from app.features.workflow.arrows import APPROVED, REJECTED
 from app.graph.nodes.node_utils import normalize_node_name
 from app.utils.errors import WorkflowBuilderError
 
-MAX_PLAN = 150_000  # characters
 MAX_STEPS = 30
 MAX_TEXT = 20_000  # characters of one text of a saved workflow that a model reads, and so also writes
 _MAX_PROBLEMS = 20
@@ -261,7 +260,7 @@ def after(key: str, ways: Ways) -> set[str]:
 
 
 def check_plan(data: Any) -> Plan:
-    """The plan in what a model wrote, which ``MAX_PLAN`` has bounded already."""
+    """The plan in what a model wrote, which ``MAX_ANSWER`` has bounded already."""
     if not isinstance(data, dict):
         raise PlanRefusedError(["The answer has no plan: write one JSON object and nothing else."])
     try:

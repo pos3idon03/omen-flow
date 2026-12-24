@@ -5,10 +5,23 @@ import { VisibleText } from '../shared/ActionArguments';
 /** Longer than this, only what is around the differences is shown at first. */
 const LONG = 400;
 
-function Text({ label, isMono, children }: { label: string; isMono: boolean; children: ReactNode }) {
+/** Whether a text is higher than its box in a narrow panel, in lines of about 50 characters. */
+const LINES = 14;
+const isHigh = (text: string) => text.split('\n').reduce((sum, line) => sum + Math.ceil(line.length / 50 || 1), 0) > LINES;
+
+interface TextProps {
+  label: string;
+  isMono: boolean;
+  /** What `children` shows, to say how much there is. */
+  text?: string | null;
+  children: ReactNode;
+}
+
+function Text({ label, isMono, text, children }: TextProps) {
   return (
     <div className="mt-2">
       <p className="text-xs font-medium text-ink-subtle">{label}</p>
+      {text && isHigh(text) && <p className="text-xs text-ink-muted">{Array.from(text).length} characters. Scroll to read all of it.</p>}
       <div
         role="region"
         aria-label={label}
@@ -48,23 +61,24 @@ export default function ChangedText({ before, after, emptied, isMono }: ChangedT
   const isLong = Math.max(before?.length ?? 0, after?.length ?? 0) > LONG;
 
   if (parts && isLong) {
+    const shortened = shorten(parts);
     return (
       <>
-        <Text label="What differs" isMono={isMono}><Parts parts={shorten(parts)} /></Text>
+        <Text label="What differs" isMono={isMono} text={shortened.map(({ text }) => text).join('')}><Parts parts={shortened} /></Text>
         <details className="mt-2">
           <summary className="cursor-pointer rounded-sm text-xs font-medium text-accent-ink hover:underline">Show both texts in full</summary>
-          <Text label="Before" isMono={isMono}><VisibleText text={before!} /></Text>
-          <Text label="New" isMono={isMono}><VisibleText text={after!} /></Text>
+          <Text label="Before" isMono={isMono} text={before}><VisibleText text={before!} /></Text>
+          <Text label="New" isMono={isMono} text={after}><VisibleText text={after!} /></Text>
         </details>
       </>
     );
   }
   return (
     <>
-      <Text label="Before" isMono={isMono}>
+      <Text label="Before" isMono={isMono} text={before}>
         {parts ? <Parts parts={parts.filter(({ kind }) => kind !== 'new')} /> : before === null ? nothing('Empty') : <VisibleText text={before} />}
       </Text>
-      <Text label="New" isMono={isMono}>
+      <Text label="New" isMono={isMono} text={after}>
         {parts ? <Parts parts={parts.filter(({ kind }) => kind !== 'old')} /> : after === null ? nothing(emptied) : <VisibleText text={after} />}
       </Text>
     </>

@@ -19,7 +19,7 @@ logger = get_logger(__name__)
 _SOUL_CACHE_MAX_SIZE = 64
 _soul_summary_cache: OrderedDict[str, str] = OrderedDict()
 
-_MAX_SOUL_CHARS = 12000
+MAX_SOUL_CHARS = 12000
 _MAX_FIELD_CHARS = 600
 _MAX_MESSAGE_CHARS = 4000
 _MAX_PAYLOAD_CHARS = 4000
@@ -162,7 +162,7 @@ async def summarize_soul_for_workflow(
             "## Current Execution Input\n"
             f"{execution_input}\n\n"
             "## Full SOUL Markdown\n"
-            f"{_truncate_text(soul_markdown.strip(), _MAX_SOUL_CHARS)}"
+            f"{_truncate_text(soul_markdown.strip(), MAX_SOUL_CHARS)}"
         )),
     ])
     return _stringify_model_output(getattr(response, "content", "")).strip()
