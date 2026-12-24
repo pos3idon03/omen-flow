@@ -8,6 +8,8 @@ setting that a plan cannot give, would take it for done.
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Collection
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -23,13 +25,18 @@ from app.utils.errors import WorkflowBuilderError
 
 MAX_PLAN = 150_000  # characters
 MAX_STEPS = 30
+MAX_TEXT = 20_000  # characters of one text of a saved workflow that a model reads, and so also writes
 _MAX_PROBLEMS = 20
 _WORDS = {
     "model_attributes_type": "is not an object", "missing": "is missing", "extra_forbidden": "does not exist: leave it out",
     "union_tag_not_found": "has no kind", "union_tag_invalid": "has a kind that does not exist",
 }
 
+# Tags are never visible, and the others turn the order of what a person reads. Joiners are part of emojis and of many scripts.
+_HIDDEN = re.compile(r"[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
+
 Way = tuple[str, str | None]  # the name of the next step, and the condition of the arrow to it
+Ways = dict[str, set[str]]  # the key of each step, and those of the steps after it
 
 
 def key_of(name: str) -> str:
@@ -44,6 +51,8 @@ RESERVED = {key_of(name) for name in ("End", "Start", "Chat Trigger")}
 def _storable(text: str) -> str:
     if "\x00" in text:  # Postgres stores no NUL
         raise ValueError("has a character that cannot be stored")
+    if _HIDDEN.search(text):
+        raise ValueError("has invisible characters, or some that turn the order of the text. Leave them out")
     return text
 
 
@@ -54,6 +63,7 @@ def _small(data: Any) -> Any:
         raise ValueError("is nested too deeply, or has characters that cannot be stored") from None
     if len(text) > MAX_SAMPLE or b"\\u0000" in text:
         raise ValueError(f"is longer than {MAX_SAMPLE} characters, or has characters that cannot be stored")
+    _storable(text.decode())
     return data
 
 
@@ -78,19 +88,32 @@ ToolName = _text(255)
 Sentence = _text(400)
 Text = _text(4_000)
 OrEmpty = _text(4_000, least=0)
+LongText = CodeText = _text(MAX_TEXT)
+LongOrEmpty = _text(MAX_TEXT, least=0)
+Sample = Annotated[dict[str, Any] | list[Any], BeforeValidator(_data), AfterValidator(_small)]
 
 
-class _Part(BaseModel):
+class Part(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class _Step(_Part):
+class _Step(Part):
     name: Name
     why: Sentence = Field(description="One sentence for the user. A model_decision reads that of its choices, or the ask of an approval")
 
 
+class Makes(Part):
+    """An image or a video, made by a model of the list of models"""
+
+    kind: Literal["image", "video"]
+    model: ToolName = Field(description="Exact name from the list of models")
+    options: Annotated[dict[_text(40), bool | int | _text(40)], Field(max_length=10)] = Field(
+        {}, description="Only what must differ from the default",
+    )
+
+
 class Agent(_Step):
-    """A model that reads, writes or uses tools"""
+    """A model that reads, writes or uses tools, or that makes an image or a video"""
 
     kind: Literal["agent"]
     role: Text
@@ -101,6 +124,7 @@ class Agent(_Step):
     tools: list[ToolName] = Field([], max_length=10, description="Exact names from the list of tools")
     needs_knowledge: bool = Field(False, description="Answers from documents that the user adds later")
     only_reads: bool = Field(False, description="True only if its tools change and send nothing")
+    makes: Makes | None = Field(None, description="Only for a step that makes an image or a video. Its task says how")
     next: Name
 
     def ways(self) -> list[Way]:
@@ -112,17 +136,15 @@ class Code(_Step):
 
     kind: Literal["code"]
     does: Sentence
-    code: _text(20_000) = Field(description="Python with def run(input). Returns an object. ValueError when input is wrong")
-    sample_input: Annotated[dict[str, Any] | list[Any], BeforeValidator(_data), AfterValidator(_small)] = Field(
-        description="Realistic input, as the step before gives it",
-    )
+    code: CodeText = Field(description="Python with def run(input). Returns an object. ValueError when input is wrong")
+    sample_input: Sample = Field(description="Realistic input, as the step before gives it")
     next: Name
 
     def ways(self) -> list[Way]:
         return [(self.next, None)]
 
 
-class Rule(_Part):
+class Rule(Part):
     field: _text(200, least=0) = Field("", description="Field in the JSON of the step before, a.b for a nested one. Empty: its text")
     operator: Literal["equals", "contains", "greater_than", "less_than"]
     value: Annotated[_text(400), BeforeValidator(_as_text)]
@@ -168,7 +190,7 @@ class Approval(_Step):
 Step = Annotated[Agent | Code | RuleDecision | ModelDecision | Approval, Field(discriminator="kind")]
 
 
-class Plan(_Part):
+class Plan(Part):
     """A workflow. The first step gets the message of the user and its files. Steps name the next step; End ends the run"""
 
     name: Name
@@ -192,6 +214,45 @@ class PlanRefusedError(WorkflowBuilderError):
         super().__init__(" ".join(problems), status_code=422)
 
 
+# -- the names, and the way through the steps ----------------------------------------------------
+
+
+def name_problem(name: str) -> str:
+    if key_of(name) in RESERVED:
+        return f"'{name}' is a reserved name. Give the step another one."
+    if set(name) & {"|", ":"}:  # LangGraph keeps them for itself, and its error names no step
+        return f"'{name}': a name cannot have | or : in it. Give the step another one."
+    return ""
+
+
+def way_problems(step: Step, known: Collection[str]) -> list[str]:
+    """``known`` are the keys of all steps, with the End."""
+    problems = []
+    if isinstance(step, ModelDecision) and key_of(step.when_unsure) not in map(key_of, step.choices):
+        problems.append(f"'{step.name}': when_unsure is '{step.when_unsure}', which is not one of its choices.")
+    for name in dict.fromkeys(name for name, _ in step.ways()):
+        if key_of(name) not in known:
+            problems.append(f"'{step.name}' leads to '{name}', but there is no step with this name.")
+        elif key_of(name) == key_of(step.name):
+            problems.append(f"'{step.name}' leads to itself. Choose another next step.")
+    return problems
+
+
+def ways_of(plan: Plan) -> Ways:
+    return {key_of(step.name): {key_of(name) for name, _ in step.ways()} for step in plan.steps}
+
+
+def after(key: str, ways: Ways) -> set[str]:
+    """All steps that can come after this one. It is one of them itself when a way leads back."""
+    found: set[str] = set()
+    todo = [key]
+    while todo:
+        new = ways.get(todo.pop(), set()) - found
+        found |= new
+        todo += new
+    return found
+
+
 def check_plan(data: Any) -> Plan:
     """The plan in what a model wrote, which ``MAX_PLAN`` has bounded already."""
     if not isinstance(data, dict):
@@ -203,18 +264,25 @@ def check_plan(data: Any) -> Plan:
         raise PlanRefusedError([_sentence(error, data) for error in errors[:_MAX_PROBLEMS]]) from None
 
 
-def _sentence(error: dict[str, Any], data: dict[str, Any]) -> str:
-    where, why = list(error["loc"]), _WORDS.get(error["type"])
+def why_of(error: dict[str, Any]) -> str:
+    """What is wrong with a field, to be written right after its name."""
     if error["type"] == "value_error":
-        why = error["msg"].removeprefix("Value error, ")
+        return f" {error['msg'].removeprefix('Value error, ')}"
+    return f" {why}" if (why := _WORDS.get(error["type"])) else f": {error['msg']}"
+
+
+def place_of(where: list[int | str]) -> str:
+    return ".".join(str(part + 1 if isinstance(part, int) else part)[:60] for part in where)
+
+
+def _sentence(error: dict[str, Any], data: dict[str, Any]) -> str:
+    where, why = list(error["loc"]), why_of(error)
     if not where:
-        return f"{why}."
-    why = f" {why}" if why else f": {error['msg']}"
+        return f"{why.removeprefix(': ').strip()}."
     step = ""
     if where[0] == "steps" and len(where) > 1:
         said = data["steps"][where[1]]
         name = said.get("name") if isinstance(said, dict) else None
         step = f"'{name[:60]}'" if isinstance(name, str) else f"Step {where[1] + 1}"
         where = where[3:]  # without the kind of the step
-    field = ".".join(str(part + 1 if isinstance(part, int) else part)[:60] for part in where)
-    return f"{': '.join(filter(None, (step, field)))}{why}."
+    return f"{': '.join(filter(None, (step, place_of(where))))}{why}."

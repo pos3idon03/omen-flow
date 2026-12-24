@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import AgentsPage from '../pages/AgentsPage';
 import { useAgentStore } from '../stores/agentStore';
@@ -61,7 +61,8 @@ describe('AgentsPage', () => {
     );
 
     fireEvent.click(screen.getAllByText('Create Agent')[0]);
-    expect(screen.getByRole('button', { name: 'Plan with AI' })).toBeInTheDocument();
+    // The page has a button of this name as well.
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Plan with AI' })).toBeInTheDocument();
     expect(screen.getByLabelText('Planner Input')).toHaveAttribute('placeholder', expect.stringContaining('Plan with AI'));
   });
 

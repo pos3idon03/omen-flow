@@ -353,6 +353,54 @@ class OwnerUnknownError(ConversationRefusedError):
         super().__init__("This conversation cannot be opened right now. Please try again in a moment.", status_code=503)
 
 
+class NotAboutThisWorkflowError(ConversationRefusedError):
+    """A conversation with the workflow planner stays with the workflow that it began with, or with none."""
+
+    code = "not_about_this_workflow"
+
+    def __init__(self) -> None:
+        super().__init__("This conversation is not about this workflow. Please begin a new one.", status_code=409)
+
+
+class NoSuchWorkflowError(ConversationRefusedError):
+    """The workflow that a conversation should be about does not exist, or not any more."""
+
+    code = "workflow_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("This workflow does not exist any more.", status_code=404)
+
+
+class NoSuchChangesError(WorkflowBuilderError):
+    """No message with proposed changes has this id in this conversation."""
+
+    code = "changes_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("There are no changes in this message that a copy could be made with. Please ask for them again.", status_code=404)
+
+
+class WorkflowChangedError(WorkflowBuilderError):
+    """The workflow is not the one any more that changes were proposed for."""
+
+    code = "workflow_changed"
+
+    def __init__(self) -> None:
+        super().__init__("The workflow has changed since these changes were proposed. Please ask for them again.", status_code=409)
+
+
+class ChangesDoNotFitError(WorkflowBuilderError):
+    """The workflow is the same, but something that the changes need is not here any more, such as a tool or a model."""
+
+    code = "changes_do_not_fit"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "These changes no longer fit what is here, for example because a tool or a model was removed. Please ask for them again.",
+            status_code=409,
+        )
+
+
 class ThreadBusyError(ConversationRefusedError):
     """The thread already has a run."""
 

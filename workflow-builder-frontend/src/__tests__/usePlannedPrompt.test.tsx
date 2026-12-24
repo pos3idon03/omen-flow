@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
+import AgentsPage from '../pages/AgentsPage';
 import AgentPlannerPage from '../pages/AgentPlannerPage';
 import * as api from '../api/agents';
 import apiClient from '../api/client';
@@ -61,6 +62,35 @@ async function saved() {
   await waitFor(() => expect(api.createAgent).toHaveBeenCalled());
   return vi.mocked(api.createAgent).mock.calls[0][0].config as Record<string, never>;
 }
+
+describe('"Plan with AI" on the Agents page', () => {
+  it('leads to the earlier conversations, sends nothing by itself, and goes on with the chosen one', async () => {
+    cleanup();
+    const pages = [{ path: '/agents', element: <AgentsPage /> }, { path: '/agents/planner', element: <AgentPlannerPage /> }];
+    const router = createMemoryRouter(pages, { initialEntries: ['/agents'] });
+    render(<RouterProvider router={router} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Plan with AI' }));
+    expect(router.state.location.pathname).toBe('/agents/planner');
+    const box = () => screen.getByLabelText('What the agent should do');
+    expect(box()).toHaveValue('');
+    expect(await screen.findByText('Older chat')).toBeInTheDocument();
+    expect(api.getPlannerConversation).not.toHaveBeenCalled();
+
+    await openOlder();
+    expect(await screen.findByText(CHOOSE)).toBeInTheDocument();
+    const { state } = router.state.location;
+
+    // The browser gives the page its state again.
+    cleanup();
+    render(<RouterProvider router={createMemoryRouter(pages, { initialEntries: [{ pathname: '/agents/planner', state }] })} />);
+    expect(await screen.findByText(CHOOSE)).toBeInTheDocument();
+    expect(api.startAgentPlanner).not.toHaveBeenCalled();
+
+    await userEvent.type(box(), 'Shorter{Enter}');
+    await waitFor(() => expect(api.startAgentPlanner).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(vi.mocked(api.startAgentPlanner).mock.calls[0])).toMatch(/Shorter.*"old"|"old".*Shorter/);
+  });
+});
 
 describe('"Use this prompt"', () => {
   it('fills the fields of an older conversation, opens the Prompt tab and saves nothing', async () => {

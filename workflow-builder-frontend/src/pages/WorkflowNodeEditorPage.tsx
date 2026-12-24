@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useUIStore } from '../stores/uiStore';
 import { useCanBuild } from '../hooks/useRole';
@@ -15,6 +15,7 @@ import { ArrowLeft, Loader2, GripHorizontal } from 'lucide-react';
 export default function WorkflowNodeEditorPage() {
   const { workflowId, nodeId } = useParams<{ workflowId: string; nodeId: string }>();
   const navigate = useNavigate();
+  const [search] = useSearchParams();
   const addToast = useUIStore((s) => s.addToast);
   const canBuild = useCanBuild();
 
@@ -146,6 +147,8 @@ export default function WorkflowNodeEditorPage() {
               >
                 <WorkflowNodeConfigTabs
                   mode="edit"
+                  initialTab={search.get('tab')}
+                  initialField={search.get('field')}
                   nodeType={node.node_type}
                   name={name}
                   description={description}
@@ -185,6 +188,8 @@ export default function WorkflowNodeEditorPage() {
             <div className="flex-1 overflow-y-auto p-4 md:p-6">
               <WorkflowNodeConfigTabs
                 mode="edit"
+                initialTab={search.get('tab')}
+                initialField={search.get('field')}
                 nodeType={node.node_type}
                 name={name}
                 description={description}

@@ -66,6 +66,8 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | The simulator does nothing real | `test_schedules`: `the_simulator_sends_no_real_money` |
 | A workflow can be planned in a chat: it asks, corrects a wrong plan itself, changes it, and creates it only after an approval | `test_workflow_planner`: `a_workflow_is_planned_in_a_chat_and_opened_in_the_editor` |
 | Planning goes on with the page closed, and only its owner sees the conversation | `test_workflow_planner`: `a_plan_is_made_with_the_page_closed_and_only_its_owner_sees_it` |
+| For a saved workflow the planner lists what to change and changes nothing itself; what a person has done is no longer open | `test_workflow_planner`: `a_saved_workflow_is_changed_by_a_person_who_follows_the_list` |
+| A changed copy is a new workflow, made only after each warning is confirmed; the original stays as it is. By hand, a new step needs only its name | `test_workflow_planner`: `steps_are_added_by_hand_or_in_a_changed_copy` |
 
 ## Documents and tools
 

@@ -14,9 +14,11 @@ import type { NodeType } from '../../types/node';
 
 interface FlowCanvasProps {
   onNodeDoubleClick: (nodeId: string) => void;
+  /** Without the small map, which would cover too much of a narrow canvas. */
+  isNarrow?: boolean;
 }
 
-export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
+export default function FlowCanvas({ onNodeDoubleClick, isNarrow }: FlowCanvasProps) {
   const canBuild = useCanBuild();
   const nodes = useFlowStore((s) => s.nodes);
   const edges = useFlowStore((s) => s.edges);
@@ -69,12 +71,14 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
         className="bg-canvas"
       >
         <CanvasTools />
-        <MiniMap
-          nodeColor={(n) => NODE_TYPE_COLORS[n.type as NodeType]}
-          maskColor="rgb(var(--surface-sunken) / 0.8)"
-          bgColor="rgb(var(--surface))"
-          className="!bg-surface !border-line !rounded-lg max-xl:hidden"
-        />
+        {!isNarrow && (
+          <MiniMap
+            nodeColor={(n) => NODE_TYPE_COLORS[n.type as NodeType]}
+            maskColor="rgb(var(--surface-sunken) / 0.8)"
+            bgColor="rgb(var(--surface))"
+            className="!bg-surface !border-line !rounded-lg max-xl:hidden"
+          />
+        )}
       </ReactFlow>
     </div>
   );

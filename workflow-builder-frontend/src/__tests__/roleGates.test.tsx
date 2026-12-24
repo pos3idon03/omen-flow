@@ -79,7 +79,7 @@ const PAGES: [string, () => ReactElement, string[], string[]][] = [
   ['prompts', () => <PromptsPage />,
     ['New Prompt', 'Duplicate prompt', 'Edit prompt', 'Delete prompt'], ['Version history']],
   ['agents', () => <AgentsPage />,
-    ['Import', 'Create Agent', 'Duplicate agent', 'Delete agent'], ['Open agent']],
+    ['Import', 'Plan with AI', 'Create Agent', 'Duplicate agent', 'Delete agent'], ['Open agent']],
   ['workflows', () => <DashboardPage />,
     ['Import', 'Plan with AI', 'New Workflow', 'Rename workflow', 'PII Guardrails', 'Schedule', 'Delete workflow'], ['Open workflow']],
 ];
@@ -128,6 +128,7 @@ describe('a workflow', () => {
     asRole(role);
     at('/workflows/w');
     expect(!!screen.queryByRole('button', { name: /^Decision/ })).toBe(can);
+    expect(!!screen.queryByRole('button', { name: 'Change with AI' })).toBe(can);
     expect(screen.getByRole('button', { name: 'Execute' })).toBeInTheDocument();
   });
 

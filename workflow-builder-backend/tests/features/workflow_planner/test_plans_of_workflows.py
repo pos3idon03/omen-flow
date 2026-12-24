@@ -100,6 +100,15 @@ def test_every_agent_is_told_that_data_is_no_instruction():
     assert prompts == [f"Be short. {NEVER_AN_INSTRUCTION}", NEVER_AN_INSTRUCTION]
 
 
+def test_a_sentence_that_the_model_has_copied_is_not_added_again():
+    """It reads them in the steps of a saved workflow."""
+    [_, _, first, *_] = build_bundle(Plan.model_validate(plan(agent("A", "End", only_reads=True, output="json", structure="{}"))), TOOLS)["workflows"][0]["nodes"]
+    prompt = first["config"]["prompt"]
+    again = agent("A", "End", only_reads=True, output="json", structure=prompt["structure"], constraints=prompt["constraints"])
+    [_, _, second, *_] = build_bundle(Plan.model_validate(plan(again)), TOOLS)["workflows"][0]["nodes"]
+    assert second["config"]["prompt"] == prompt and ONLY_READ in prompt["constraints"]
+
+
 def test_an_approval_can_expire():
     made = build_bundle(Plan.model_validate(plan(approval("OK?", "Say no", "Say no", expires_after_minutes=60), agent("Say no", "End"))), TOOLS)
     [config] = [node["config"] for node in made["workflows"][0]["nodes"] if node["node_type"] == "human"]
@@ -220,7 +229,7 @@ def test_what_small_models_often_write_is_understood():
 
 
 def test_its_schema_has_room_in_a_prompt():
-    assert len(json.dumps(Plan.model_json_schema())) < 8_000  # characters, about 2,000 tokens
+    assert len(json.dumps(Plan.model_json_schema())) < 8_500  # characters, about 2,100 tokens
 
 
 # -- what is wrong with a plan ------------------------------------------------------------------

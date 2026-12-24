@@ -19,7 +19,7 @@ SETTINGS = {
     "end": set(),
     "agent": {
         "skills", "skill_approval_configs", "pdf_ocr_mode", "capability", "execution_mode", "output_format", "prompt",
-        "rag_enabled", "rag_store_id",
+        "rag_enabled", "rag_store_id", "llm_config",
     },
     "transformer": {"transform_type", "description_of_step", "code", "sample_input", "approved_code_hash"},
     "router": {"router_type", "conditions", "otherwise_route", "decision_instructions", "low_confidence_route"},

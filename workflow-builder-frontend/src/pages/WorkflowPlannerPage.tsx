@@ -2,12 +2,12 @@ import { useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Workflow } from 'lucide-react';
 import { downloadBundleAsFile, importBundle, type ImportBundleResponse } from '../api/exchange';
-import {
-  deleteWorkflowPlannerConversation, getWorkflowPlannerConversation, listWorkflowPlannerConversations, startWorkflowPlanner,
-} from '../api/workflowPlanner';
+import { deleteWorkflowPlannerConversation, listWorkflowPlannerConversations } from '../api/workflowPlanner';
 import ImportReportModal from '../components/exchange/ImportReportModal';
 import TopBar from '../components/layout/TopBar';
 import PlannerChat from '../components/planner/PlannerChat';
+import PlannerExamples from '../components/planner/PlannerExamples';
+import PlannerProblems from '../components/planner/PlannerProblems';
 import PlannerSidebar from '../components/planner/PlannerSidebar';
 import ProposalPanel, { APPROVAL_STATE, type Review } from '../components/planner/ProposalPanel';
 import Button from '../components/shared/Button';
@@ -15,11 +15,9 @@ import NeedsBuilderRole from '../components/shared/NeedsBuilderRole';
 import SaveError from '../components/shared/SaveError';
 import { useFocusAfterQuestion } from '../hooks/useFocusAfterQuestion';
 import { useOnce } from '../hooks/useOnce';
-import { usePlanner } from '../hooks/usePlanner';
 import { useCanBuild } from '../hooks/useRole';
-import type {
-  Proposal, WorkflowPlannerEvent, WorkflowPlannerLine, WorkflowPlannerRow, WorkflowPlannerTalk,
-} from '../types/workflowPlanner';
+import { useWorkflowPlanner } from '../hooks/useWorkflowPlanner';
+import type { Proposal, WorkflowPlannerLine } from '../types/workflowPlanner';
 import { useUIStore } from '../stores/uiStore';
 import { createdFrom, noteCreated } from '../utils/createdWorkflows';
 import { mayHaveBegun } from '../utils/failedRequest';
@@ -32,19 +30,6 @@ const EXAMPLES = [
 ];
 
 const NOT_CONFIRMED: Review = { confirmed: new Set(), approved: false };
-
-const lineOf = ({ id, role, content, metadata }: WorkflowPlannerRow): WorkflowPlannerLine => ({
-  id,
-  role,
-  content,
-  proposal: metadata?.proposal,
-  // The planner often lists them in its answer already.
-  problems: metadata?.problems?.filter((problem) => !content.includes(problem)),
-});
-
-/** The last event brings the message that was saved. */
-const resultIn = ({ type, message }: WorkflowPlannerEvent) =>
-  (type === 'done' && message && typeof message === 'object' ? lineOf(message) : undefined);
 
 const countOf = (proposal: Proposal) => {
   const count = stepsOf(proposal).length;
@@ -82,16 +67,9 @@ function Planner() {
   const [listKey, setListKey] = useState(0);
   const chatRef = useRef<HTMLDivElement>(null);
 
-  const chat = usePlanner<string, WorkflowPlannerTalk, WorkflowPlannerLine, WorkflowPlannerEvent>({
-    conversationId,
-    onConversationCreated: (id) => {
-      open(id);
-      setListKey((key) => key + 1);
-    },
-    start: startWorkflowPlanner,
-    read: getWorkflowPlannerConversation,
-    lineOf,
-    resultIn,
+  const { chat, send, doing } = useWorkflowPlanner(conversationId, (id) => {
+    open(id);
+    setListKey((key) => key + 1);
   });
   useFocusAfterQuestion(chat.running, false, chatRef);
   const focusBox = () => chatRef.current?.querySelector('textarea')?.focus();
@@ -135,10 +113,6 @@ function Planner() {
     setReport(null);
   };
 
-  const send = () => {
-    if (chat.say(chat.input, (text) => text)) setFailure('');
-  };
-  const doing = chat.progress.filter(({ content }) => content).pop()?.content ?? '';
 
   const belowAnswer = ({ proposal, problems }: WorkflowPlannerLine) => {
     if (proposal) {
@@ -159,7 +133,7 @@ function Planner() {
         </button>
       );
     }
-    return problems && <Problems problems={problems} />;
+    return problems && <PlannerProblems problems={problems} />;
   };
 
   return (
@@ -179,13 +153,19 @@ function Planner() {
             chat={chat}
             title="Planner"
             doing={doing}
-            onSend={send}
+            onSend={() => { if (send()) setFailure(''); }}
             sendLabel="Send"
             boxLabel={latest ? 'What to change' : 'What the workflow should do'}
             placeholder={latest ? 'Say what to change...' : 'Describe what the workflow should do...'}
             isLarge
             belowAnswer={belowAnswer}
-            empty={<Examples onChoose={(text) => { chat.setInput(text); focusBox(); }} />}
+            empty={(
+              <PlannerExamples
+                about="Say in your own words what should happen, and you get a workflow to look at."
+                examples={EXAMPLES}
+                onChoose={(text) => { chat.setInput(text); focusBox(); }}
+              />
+            )}
           />
         </div>
       </div>
@@ -223,42 +203,6 @@ function Planner() {
       </div>
 
       <ImportReportModal open={report !== null} onClose={closeReport} report={report} canOpen />
-    </div>
-  );
-}
-
-function Examples({ onChoose }: { onChoose: (text: string) => void }) {
-  return (
-    <div className="space-y-3">
-      <p className="text-sm text-ink-muted">Say in your own words what should happen, and you get a workflow to look at.</p>
-      <p className="text-xs font-medium text-ink-subtle">For example</p>
-      {EXAMPLES.map((text) => (
-        <button
-          key={text}
-          type="button"
-          onClick={() => onChoose(text)}
-          className="block w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-left text-sm text-ink hover:border-ink-muted hover:bg-surface-sunken"
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Why no workflow came of it, and how to go on. */
-function Problems({ problems }: { problems: string[] }) {
-  return (
-    <div className="mt-2 border-t border-line pt-2 text-sm text-ink">
-      {problems.length > 0 && (
-        <>
-          <p className="font-medium">What did not work:</p>
-          <ul className="mb-2 mt-1 list-disc space-y-1 pl-4 marker:text-ink-subtle">
-            {problems.map((problem, index) => <li key={index} className="break-words">{problem}</li>)}
-          </ul>
-        </>
-      )}
-      <p className="text-ink-muted">Describe it differently, for example with fewer steps, or say which tool to use.</p>
     </div>
   );
 }

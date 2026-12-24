@@ -50,11 +50,9 @@ def _merge_feedback(
 
     Each agent writes ``{agent_name: {...feedback...}}``.  When multiple
     agents complete in parallel their updates are merged; for the same
-    agent the latest write wins.
+    agent the latest write wins. What was said last stands last.
     """
-    merged = dict(left)
-    merged.update(right)
-    return merged
+    return {name: feedback for name, feedback in left.items() if name not in right} | right
 
 
 def _union_int_lists(left: List[int], right: List[int]) -> List[int]:

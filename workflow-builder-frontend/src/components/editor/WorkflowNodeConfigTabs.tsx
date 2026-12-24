@@ -67,6 +67,10 @@ type TabKey = 'general' | 'llm' | 'prompt' | 'skills' | 'knowledge' | 'templates
 
 export interface WorkflowNodeConfigTabsProps {
   mode: 'create' | 'edit';
+  /** The tab that is open at first. The first one when this step has no such tab. */
+  initialTab?: string | null;
+  /** The field for which the person comes, by its key in the list of changes. */
+  initialField?: string | null;
   nodeType: NodeType;
   name: string;
   description: string;
@@ -91,6 +95,8 @@ export interface WorkflowNodeConfigTabsProps {
 
 export default function WorkflowNodeConfigTabs({
   mode,
+  initialTab,
+  initialField,
   nodeType,
   name,
   description,
@@ -122,7 +128,7 @@ export default function WorkflowNodeConfigTabs({
   const fetchLLMConfigs = useLLMStore((s) => s.fetchConfigs);
   const addToast = useUIStore((s) => s.addToast);
 
-  const [tab, setTab] = useState<TabKey>('general');
+  const [chosenTab, setTab] = useState(initialTab);
   const [llmModalOpen, setLlmModalOpen] = useState(false);
   const [skillApprovalToolId, setSkillApprovalToolId] = useState<string | null>(null);
   const [saveToLibrary, setSaveToLibrary] = useState(false);
@@ -252,6 +258,8 @@ export default function WorkflowNodeConfigTabs({
         ...(hasTemplates ? [{ key: 'templates' as TabKey, label: 'Templates' }] : []),
         { key: 'config' as TabKey, label: 'Config' },
       ];
+
+  const tab = tabs.find(({ key }) => key === chosenTab)?.key ?? 'general';
 
   return (
     <>
@@ -1143,6 +1151,7 @@ export default function WorkflowNodeConfigTabs({
                 <CodeStepEditor
                   config={config as TransformerConfig}
                   onChange={(updates) => onConfigChange({ ...config, transform_type: 'code', ...updates })}
+                  isCodeOpen={initialField === 'code'}
                 />
               )}
               {nodeType === 'trigger' && (

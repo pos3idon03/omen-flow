@@ -41,7 +41,7 @@ interface ProposalPanelProps {
   failure: string;
 }
 
-const claimText = ({ step, tools }: Claim) => `I confirm that '${step}' only reads with ${tools.join(' and ')}.`;
+const claimText = ({ step, tools, text }: Claim) => text ?? `I confirm that '${step}' only reads with ${tools.join(' and ')}.`;
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -60,7 +60,7 @@ export default function ProposalPanel({
   const [selected, setSelected] = useState<string | null>(null);
   const drawn = useMemo(() => drawProposal(proposal), [proposal]);
   const steps = useMemo(() => stepsOf(proposal), [proposal]);
-  const { plan, claims, notes } = proposal;
+  const { plan, claims, notes, models } = proposal;
   const { confirmed, approved, isAgain } = review;
   const canApprove = claims.every((_, index) => confirmed.has(index));
 
@@ -108,7 +108,7 @@ export default function ProposalPanel({
         </div>
         <div className="bg-surface lg:min-h-0 lg:flex-1 lg:overflow-y-auto xl:w-[320px] xl:flex-none 2xl:w-[420px]">
           <h3 className="px-4 pt-4 text-sm font-semibold text-ink">Steps</h3>
-          <ProposalSteps steps={steps} drawn={drawn} selected={selected} onSelect={setSelected} />
+          <ProposalSteps steps={steps} models={models ?? []} drawn={drawn} selected={selected} onSelect={setSelected} />
           {notes.length > 0 && (
             <Part title="What you do afterwards">
               <ul className="list-disc space-y-1.5 pl-4 text-sm text-ink-muted marker:text-ink-subtle">
@@ -143,6 +143,9 @@ export default function ProposalPanel({
               <p className="basis-full text-xs text-ink-subtle">
                 You also approve the instructions of the steps. Open each step above to read them.
               </p>
+            )}
+            {isDone && (
+              <p className="basis-full text-xs text-ink-subtle">To change it later, open it in the editor and press Change with AI.</p>
             )}
             <p ref={outcome} id={APPROVAL_STATE} role="status" tabIndex={-1} className="flex min-w-0 flex-1 basis-full items-center gap-1.5 sm:basis-48 text-sm text-ink-muted">
               {(approved || isDone) && <CheckCircle2 size={16} aria-hidden className="shrink-0 text-success" />}

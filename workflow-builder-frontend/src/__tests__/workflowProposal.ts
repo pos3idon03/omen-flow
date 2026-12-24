@@ -60,5 +60,6 @@ export function proposalOf(name: string, claims: Proposal['claims'] = []): Propo
     },
     notes: ["Choose a role in 'Manager approves'. Without one, any Builder may answer."],
     claims,
+    models: [{ step: 'Look up order', kind: 'image', model: 'dall-e-3', options: { quality: 'hd', generate_audio: false }, price: null }],
   };
 }

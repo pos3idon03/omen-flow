@@ -127,9 +127,9 @@ function seedStores(nodes: NodeResponse[] = [MOCK_AGENT_NODE, MOCK_ROUTER_NODE])
   });
 }
 
-function renderPage(nodeId: string) {
+function renderPage(nodeId: string, search = '') {
   return render(
-    <MemoryRouter initialEntries={[`/workflows/wf-1/nodes/${nodeId}`]}>
+    <MemoryRouter initialEntries={[`/workflows/wf-1/nodes/${nodeId}${search}`]}>
       <Routes>
         <Route
           path="/workflows/:workflowId/nodes/:nodeId"
@@ -155,6 +155,20 @@ describe('WorkflowNodeEditorPage', () => {
     renderPage('node-1');
     expect(screen.getByText(/My Agent/)).toBeInTheDocument();
     expect(screen.getByText(/Test Workflow/)).toBeInTheDocument();
+  });
+
+  it('has the code open when the address asks for it', () => {
+    seedStores([{ ...MOCK_AGENT_NODE, id: 'code', node_type: 'transformer', config: { transform_type: 'code' } }]);
+    renderPage('code', '?tab=config&field=code');
+    expect(screen.getByLabelText('Step code')).toBeInTheDocument();
+  });
+
+  it('opens at the tab of the address, and at the first one when there is no such tab', () => {
+    const { unmount } = renderPage('node-1', '?tab=prompt');
+    expect(screen.getByLabelText('Constraints')).toBeInTheDocument();
+    unmount();
+    renderPage('node-2', '?tab=prompt');
+    expect(screen.getByLabelText('Name')).toHaveValue('My Router');
   });
 
   it.each([

@@ -143,7 +143,16 @@ export default function DocumentationPage() {
               You need not draw a workflow yourself. As a Builder, press <strong className="font-medium text-ink">Plan with AI</strong> on
               the Workflows page and say what should happen. The planner asks what it needs to know, and shows the steps as
               a diagram with a reason for each. Ask for changes until it fits, and approve it. Then create the workflow, or
-              download it as a file for the import. Nothing is created before you approve.
+              download it as a file for the import. Nothing is created before you approve. For a step that makes images or
+              videos, the planner proposes a model with its options and says what one costs, when the price is known.
+            </p>
+            <h3 className="text-base font-semibold text-ink mb-2">Change a workflow with the AI</h3>
+            <p className="text-sm text-ink-muted mb-8">
+              Open the workflow and press <strong className="font-medium text-ink">Change with AI</strong>. Say what should be
+              different, and you get a list: which step to open, which field to change, and the new text to copy. You make each
+              change yourself and tick it. Nothing in this workflow is changed for you. With{' '}
+              <strong className="font-medium text-ink">Create a changed copy</strong> you get a new workflow with all the
+              changes, and this one stays as it is.
             </p>
 
             <h3 className="text-base font-semibold text-ink mt-2 mb-3">

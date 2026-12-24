@@ -8,6 +8,8 @@ import type { TransformerConfig } from '../../types/node';
 interface CodeStepEditorProps {
   config: TransformerConfig;
   onChange: (updates: Partial<TransformerConfig>) => void;
+  /** Somebody comes to paste or to read the code. */
+  isCodeOpen?: boolean;
 }
 
 function shown(value: unknown): string {
@@ -15,11 +17,11 @@ function shown(value: unknown): string {
 }
 
 /** Describe a step, let the AI write it, try it on a sample, and approve it. Only approved code runs. */
-export default function CodeStepEditor({ config, onChange }: CodeStepEditorProps) {
+export default function CodeStepEditor({ config, onChange, isCodeOpen = false }: CodeStepEditorProps) {
   const [busy, setBusy] = useState<'generate' | 'test' | null>(null);
   const [result, setResult] = useState<CodeStepResult | null>(null);
   const [failure, setFailure] = useState('');
-  const [showCode, setShowCode] = useState(false);
+  const [showCode, setShowCode] = useState(isCodeOpen);
 
   const code = config.code || '';
   const sample = config.sample_input || '';
@@ -97,23 +99,21 @@ export default function CodeStepEditor({ config, onChange }: CodeStepEditorProps
         </div>
       )}
 
-      {code && (
-        <div>
-          <button type="button" className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink" onClick={() => setShowCode(!showCode)}>
-            <Code2 size={14} /> {showCode ? 'Hide code' : 'View code'}
-          </button>
-          {showCode && (
-            <TextArea
-              aria-label="Step code"
-              value={code}
-              onChange={(e) => { onChange({ code: e.target.value, approved_code_hash: null }); setResult(null); }}
-              rows={10}
-              className="mt-2 font-mono text-xs"
-              spellCheck={false}
-            />
-          )}
-        </div>
-      )}
+      <div>
+        <button type="button" aria-expanded={showCode} className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink" onClick={() => setShowCode(!showCode)}>
+          <Code2 size={14} /> {showCode ? 'Hide code' : code ? 'View code' : 'Write or paste code'}
+        </button>
+        {showCode && (
+          <TextArea
+            aria-label="Step code"
+            value={code}
+            onChange={(e) => { onChange({ code: e.target.value, approved_code_hash: null }); setResult(null); }}
+            rows={10}
+            className="mt-2 font-mono text-xs"
+            spellCheck={false}
+          />
+        )}
+      </div>
     </div>
   );
 }

@@ -2,13 +2,15 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import {
   NODE_TYPE_COLORS, NODE_TYPE_LABELS, type AgentConfig, type HumanConfig, type RouterConfig, type TransformerConfig,
 } from '../../types/node';
-import type { Step } from '../../types/workflowPlanner';
+import type { Step, StepModel } from '../../types/workflowPlanner';
 import { fromMinutes } from '../../utils/approvalExpiry';
 import { conditionText, rulesOf } from '../../utils/flowHelpers';
 import { waysOf, type Drawn } from '../../utils/proposal';
+import StepModelLine from './StepModelLine';
 
 interface ProposalStepsProps {
   steps: Step[];
+  models: StepModel[];
   drawn: Drawn;
   selected: string | null;
   onSelect: (id: string | null) => void;
@@ -103,7 +105,7 @@ function detailsOf(step: Step, drawn: Drawn): [title: string, entries: ReactNode
 }
 
 /** The steps in words. Choosing one marks it in the diagram, and the other way round. */
-export default function ProposalSteps({ steps, drawn, selected, onSelect }: ProposalStepsProps) {
+export default function ProposalSteps({ steps, models, drawn, selected, onSelect }: ProposalStepsProps) {
   const chosen = useRef<HTMLLIElement>(null);
   useEffect(() => {
     chosen.current?.scrollIntoView?.({ block: 'nearest' }); // gives a promise in newer browsers
@@ -131,6 +133,7 @@ export default function ProposalSteps({ steps, drawn, selected, onSelect }: Prop
               </span>
             </button>
             <p className="mt-1 break-words text-sm text-ink-muted">{step.why}</p>
+            {models.filter((model) => model.step === step.name).map((model) => <StepModelLine key={model.model} model={model} />)}
             {asked.length > 0 && (
               <p className="mt-1 break-words text-sm text-ink">Asks for an approval before each action with {asked.join(' and ')}.</p>
             )}

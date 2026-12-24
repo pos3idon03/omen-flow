@@ -23,6 +23,7 @@ BEGIN
       SELECT replace(what, 'agent_planner', 'workflow_planner') AS what FROM described WHERE of = 'agent_' || t
     ), workflow AS (
       SELECT what FROM described WHERE of = 'workflow_' || t
+        AND what !~ '\yworkflow_id\y' -- 098 adds it to this planner only; the collected schema has it
     )
     SELECT string_agg(what, E'\n') INTO difference FROM (
       (TABLE agent EXCEPT ALL TABLE workflow) UNION ALL (TABLE workflow EXCEPT ALL TABLE agent)
