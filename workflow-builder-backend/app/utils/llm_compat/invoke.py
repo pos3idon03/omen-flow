@@ -31,6 +31,7 @@ from app.utils.llm_compat.transient_errors import is_rate_limit_error, is_transi
 from app.utils.llm_compat.written_calls import ANSWER_IN_TEXT, MAKE_A_REAL_CALL, is_written_call
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_errors import is_of_a_provider
 
 logger = get_logger(__name__)
 
@@ -92,7 +93,8 @@ async def invoke_model(
     ``broken_call_attempts`` is how often each model is asked while its calls cannot be read.
     ``text_only`` is for ``ask_for_text``.
 
-    When all models fail, the last error is raised. One that says why is preferred to that of an empty reply. But when the
+    When all models fail, the last error is raised. One that says why is preferred to that of an empty reply, and one that
+    may go away to the refusal of another model: then it is worth to try again. But when the
     calls of ``llm`` could not be read, that is raised: whoever asks can help it to go on, whatever the others fail with.
 
     A model that was silent for as long as it may is not asked again while another one is left. With the ``Fallbacks`` of a
@@ -121,6 +123,8 @@ async def invoke_model(
     if isinstance(failures[0], (MalformedFunctionCallError, _NoText)):
         raise failures[0]
     last = next((failure for failure in reversed(failures) if not isinstance(failure, IndexError)), failures[-1])
+    if is_of_a_provider(last) and not is_transient_llm_error(last):
+        last = next(filter(is_transient_llm_error, reversed(failures)), last)
     last.all_failures = failures  # for ``cut_off.may_be_too_long``
     raise last
 

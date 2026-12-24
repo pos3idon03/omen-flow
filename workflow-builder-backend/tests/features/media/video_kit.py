@@ -41,8 +41,10 @@ class Videos:
                 answer = await answer
         if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, httpx.Response):
+            return answer
         if isinstance(answer, int):
-            return httpx.Response(answer, json={"error": {"message": "secret text sk-own"}})
+            return httpx.Response(answer, stream=httpx.ByteStream(b'{"error": {"message": "secret text sk-own"}}'))
         if isinstance(answer, bytes):
             return httpx.Response(200, stream=httpx.ByteStream(answer))
         return httpx.Response(202 if request.method == "POST" else 200, stream=httpx.ByteStream(json.dumps(answer).encode()))

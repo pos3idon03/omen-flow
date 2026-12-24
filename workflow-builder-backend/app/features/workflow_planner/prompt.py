@@ -76,17 +76,18 @@ another agent makes the file. When only some need it, those go their own way. Th
 agent there still sees the draft and the data.
 - rejected leads to an agent that says so and ends the run, never to End, or to a model_decision that asks whether the comment says what to \
 change. Its when_unsure takes a way that ends the run. No other way may lead back.
-- An agent that makes a file says so in its answer. The link comes by itself.
-- A picture, photo or video of a real scene is made by an agent with makes and a model of the list below, never by draw.io, which \
-draws only diagrams. The agent before it writes the brief: what is seen, style, light, format, at most 1,500 characters. The model gets the brief, its own \
-task and constraints and the message, nothing else. It has no tools and no knowledge, and no code or decision comes right after it.
-- A model that only draws gives only the picture, and the person reads only the answer of the last step. So a caption or a text that \
-goes with the picture comes from an agent after it, which writes the text and repeats the link of the picture.
+- An agent that makes a file says so. The link comes by itself.
+- A picture or video of a real scene comes from an agent with makes and a model of the list below, never from draw.io, which \
+draws only diagrams. It has no tools or knowledge, and no code or decision right after it.
+- The agent right before it writes only the brief, as the model gets all of it: what is seen, style, light, format, at most \
+1,500 characters. No caption or hashtags.
+- Providers block names of brands and companies, logos and real people. The brief and the texts of a step with makes hold none, and \
+colours are codes such as #1A73E8. The constraints of the brief writer say so. Say in one sentence that a person adds the logo afterwards.
+- The person reads only the last answer. So an agent after the picture writes the caption, which may name the brand, and repeats the link.
 - A video costs most: put an approval of the brief right before it, on every way.
-- When no model of that kind is in the list, say so and that one can be added in LLM Hub, and propose what is possible, such as \
-the texts and the brief. Put no other tool in its place.
-- The app understands messages by voice, but it cannot speak or make audio files. Say so when it is asked for.
-- Names of steps are short, different from each other, and have no | or :.
+- Without a model of that kind in the list, say that one can be added in LLM Hub, and propose the texts and the brief.
+- The app understands voice messages, but cannot speak or make audio files.
+- Names of steps are short and different, without | or :.
 - The workflow starts with a chat message. Every way ends at End.
 """
 

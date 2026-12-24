@@ -10,7 +10,7 @@ import pytest
 
 from app.features.code_steps import StepResult, code_hash
 from app.features.workflow_planner import guidance, planner, saved_workflow
-from app.features.workflow_planner.builder import NEVER_AN_INSTRUCTION, SHOW_WHAT_WAS_MADE
+from app.features.workflow_planner.builder import NEVER_AN_INSTRUCTION, NO_BRANDS, SHOW_WHAT_WAS_MADE
 from app.features.workflow_planner.changes import apply_changes, check_changes
 from app.features.workflow_planner.editor_fields import _OPERATORS, _OPTIONS, FIELDS, HIDDEN_BY_MODE, OTHER, EditorField, kind_of
 from app.features.workflow_planner.prompt import EXAMPLE_OF_CHANGES, PROMPT_OF_CHANGES
@@ -567,11 +567,20 @@ async def test_an_image_step_gets_its_model_its_price_and_somebody_who_shows_it(
     assert made["models"] == [{"step": "Draw", "kind": "image", "model": "dall-e-3", "options": {}, "price": "About $0.04 per image"}]
     assert made["claims"] == [] and any("is paid" in note for note in made["notes"])
     assert {"tab": "llm", "key": "makes", "field": "LLM Configuration", "value": "openai/dall-e-3"} in made["items"][0]["details"]
+    assert [own["value"] for own in made["items"][0]["details"] if own["key"] == "constraints"] == [NO_BRANDS]
     [shows] = [item for item in made["items"] if item["field"] == "Constraints"]
     assert shows["step"] == "Publisher" and shows["after"] == f"Be kind. {SHOW_WHAT_WAS_MADE}"
 
     made = await changes_of(posts, add(agent("Draw", "Check", makes={"kind": "image", "model": "dall-e-3"})), lead("Writer", "Draw"))
     assert [claim["step"] for claim in made["claims"]] == ["Draw"] and "without an approval" in made["claims"][0]["text"]
+
+
+async def test_the_words_of_a_person_for_a_saved_image_step_get_nothing_added(panel, save, fake_db):
+    fake_db.seed("llm_configs", {"id": "m-2", "vendor_name": "openai", "name": "dall-e-3", "type": "image_generation", "status": "production", "api_key": "SECRET"})
+    draw = writes("d", "Draw", llm_config={"config_id": "m-2", "model": "dall-e-3", "vendor": "openai"})
+    save([*ENDS, draw], arrows(("n-start", "d"), ("d", "n-end")))
+    [item] = (await changes_of(panel, set_("Draw", "constraints", "With the logo.")))["items"]
+    assert item["after"] == "With the logo."
 
 
 # -- the conversation ---------------------------------------------------------------------------

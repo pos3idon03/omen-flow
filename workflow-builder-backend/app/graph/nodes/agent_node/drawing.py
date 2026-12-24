@@ -23,8 +23,8 @@ from .settings import AgentSettings, of_this_agent
 
 FILM_NOW = "Make a video of this now:\n"  # as ``DRAW_NOW``
 _RULES_CHARS = 4000  # of the task and of the constraints of the agent
-_MATERIAL_CHARS = 2000  # of all that was found and written before
-_NEWEST_CHARS = 1500  # of them for the newest text, if it needs them: the brief of a planned workflow has as many
+_NEWEST_CHARS = 2000  # of the last text that was written before, such as a brief
+_OLDER_CHARS = 2000  # of all that was found and written before it
 _MAX_OLDER = 50  # older texts
 _EARLIER, _EARLIER_CHARS = 5, 400  # how many requests before the last one, and how much of each
 _EARLIER_REQUESTS = "Earlier requests of this conversation, oldest first. Where the last request differs, it decides:"
@@ -80,13 +80,11 @@ def _prompt(request: str, earlier: list[str], material: list[str], settings: Age
 
 
 def _shared(material: list[str]) -> list[str]:
-    """Each text as long as there is room. The last one is the newest and comes first, and the others share what is left."""
+    """The last text is the newest and has room of its own, and the others share theirs."""
     if not material:
         return []
     *older, newest = [" ".join(text.split()) for text in material[-_MAX_OLDER - 1:]]
-    share = (_MATERIAL_CHARS - min(len(newest), _NEWEST_CHARS)) // max(len(older), 1)
-    older = [_short(text, share) for text in older]
-    return [*older, _short(newest, _MATERIAL_CHARS - sum(map(len, older)))]
+    return [*(_short(text, _OLDER_CHARS // len(older)) for text in older), _short(newest, _NEWEST_CHARS)]
 
 
 def _step_of_a_plan(message: HumanMessage) -> tuple[list[str], str]:

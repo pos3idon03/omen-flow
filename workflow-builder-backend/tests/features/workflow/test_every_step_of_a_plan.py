@@ -7,6 +7,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
+from litellm.exceptions import ContentPolicyViolationError
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.graph.nodes import router_node
@@ -24,6 +25,7 @@ class Workers(ScriptedModel):
     """The model of all agents. It says "did <task>", or what ``instead`` holds for the task, in order."""
 
     instead: dict[str, list] = {}
+    blocked: tuple[str, ...] = ()  # by the content filter of the provider
     given: list[Any] = []  # (agent, task, the whole message that holds it), each time a step begins
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
@@ -34,6 +36,8 @@ class Workers(ScriptedModel):
         task = task.partition("\n")[0]
         if "[Supervisor Task] " in text and messages[-1].type != "tool":
             self.given.append((agent, task, told))
+        if task in self.blocked:
+            raise ContentPolicyViolationError("x", llm_provider="openai", model="x")
         said = (self.instead.get(task) or [f"did {task}"]).pop(0)
         message = AIMessage(content=said) if isinstance(said, str) else said
         return ChatResult(generations=[ChatGeneration(message=message)])
@@ -118,6 +122,20 @@ async def test_independent_steps_of_one_agent_all_run(plan):
         "_plan_router:dispatch:1:mailer", "_evaluator:pass:step_1",
         "_plan_router:dispatch:2:mailer", "_evaluator:pass:step_2",
     ]
+
+
+async def test_a_blocked_step_is_planned_with_another_text(plan):
+    plan.workers.blocked = ("draw Acme",)
+    await plan.go([paint(1, "draw Acme"), mail(2, "two", [1])], [paint(1, "draw a shop", replaces=[1]), mail(2, "two", [1], replaces=[2])])
+    assert plan.tasks == ["draw Acme", "draw a shop", "two"] and await plan.done() == ["draw a shop", "two"]
+
+
+async def test_a_step_that_is_blocked_again_and_again_ends_with_the_limit_of_the_supervisor(plan):
+    await plan.compile(max_iterations=3)
+    plan.workers.blocked = ("draw 0", "draw 1", "draw 2")
+    result = await plan.go([paint(1, "draw 0")], *([paint(1, f"draw {n}", replaces=[1])] for n in (1, 2)))
+    assert plan.tasks == ["draw 0", "draw 1", "draw 2"] and plan.boss.plans == [] and await plan.done() == []
+    assert result["response"].endswith("Not carried out: draw 2")
 
 
 async def test_different_agents_still_work_at_the_same_time(plan):

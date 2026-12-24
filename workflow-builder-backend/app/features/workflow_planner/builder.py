@@ -25,6 +25,7 @@ SHOW_WHAT_WAS_MADE = (
     "Your answer is all that the person sees. Put each image and video link that was made before into it, "
     "copied character by character."
 )
+NO_BRANDS = "No logos and no names of companies or brands."  # providers block such a request
 _ONLY_JSON = "Answer with this JSON object only, without any other text:"
 _LINKS = "file_download_toolkit"
 
@@ -143,8 +144,9 @@ def step_node(
 
 
 def _maker(step: Agent, makers: Sequence[Maker]) -> dict[str, Any]:
-    """The model gets the task and the constraints as they are: whatever else stood there, it would draw too."""
+    """The model gets the task and the constraints as they are, with ``NO_BRANDS``: whatever else stood there, it would draw too."""
     maker = maker_of(step.makes, makers)
+    constraints = step.constraints if NO_BRANDS in step.constraints else " ".join(filter(None, (step.constraints, NO_BRANDS)))
     return {
         "llm_config": {**maker.saved, "media_options": read_options(maker, step.makes.options)[0]},
         "skills": [],
@@ -152,7 +154,7 @@ def _maker(step: Agent, makers: Sequence[Maker]) -> dict[str, Any]:
         "capability": "actionable",
         "execution_mode": "solo",
         "output_format": "markdown",
-        "prompt": {"role": step.role, "task": step.task, "constraints": step.constraints, "structure": step.structure, "examples": ""},
+        "prompt": {"role": step.role, "task": step.task, "constraints": constraints, "structure": step.structure, "examples": ""},
     }
 
 

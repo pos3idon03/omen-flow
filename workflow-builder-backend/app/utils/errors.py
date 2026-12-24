@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from app.utils.model_errors import sentence_about
+from app.utils.model_errors import REFUSED, SENTENCES, sentence_about
 
 UNEXPECTED_MESSAGE = "Something went wrong. Please try again."
 
@@ -612,6 +612,7 @@ class VideoModelError(WorkflowBuilderError):
         super().__init__(f"{self.for_channel} Please choose another model.", status_code=422)
 
 
+CHECK_FIRST = "An action may already have been done. Please check before it is done again."
 NO_IMAGE = "No image was made. "
 # In each text about an image that may be paid: by it, whoever checks an answer does not order the image again.
 PERHAPS_PAID = "It may have been charged, so it was not asked again."
@@ -639,6 +640,39 @@ VIDEO_NOT_IN_TEST = f"The video took too long for a test, which has no conversat
 NOTHING_MADE = (NO_IMAGE, NO_VIDEO, VIDEO_NOT_STORED, VIDEO_LATER, VIDEO_NOT_IN_TEST)
 # What stands in each text about something that is paid, or may be, although nobody can see it.
 MAY_BE_PAID = (IMAGE_NOT_STORED, PERHAPS_PAID, VIDEO_LATER)
+
+IMAGE_REFUSED, VIDEO_REFUSED = (
+    f"{REFUSED} the request. Change its text or the {kind} options of the agent, or choose another model." for kind in ("image", "video")
+)
+NOT_ALLOWED = (
+    f"{REFUSED} this: the API key may not use this model, its spending limit is reached, or the request is not allowed. "
+    "Check the key at the provider, or change the request."
+)
+VIDEO_FAILED = "The AI provider could not make it. Change the request, or choose another model."
+_OTHER_TEXT_HELPS = tuple(SENTENCES[kind] for kind in ("content filter", "too long"))
+_REFUSALS = (
+    *_OTHER_TEXT_HELPS, *(SENTENCES[kind] for kind in ("key", "spending limit", "unknown model")),
+    IMAGE_REFUSED, VIDEO_REFUSED, NOT_ALLOWED, VIDEO_FAILED,
+)
+
+
+def refusal_in(text: str) -> str:
+    """The sentence in this text that says why a provider would refuse the same request again. Empty when anything but the
+    app's own notes stands with it: then somebody has only quoted it."""
+    text = text.strip().removeprefix(NO_IMAGE).removeprefix(NO_VIDEO)
+    for note in (CHECK_FIRST, PERHAPS_PAID):
+        text = text.removesuffix(note).rstrip()
+    return text if text in _REFUSALS else ""
+
+
+def is_refused(text: str) -> bool:
+    """Whether this stands in the place of an answer because the provider refused the request, and would do so again."""
+    return bool(refusal_in(text))
+
+
+def another_text_helps(text: str) -> bool:
+    """Whether the provider refused only the text of this request, and nothing was paid for it."""
+    return refusal_in(text) in _OTHER_TEXT_HELPS and PERHAPS_PAID not in text
 
 
 class VideoNotMadeError(WorkflowBuilderError):

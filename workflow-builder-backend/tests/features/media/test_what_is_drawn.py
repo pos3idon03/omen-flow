@@ -102,17 +102,24 @@ async def test_what_earlier_agents_made_comes_before_the_task_and_is_cut(prompts
     })
     [prompt] = await prompts(state=state, graph_name="painter")
     assert prompt.startswith("What it is about:\nmood: sad\nA poem of rain") and "No key" not in prompt
-    assert prompt.endswith("\n\nDraw this now:\nIllustrate it") and len(prompt) < 3000
+    assert prompt.endswith("\n\nDraw this now:\nIllustrate it") and len(prompt) < 2_200
 
 
 async def test_the_brief_arrives_whole_whatever_came_before_it(prompts):
     """Also when a step before it has spoken again, and with a file: the brief is what was said last."""
-    brief = "BRIEF " + "b" * 1485 + " THE-END"
+    brief = "BRIEF " + "b" * 1986 + " THE-END"
     first = {f"step {i}": {"status": "success", "handoff_output": f"result {i} " + "other " * 200} for i in range(4)}
     said = {"status": "success", "handoff_output": brief}
     for feedback in ({**first, "brief": said}, _merge_feedback({"brief": {**said, "handoff_output": "An old brief"}, **first}, {"brief": said})):
         [prompt] = await prompts("A post", state={"agent_feedback": feedback}, prompt={"task": "Photo-realistic"})
-        assert brief in prompt and all(f"result {i}" in prompt for i in range(4)) and len(prompt) < 2_300
+        assert brief in prompt and all(f"result {i}" in prompt for i in range(4)) and len(prompt) < 4_200
+
+
+async def test_a_brief_with_its_caption_first_keeps_its_end_and_the_text_before_it(prompts):
+    older, brief = "OLDER " + "o" * 511 + " LAST", "CAPTION #home " + "b" * 1850 + " SUBTITLE"[:12]
+    feedback = {"a": {"status": "success", "handoff_output": older}, "b": {"status": "success", "handoff_output": brief}}
+    [prompt] = await prompts("A post", state={"agent_feedback": feedback})
+    assert older in prompt and brief in prompt
 
 
 STEPS = [{"step_number": i, "agent_name": name, "description": what} for i, (name, what) in enumerate(
@@ -127,7 +134,7 @@ async def test_a_step_of_a_plan_is_drawn_without_the_notes_of_the_app(prompts):
     message = HumanMessage(f"{context}{place}{ASKED_NOW}{task}", additional_kwargs={APP_NOTE: place})
     [prompt] = await prompts(messages=[message])
     assert prompt.startswith("What it is about:\nOriginal request: A poem with a picture\nRain falls. xx")
-    assert prompt.endswith(f"\n\nDraw this now:\n{task}") and len(prompt) < 8000
+    assert prompt.endswith(f"\n\nDraw this now:\n{task}") and len(prompt) < 7_200
     for note in ("These steps", "a second time", "Mailer", "send_mail", "---", "Result from step", "between the two marks", "Current task"):
         assert note not in prompt, note
 
@@ -222,7 +229,7 @@ def unhappy(monkeypatch):
         monkeypatch.setattr(module, "validate_agent_task", judge)
 
 
-@pytest.mark.parametrize(("answer", "again"), [(httpx.ReadTimeout("x"), False), (504, False), ({"data": []}, False), (402, True)])
+@pytest.mark.parametrize(("answer", "again"), [(httpx.ReadTimeout("x"), False), (504, False), ({"data": []}, False), (429, True), (500, True)])
 @pytest.mark.parametrize("told", [True, False])
 async def test_an_image_that_may_be_paid_is_not_ordered_again(unhappy, openrouter, ask, save, answer, again, told):
     """``told``: the agent's report is there. Without it, the evaluators know it by the answer."""

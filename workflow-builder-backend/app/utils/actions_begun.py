@@ -5,11 +5,9 @@ Not what came of them, ``tool_outcome`` says that. Here it is enough that one ha
 
 from contextvars import ContextVar
 
-from app.utils.errors import ActionCutOffError, text_for_people
+from app.utils.errors import CHECK_FIRST, ActionCutOffError, text_for_people
 from app.utils.model_errors import sentence_about
 from app.utils.tool_outcome import without_try_again
-
-CHECK_FIRST = "An action may already have been done. Please check before it is done again."
 
 # The tools that the step at work has begun. A list, as tools work in copies of the context.
 actions_begun: ContextVar[list[str] | None] = ContextVar("actions_begun", default=None)

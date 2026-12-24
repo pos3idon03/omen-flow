@@ -21,10 +21,11 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.utils.errors import IMAGE_LATE, ImageNotMadeError
+from app.utils.errors import IMAGE_LATE, IMAGE_REFUSED, ImageNotMadeError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_calls import count_call
+from app.utils.model_errors import SENTENCES, is_filtered, name_for_logs, sentence_about
 
 logger = get_logger(__name__)
 
@@ -73,7 +74,7 @@ class OpenAIImageChatWrapper:
     async def ainvoke(
         self, messages: list[Any], **kwargs: Any
     ) -> AIMessage:
-        from litellm import Timeout, aimage_generation
+        from litellm import BadRequestError, Timeout, aimage_generation
 
         prompt = image_prompt(messages)
         logger.info(
@@ -107,6 +108,14 @@ class OpenAIImageChatWrapper:
             )
         except (TimeoutError, Timeout):
             raise ImageNotMadeError(IMAGE_LATE) from None
+        except BadRequestError as exc:
+            if sentence_about(exc):
+                raise
+            logger.warning("OpenAI drew no image: %s", name_for_logs(exc))
+            said = str(exc).lower()
+            raise ImageNotMadeError(
+                SENTENCES["too long"] if "string too long" in said else SENTENCES["content filter"] if is_filtered(said) else IMAGE_REFUSED
+            ) from None
         reply = _image_response_to_ai_message(response, prompt)
         await count_call(reply, self.model, began)  # no callback of LangChain sees this call
         return reply
