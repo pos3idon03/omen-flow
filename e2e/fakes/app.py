@@ -1,4 +1,4 @@
-"""The outside world of the end-to-end tests: a model, videos, Slack, Telegram, an MCP server and a
+"""The outside world of the end-to-end tests: a model, images, videos, Slack, Telegram, an MCP server and a
 search engine.
 
 Everything that the app sends is recorded. Tests read it with ``GET /control/records`` and tell the model
@@ -14,6 +14,7 @@ from starlette.routing import Mount, Route
 
 import bank
 import channels
+import images
 import model
 import rights
 import videos
@@ -56,6 +57,7 @@ app = Starlette(lifespan=lifespan, routes=[
     Route("/v1/models", model.models),
     Route("/v1/chat/completions", model.chat, methods=["POST"]),
     Route("/v1/embeddings", model.embeddings, methods=["POST"]),
+    Route("/openrouter/images", images.draw, methods=["POST"]),
     Route("/openrouter/videos", videos.order, methods=["POST"]),
     Route("/openrouter/videos/{job}", videos.check),
     Route("/openrouter/videos/{job}/content", videos.content),
