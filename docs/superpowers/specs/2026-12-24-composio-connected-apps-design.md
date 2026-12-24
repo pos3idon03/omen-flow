@@ -1,6 +1,7 @@
 # Connected apps through Composio
 
-Status: phase 0 partly done 2026-12-24; Slack, QuickBooks and SAP need a decision
+Status: region changed to US on 2026-12-24; the checks of phase 0 were made in the EU region and
+are repeated in the US
 Date: 2026-12-24
 
 ## Intent
@@ -62,8 +63,9 @@ apps than the documentation, which seems to describe the US region (not checked 
   today. For SAP that is the only way in this region.
 - **Slack** needs an app that the customer creates in their own Slack workspace, as they
   already do for our Slack bots.
-- The documentation lists Slack, QuickBooks and SAP S/4HANA for the US region. Moving there for
-  them would put all tokens and content in the US, so we stay in the EU.
+- **We start in the US region** (owner, 2026-12-24). The documentation, which has not been checked
+  there yet, lists Slack, Calendar and QuickBooks as one click and has SAP S/4HANA Cloud Public
+  Edition with a user name and password. The table above then holds only for customers who choose the EU.
 
 Work or school accounts can also be blocked by their own organisation: a Google
 Workspace or Microsoft 365 administrator may have to allow the app first. The message
@@ -130,11 +132,12 @@ Agent step ──► tool_manager ──► loaders/composio.py ──► approv
 | Variable | Meaning |
 |---|---|
 | `COMPOSIO_API_KEY` | Unset: the feature is off. Only the backend and the worker read it |
+| `COMPOSIO_REGION` | `us` (default) or `eu`. The host follows from it, so nobody can enter another address |
 
-**Region: EU, for development too.** The host `backend-eu.composio.dev` is fixed in the code,
-so nobody can enter another one. The key must come from `dashboard-eu.composio.dev`: a
-key of the US region does not work there. Composio's own OAuth apps are offered in the EU
-region, but for fewer apps, see [The apps](#the-apps).
+**The region is chosen per installation, before the first connection.** Keys, apps and
+connections exist in one region only, so everybody connects again after a change. In the US region
+tokens and content are stored in the US. The screen where the admin chooses about logs says
+so, and a customer who may not send personal data there uses `eu`, with fewer apps.
 
 ### Who keeps the content: a decision of each customer
 
@@ -339,7 +342,7 @@ needs an account that is missing, the answer has a Connect button.
 | Risk | What limits it |
 |---|---|
 | Composio is down | Agents say so. All other tools go on |
-| Composio is breached | Short list of actions, EU region, no content kept where the customer chose so, revoking all connections with one script |
+| Composio is breached | Short list of actions, no content kept where the customer chose so, revoking all connections with one script |
 | Its prices change. Published figures on the free plan disagree today | Check before launch. The loader is one file, so the vendor can be exchanged |
 | Its shared apps have shared rate limits, and its name is on the sign-in page | Move busy apps to our own OAuth app. **Everybody then connects again**, so do this early for apps where it is likely |
 | Leaving Composio | Tokens cannot be moved: everybody connects again |
@@ -349,14 +352,14 @@ needs an account that is missing, the answer has a Connect button.
 | # | Phase | Done when |
 |---|---|---|
 | 0 | **Check with a real key**. Done: region, apps, hints, scopes, link page. Open: a full sign-in with test accounts, prices | The open questions below are answered |
-| 1 | **Gmail, Calendar, Outlook, HubSpot**, reading and approved writing, personal accounts. **Slack** with the customer's own Slack app | Two people in one workflow each reach only their own mailbox |
+| 1 | **Gmail, Calendar, Outlook, HubSpot**, reading and approved writing, personal accounts. **Slack**, one click if the US region confirms it | Two people in one workflow each reach only their own mailbox |
 | 2 | **Files**, with Drive, Docs, Sheets, OneDrive, SharePoint, Teams. **Company accounts** | An invoice from a mail is filed in Drive by a schedule |
-| 3 | **ERP**: Odoo first, as it needs only a key. QuickBooks with our own Intuit app. SAP as an MCP server, in a design of its own | An approved invoice is booked in each of them, and exactly once |
+| 3 | **ERP**: Odoo, QuickBooks, SAP S/4HANA Cloud Public Edition, if the US region confirms them | An approved invoice is booked in each of them, and exactly once |
 | Later | By demand: Xero, NetSuite, Pipedrive, Zoho, Dynamics 365, Zendesk | |
 | 4 | **Start from events**: new mail, changed deal. Own design | A new mail starts a workflow without polling |
 
 Phase 1 comes first because mail, calendar, chat and one CRM serve three of the six
-workflows, and all but Slack connect with one click.
+workflows.
 
 ## Tests
 
@@ -381,14 +384,14 @@ supply. Without them it is reported as not done.
 ## Decisions of the owner, 2026-12-24
 
 1. **Composio and its logs**: each customer decides. Development uses the free plan, with logs.
-2. **Region**: EU.
-3. **First apps**: HubSpot as CRM; QuickBooks, Odoo and SAP as ERP. Decided before it was known
-   that the EU region has no SAP S/4HANA and no one-click QuickBooks.
+2. **Region**: first EU, changed to US the same day for its apps. EU stays possible per installation.
+3. **First apps**: HubSpot as CRM; QuickBooks, Odoo and SAP as ERP.
 4. **Approval**: builders may turn it off per step, except for sending from a personal
    account and for changes in an ERP.
 
 ## Open questions for phase 0
 
+- Do the apps, scopes, action hints and the verification hold in the US region?
 - Does a full sign-in with the verification work as documented? The endpoint exists in the EU
   region; the rest needs a public address and test accounts.
 - Can the API tell whether zero data retention is on, and whether the verification is set?
