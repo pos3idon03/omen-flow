@@ -25,12 +25,12 @@ def drawn(image: bytes = PNG, media_type: str | None = "image/png", **usage) -> 
     }
 
 
-def streamed(content: dict) -> httpx.Response:
-    return httpx.Response(200, stream=httpx.ByteStream(json.dumps(content).encode()))
+def streamed(content: dict, status: int = 200) -> httpx.Response:
+    return httpx.Response(status, stream=httpx.ByteStream(json.dumps(content).encode()))
 
 
 class OpenRouter:
-    """``lists_down``: the public lists do not answer. ``answer``: of the Images API, or a status, or an error to raise."""
+    """``lists_down``: the public lists do not answer. ``answer``: of the Images API, or a status, a response, or an error to raise."""
 
     def __init__(self) -> None:
         self.lists = {"models": CHAT_MODELS, **LISTS}
@@ -55,8 +55,10 @@ class OpenRouter:
         self.paid.append(request)
         if isinstance(self.answer, Exception):
             raise self.answer
+        if isinstance(self.answer, httpx.Response):
+            return self.answer
         if isinstance(self.answer, int):
-            return httpx.Response(self.answer, json={"error": {"code": self.answer, "message": "secret text sk-own"}})
+            return streamed({"error": {"code": self.answer, "message": "secret text sk-own"}}, self.answer)
         return streamed(self.answer)
 
     @property

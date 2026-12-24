@@ -736,7 +736,7 @@ async def test_the_key_goes_only_where_its_config_allows(app, videos, save, base
 async def test_a_redirect_is_not_followed(app, videos, monkeypatch):
     async def away(request):
         videos.asked.append(request)
-        return httpx.Response(302, headers={"location": "https://evil.example/"})
+        return httpx.Response(302, headers={"location": "https://evil.example/"}, stream=httpx.ByteStream(b""))
 
     monkeypatch.setattr(openrouter_video, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(away)))
     assert "No video was made" in (await app.ask())[-1]["response"]

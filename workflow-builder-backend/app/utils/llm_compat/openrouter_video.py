@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.utils.llm_compat.openrouter import place
+from app.utils.llm_compat.openrouter import error_body, place
 from app.utils.url_validator import checked_transport
 
 VENDOR = "openrouter"
@@ -29,11 +29,11 @@ _OPENROUTER = "openrouter.ai"
 
 
 class RefusedError(Exception):
-    """An answer that stays the same when it is asked again."""
+    """An answer that stays the same when it is asked again. ``body`` can repeat a prompt or a key: it is only for ``reason``."""
 
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, body: bytes = b"") -> None:
         super().__init__(f"status {status}")
-        self.status = status
+        self.status, self.body = status, body
 
 
 class UnansweredError(Exception):
@@ -63,6 +63,7 @@ class Place:
 class Progress:
     state: Literal["making", "completed", "ended"]
     cost: float | None = None  # in USD, once the provider says it
+    error: Any = field(default=None, repr=False)  # why it ended, as the provider says it: only for ``why``
 
 
 def place_of(api_key: str | None, api_base: str | None) -> Place:
@@ -91,7 +92,7 @@ async def check(at: Place, job: str, address: str | None) -> Progress:
     cost = usage.get("cost") if isinstance(usage, dict) else None
     known = type(cost) in (int, float) and 0 <= cost < _MOST_USD
     state = "completed" if status == "completed" else "ended" if status in ("failed", "cancelled", "expired") else "making"
-    return Progress(state, float(cost) if known else None)
+    return Progress(state, float(cost) if known else None, said.get("error"))
 
 
 async def fetch(at: Place, job: str, address: str | None, into: Path, check_room: Callable[[], None]) -> None:
@@ -107,9 +108,9 @@ async def fetch(at: Place, job: str, address: str | None, into: Path, check_room
         async with asyncio.timeout(_FETCH_SECONDS), _client() as client, client.stream(
             "GET", f"{_address(at, job, address)}/content", params={"index": 0}, headers=at.headers,
         ) as response:
-            _check_status(response.status_code, again=(404, 409, 429))  # not ready, although it was said to be
+            await _check_status(response, again=(404, 409, 429))  # not ready, although it was said to be
             with into.open("wb") as file:
-                async for chunk in response.aiter_bytes(1 << 20):
+                async for chunk in response.aiter_raw(1 << 20):
                     size += len(chunk)
                     beginning = beginning or chunk[:12]
                     if size > MAX_BYTES or beginning[4:8] != b"ftyp":
@@ -142,8 +143,8 @@ async def _ask(method: str, url: str, headers: dict[str, str], content: str | No
         async with asyncio.timeout(_ANSWER_SECONDS), _client() as client, client.stream(
             method, url, headers=headers, content=content,
         ) as response:
-            _check_status(response.status_code, again)
-            async for chunk in response.aiter_bytes():
+            await _check_status(response, again)
+            async for chunk in response.aiter_raw():
                 answer += chunk
                 if len(answer) > _ANSWER_BYTES:
                     raise UnansweredError("too long")
@@ -160,9 +161,10 @@ async def _ask(method: str, url: str, headers: dict[str, str], content: str | No
     return said
 
 
-def _check_status(status: int, again: tuple[int, ...]) -> None:
+async def _check_status(response: httpx.Response, again: tuple[int, ...]) -> None:
+    status = response.status_code
     if 200 <= status < 300:
         return
     if status >= 500 or status == 408 or status in again:
         raise UnansweredError(f"status {status}")
-    raise RefusedError(status)
+    raise RefusedError(status, await error_body(response))

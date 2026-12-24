@@ -10,6 +10,7 @@ from app.features.observability import activity_manager
 from app.features.workflow.agent_text import answer_in, best_answer, is_failed_text, is_incomplete, mark_parts, plain
 from app.features.workflow.live_status import tell
 from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
+from app.utils.errors import is_refused
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, is_paid_already
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat import without_thinking_marks
@@ -118,6 +119,8 @@ async def validate_and_retry(
 
     for attempt in range(max_retries + 1):
         agent_output = _last_text(current_messages)
+        if is_refused(agent_output):
+            return False, agent_output, with_the_best(all_messages), "failure:refused", "skipped", []
         _add_answer(attempts, current_messages)
         if accepted := await _needs_no_judge(agent_output, current_messages, tools_available, node_name, state, log_event):
             reason, judge_status = accepted

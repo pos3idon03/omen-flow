@@ -20,6 +20,7 @@ from app.graph.nodes.supervisor_node import factory as supervisor_factory
 from app.utils.llm_compat import (
     FallbackModel, MalformedFunctionCallError, adapter_for, invoke, invoke_model, langchain_model,
 )
+from app.utils.errors import PIIDetectedError
 from app.utils.model_calls import CallCounter
 from tests.features.approvals.agent_kit import ScriptedModel, agent_config, in_agent_node
 from tests.features.approvals.conftest import team  # noqa: F401
@@ -102,6 +103,24 @@ async def test_when_no_model_can_make_a_call_that_can_be_read_it_fails(config, o
     with pytest.raises(MalformedFunctionCallError):
         fallbacks = [fallback(OPENAI, Model(*[unreadable()] * 3))] * others
         await ask(config, Model(*[unreadable()] * 3), fallbacks=fallbacks)
+
+
+DOWN = litellm.InternalServerError("x", llm_provider="openai", model="x")
+WRONG_KEY = litellm.AuthenticationError("x", llm_provider="openai", model="x")
+BLOCKED_BY_US = PIIDetectedError(["email"])
+
+
+@pytest.mark.parametrize("first, other, raised", [
+    (DOWN, WRONG_KEY, DOWN), (WRONG_KEY, DOWN, DOWN), (WRONG_KEY, ValueError("x"), ValueError), (DOWN, BLOCKED_BY_US, BLOCKED_BY_US),
+])
+async def test_a_model_that_may_answer_later_counts_more_than_another_that_refuses(first, other, raised):
+    """So the step is tried again, and the key of a fallback model is not blamed."""
+    def fails(error):
+        return Model(*[error] * 4)
+
+    with pytest.raises(Exception) as failed:
+        await ask(OPENAI, fails(first), fallbacks=[fallback(ANTHROPIC, fails(other))])
+    assert failed.value is raised or type(failed.value) is raised
 
 
 # -- in the nodes ---------------------------------------------------------------------------

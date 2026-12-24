@@ -32,10 +32,12 @@ from app.utils.config import get_env_int
 from app.utils.errors import (
     NO_VIDEO,
     PERHAPS_PAID,
+    VIDEO_FAILED,
     VIDEO_LATE,
     VIDEO_LATER,
     VIDEO_NOT_IN_TEST,
     VIDEO_NOT_STORED,
+    VIDEO_REFUSED,
     VIDEO_UNUSABLE,
     FileStorageError,
     VideoNotMadeError,
@@ -44,7 +46,7 @@ from app.utils.errors import (
 from app.utils.image_upload import VIDEO_FOLDER
 from app.utils.llm_compat import openrouter_video as provider
 from app.utils.llm_compat.openai_image import image_prompt
-from app.utils.llm_compat.openrouter import reason
+from app.utils.llm_compat.openrouter import for_logs, reason, why
 from app.utils.logger import get_logger
 from app.utils.model_calls import Caller as CallOf
 from app.utils.model_calls import calls_of, count_call, current_caller
@@ -72,8 +74,6 @@ _FILE_IS_OLD_SECONDS = 3600
 FILE_PREFIX = "omen-video-"  # of the files on their way to the storage
 _JOB = uuid.UUID("5b0f1a52-3c0b-4f5e-9d3c-0a4a5a0e7a95")
 
-_REFUSED = "The AI provider refused the request. Change its text or the video options of the agent, or choose another model."
-_NOT_MADE = "The AI provider could not make it. Change the request, or choose another model."
 _NOT_SAVED = "The order could not be saved, so nothing was ordered. Please try again."
 _TOO_MANY = "{} still being made. Please wait until one of them is ready, and then ask again."
 _FOLLOW_UP_REFUSED = f"The AI provider took the order, but does not give the video. {PERHAPS_PAID}"
@@ -386,9 +386,9 @@ async def _order(
         except provider.RefusedError as exc:
             seen = str(exc)
             if not (sent and exc.status in _NOT_NOW):
-                logger.warning("A video was refused: job=%s status=%d", job["id"], exc.status)
-                why = reason(exc.status, _REFUSED)
-                return await _end(lease, "failed", f"{NO_VIDEO}{why} {PERHAPS_PAID}" if sent else NO_VIDEO + why)
+                refusal = reason(exc.status, VIDEO_REFUSED, exc.body)
+                logger.warning("A video was refused: job=%s status=%d, %s", job["id"], exc.status, for_logs(refusal))
+                return await _end(lease, "failed", f"{NO_VIDEO}{refusal} {PERHAPS_PAID}" if sent else NO_VIDEO + refusal)
         except provider.UnansweredError as exc:
             seen, sent = str(exc), sent or exc.sent
         if seen != trouble:
@@ -428,8 +428,10 @@ async def _made(job: dict[str, Any], lease: Lease, at: provider.Place) -> dict[s
         job = await lease.change(cost_usd=seen.cost)
     await _count(job, seen)
     if seen.state == "ended":
+        failure = why(seen.error, VIDEO_FAILED)
+        logger.warning("A video was not made: job=%s, %s", job["id"], for_logs(failure))
         # Without a word about the cost it is usually free, but nobody knows.
-        return await _end(lease, "failed", NO_VIDEO + _NOT_MADE + ("" if seen.cost == 0 else f" {PERHAPS_PAID}"))
+        return await _end(lease, "failed", NO_VIDEO + failure + ("" if seen.cost == 0 else f" {PERHAPS_PAID}"))
     if await is_of_a_deleted_conversation(job):
         await video_job_dal.delete(job["id"])
         return None

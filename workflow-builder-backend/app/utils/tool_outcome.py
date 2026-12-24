@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, ToolMessage
 
+from app.utils.errors import is_refused
 from app.utils.llm_content import extract_text_content
 from app.utils.tool_classifier import READ_KEYWORDS, READ_ONLY_TOOLS, WRITE_KEYWORDS, is_write_tool
 
@@ -280,10 +281,17 @@ def judge_was_not_content(feedback: dict[str, Any]) -> str:
     return (reason.partition(": ")[2].strip() or "no reason given") if skipped else ""
 
 
-def why_not_again(feedback: dict[str, Any], own_results: list[Any]) -> str:
-    """Why this agent must not be started again for the same step, after what it did there. Empty when it may be."""
+REFUSED_AGAIN = "The AI provider refused this request or could not carry it out. The same one would fail again."
+
+
+def why_not_again(feedback: dict[str, Any], own_results: list[Any], answer: str = "") -> str:
+    """Why this agent must not be started again for the same step, after what it did there. Empty when it may be.
+
+    ``REFUSED_AGAIN`` is in it when a provider refused the request, which the ``answer`` says also without the feedback.
+    """
     if unknown := feedback.get("outcome_unknown"):
         return " ".join(notices(unknown))
+    refused = is_refused(answer) or is_refused(feedback.get("result_summary") or "")
     by_name: dict[str, list[ToolMessage]] = {}
     for result in own_results:
         if isinstance(result, ToolMessage) and result.name:
@@ -293,7 +301,8 @@ def why_not_again(feedback: dict[str, Any], own_results: list[Any]) -> str:
         name for name in feedback.get("tools_used") or []
         if changes_outside(name) and (name not in by_name or any(may_have_changed(result, name) for result in by_name[name]))
     ]
-    return f"These tools have already done their work, so do not have it done again: {', '.join(written)}." if written else ""
+    done = f"These tools have already done their work, so do not have it done again: {', '.join(written)}."
+    return " ".join([REFUSED_AGAIN] * refused + [done] * bool(written))
 
 
 def notices(unknown: Iterable[str]) -> list[str]:

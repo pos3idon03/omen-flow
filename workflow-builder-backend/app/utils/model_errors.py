@@ -7,17 +7,18 @@ of a provider's library is known by the package of its class.
 
 import re
 
+REFUSED = "The AI provider refused"
 SENTENCES = {
     "unreachable": (
         "The AI model cannot be reached, or it did not answer in time. "
         "Check which model is chosen, under Settings or in the agent, or choose another one."
     ),
     "key": (
-        "The AI provider refused access: the API key of this model is missing, wrong or not allowed to use it. "
+        f"{REFUSED} access: the API key of this model is missing, wrong or not allowed to use it. "
         "Check the key of the model, or choose another model."
     ),
     "spending limit": (
-        "The AI provider refused this: the spending limit of its API key is reached. "
+        f"{REFUSED} this: the spending limit of its API key is reached. "
         "Raise the limit at the provider, or choose another model."
     ),
     "too many requests": (
@@ -30,6 +31,10 @@ SENTENCES = {
     "too long": (
         "This is too long for the AI model. "
         "Start a new conversation, send less text at once, or choose a model that can read more."
+    ),
+    "content filter": (
+        "The AI provider's content filter blocked this request. Take brand names, logos, real people or sensitive subjects "
+        "out of the text: in your request, or in the instructions of the agent that writes it. Or choose another model."
     ),
     "provider down": (
         "The AI provider has a problem and could not answer. Please try again later, or choose another model."
@@ -46,9 +51,23 @@ _SPENT = re.compile(
     r"insufficient[ _](quota|credit|balance|funds)|key limit exceeded|credit (balance|limit)|available credits|"
     r"spending limit|api usage limits|billing[ _]hard[ _]limit"
 )
+# Only what a provider says of itself: a text that it repeats can speak of a content policy too.
+_FILTERED = re.compile(
+    r"content_policy_violation|contentpolicyviolation|moderation_blocked|responsible_?ai_?policy|prohibited_content|"
+    r"(blocked|rejected|flagged) [\w ]{0,60}(content moderation|content filter|safety (system|filter))|"
+    r"\b(request|content) (was )?moderated\b|\binput was flagged\b"
+)
+# What only the makers of images and videos say. In a chat the same words can be of the person.
+_FILTERED_MEDIA = re.compile(r"sensitive ?content|sensitive information|responsible ai practices|prompt blocked: safety")
 _BAD_KEY = re.compile(r"api key not valid|missing (\w+ )?api key|missing credentials")
 _NO_MODEL = re.compile(r"not a valid model|unmapped llm provider|llm provider not provided")
 _NO_CONNECTION = re.compile(r"connect|name or service not known|timed out")
+
+
+def is_filtered(text: str) -> bool:
+    """Whether a provider says here that its content filter has blocked the request for an image or a video."""
+    text = text.lower()
+    return bool(_FILTERED.search(text) or _FILTERED_MEDIA.search(text))
 
 
 def _refusal(exc: BaseException | None) -> BaseException | None:
@@ -73,6 +92,8 @@ def _kind(refusal: BaseException) -> str:
     classes = {cls.__name__ for cls in type(refusal).__mro__}
     if classes & {"ContextWindowExceededError", "ContextOverflowError"}:
         return "too long"
+    if "ContentPolicyViolationError" in classes:
+        return "content filter"
     if "APITimeoutError" in classes:
         return "unreachable"
     text = f"{refusal} {getattr(refusal, 'body', None)}".lower().split("traceback")[0].replace("apiconnectionerror", "")
@@ -80,6 +101,8 @@ def _kind(refusal: BaseException) -> str:
     if status is None or status >= 500:
         if _TOO_LONG.search(text):  # a provider behind another one, or in the middle of a stream
             return "too long"
+        if _FILTERED.search(text):
+            return "content filter"
         # LiteLLM gives 500 also to what never reached a provider.
         if _BAD_KEY.search(text):
             return "key"
@@ -87,12 +110,17 @@ def _kind(refusal: BaseException) -> str:
             return "unreachable"
         # What else it calls APIConnectionError is any fault on the way, also one of its own.
         return "provider down" if status and "APIConnectionError" not in classes else ""
-    for kind, words in (("too long", _TOO_LONG), ("spending limit", _SPENT), ("key", _BAD_KEY), ("unknown model", _NO_MODEL)):
+    for kind, words in (("too long", _TOO_LONG), ("spending limit", _SPENT), ("key", _BAD_KEY), ("unknown model", _NO_MODEL), ("content filter", _FILTERED)):
         if words.search(text):
             return kind
     return {
         401: "key", 403: "key", 402: "spending limit", 404: "unknown model", 429: "too many requests",
     }.get(status, "")
+
+
+def is_of_a_provider(exc: BaseException) -> bool:
+    """Whether the call of a model has failed with ``exc``, for whatever reason."""
+    return _refusal(exc) is not None
 
 
 def sentence_about(exc: BaseException) -> str:

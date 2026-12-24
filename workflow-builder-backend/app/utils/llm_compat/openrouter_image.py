@@ -14,10 +14,10 @@ from typing import Any
 import httpx
 from langchain_core.messages import AIMessage
 
-from app.utils.errors import IMAGE_LATE, IMAGE_UNUSABLE, ImageNotMadeError, WorkflowBuilderError
+from app.utils.errors import IMAGE_LATE, IMAGE_REFUSED, IMAGE_UNUSABLE, ImageNotMadeError, WorkflowBuilderError
 from app.utils.llm_compat.base import TIMEOUT_SECONDS
 from app.utils.llm_compat.openai_image import caption, image_prompt
-from app.utils.llm_compat.openrouter import place, reason
+from app.utils.llm_compat.openrouter import error_body, for_logs, place, reason
 from app.utils.logger import get_logger
 from app.utils.model_calls import count_call
 from app.utils.model_errors import SENTENCES
@@ -28,8 +28,6 @@ logger = get_logger(__name__)
 _MAX_BYTES = 50 * 1024 * 1024  # an image of 4K as PNG, in base64
 _MOST_IMAGES = 4  # one is asked for
 _KINDS = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"))
-
-_REFUSED = "The AI provider refused the request. Change its text or the image options of the agent, or choose another model."
 
 
 def _client() -> httpx.AsyncClient:
@@ -47,7 +45,7 @@ async def check_key(api_key: str | None, api_base: str | None) -> None:
         logger.warning("The key check of OpenRouter failed: %s", type(exc).__name__)
         raise WorkflowBuilderError(SENTENCES["unreachable"], status_code=502) from None
     if status != 200:
-        raise WorkflowBuilderError(reason(status, _REFUSED), status_code=502)
+        raise WorkflowBuilderError(reason(status, IMAGE_REFUSED), status_code=502)
 
 
 class OpenRouterImageModel:
@@ -91,9 +89,10 @@ class OpenRouterImageModel:
                 client.stream("POST", f"{base}/images", json=body, headers=headers) as response,
             ):
                 if response.status_code != 200:
-                    logger.warning("OpenRouter drew no image: status %d", response.status_code)
-                    raise ImageNotMadeError(reason(response.status_code, _REFUSED))
-                async for chunk in response.aiter_bytes():
+                    why = reason(response.status_code, IMAGE_REFUSED, await error_body(response))
+                    logger.warning("OpenRouter drew no image: status %d, %s", response.status_code, for_logs(why))
+                    raise ImageNotMadeError(why)
+                async for chunk in response.aiter_raw():
                     content += chunk
                     if len(content) > _MAX_BYTES:
                         raise ImageNotMadeError(IMAGE_UNUSABLE)

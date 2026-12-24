@@ -26,15 +26,17 @@ from app.graph.state import (
     make_active_steps,
     make_completed_steps,
 )
+from app.utils.errors import another_text_helps, refusal_in
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, is_paid_already
 from app.utils.llm_compat import without_thinking_marks
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
-from app.utils.tool_outcome import why_not_again
+from app.utils.tool_outcome import REFUSED_AGAIN, why_not_again
 
 logger = get_logger(__name__)
 
 _EVALUATOR_AGENT_TAG = "_evaluator"
+_CHANGE_THE_TEXT = "Change the text, do not send the same request again."
 
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",
@@ -118,6 +120,16 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
         failed_contexts: list[str] = []
         rejections: dict[int, str] = {}
 
+        def fail(step_idx: int, agent: str, reason: str, retry: str, not_again: str) -> None:
+            replan_ctx = f"Step {step_idx + 1} (agent: {agent}) failed.\nReason: {reason}\n"
+            if retry:
+                replan_ctx += f"Suggested retry: {retry}\n"
+            if not_again:
+                replan_ctx += f"{not_again}\n"
+            failed_indices.append(step_idx)
+            failed_contexts.append(replan_ctx)
+            rejections[step_idx] = " ".join(filter(None, (reason, retry)))
+
         for step_idx in active:
             step = plan[step_idx]
             task_description = step.get("task", "")
@@ -133,9 +145,21 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
             tools_used = list(agent_fb.get("tools_used") or [])
 
             own_results = own_tool_results(messages, expected_agent, evaluator=_EVALUATOR_AGENT_TAG)
-            not_again = why_not_again(agent_fb, own_results)
+            not_again = why_not_again(agent_fb, own_results, agent_output)
             if agent_fb.get("outcome_unknown"):
                 logger.warning("Evaluator: step %d is not done again, it is not known what it did", step_idx)
+                unchecked.add(step_idx)
+                passed_indices.append(step_idx)
+                passed_reasons.append(not_again)
+                continue
+
+            if another_text_helps(agent_output):
+                logger.info("Evaluator: step %d FAILED, the provider refused its text", step_idx)
+                fail(step_idx, expected_agent, refusal_in(agent_output), _CHANGE_THE_TEXT, not_again)
+                continue
+
+            if REFUSED_AGAIN in not_again:
+                logger.warning("Evaluator: step %d is not done again, the provider would refuse the same request", step_idx)
                 unchecked.add(step_idx)
                 passed_indices.append(step_idx)
                 passed_reasons.append(not_again)
@@ -249,17 +273,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                     continue
 
                 logger.info("Evaluator: step %d FAILED", step_idx)
-                replan_ctx = (
-                    f"Step {step_idx + 1} (agent: {expected_agent}) failed.\n"
-                    f"Reason: {validation.reason}\n"
-                )
-                if validation.retry_instruction:
-                    replan_ctx += f"Suggested retry: {validation.retry_instruction}\n"
-                if not_again:
-                    replan_ctx += f"{not_again}\n"
-                failed_indices.append(step_idx)
-                failed_contexts.append(replan_ctx)
-                rejections[step_idx] = " ".join(filter(None, (validation.reason, validation.retry_instruction)))
+                fail(step_idx, expected_agent, validation.reason, validation.retry_instruction, not_again)
 
         # Each step keeps its own result: the feedback of an agent is that of its last step.
         # One that was rejected keeps why: its agent is told when the step stays in the plan.

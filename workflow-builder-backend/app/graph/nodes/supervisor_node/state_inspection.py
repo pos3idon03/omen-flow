@@ -5,6 +5,7 @@ from typing import Any
 from app.graph.nodes.node_utils import normalize_node_name, own_tool_results
 from app.graph.state import WorkflowState
 from app.utils.agent_summary import truncate_preserving_links
+from app.utils.errors import is_refused
 from app.utils.semantic_failure import detect_semantic_failure
 from app.utils.tool_outcome import judge_was_not_content, why_not_again
 
@@ -67,7 +68,7 @@ def build_iteration_status(
     hint = ""
     if ":human_input" in latest_action:
         hint = "\nUser just responded — proceed with gathered info, do not re-ask."
-    elif ":failure" in latest_action and not _in_doubt(latest_action, feedback):
+    elif ":failure" in latest_action and not _must_not_begin_again(latest_action, feedback):
         hint = "\nAgent(s) failed — retry or clarify, do not finish."
 
     return (
@@ -78,10 +79,14 @@ def build_iteration_status(
     )
 
 
-def _in_doubt(action: str, feedback: dict[str, dict]) -> bool:
-    """Whether the agent of this action may have done something of which nobody knows. The action has its shown name."""
+def _must_not_begin_again(action: str, feedback: dict[str, dict]) -> bool:
+    """Whether the agent of this action may have done something of which nobody knows, or the provider refused its request.
+    The action has its shown name."""
     agent = normalize_node_name(action.split(":failure")[0])
-    return any(fb.get("outcome_unknown") for name, fb in feedback.items() if normalize_node_name(name) == agent)
+    return any(
+        fb.get("outcome_unknown") or is_refused(fb.get("result_summary") or "")
+        for name, fb in feedback.items() if normalize_node_name(name) == agent
+    )
 
 
 def has_new_human_input(state: WorkflowState) -> bool:

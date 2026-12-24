@@ -87,6 +87,10 @@ CASES = [
     ("provider down", refused.BadGatewayError(SECRET, **AT), 502),
     ("provider down", refused.ServiceUnavailableError(SECRET, **AT), 503),
     ("provider down", refused.APIError(529, SECRET, **AT), 529),
+    ("content filter", refused.ContentPolicyViolationError(SECRET, **AT), 400),
+    ("content filter", refused.BadRequestError(f"Your request was rejected by our safety system {SECRET}", **AT), 400),
+    ("content filter", openai.BadRequestError(SECRET, response=answer(400), body={"code": "content_policy_violation"}), 400),
+    ("content filter", refused.InternalServerError(f"moderation_blocked {SECRET}", **AT), 500),  # of a provider behind another one
     # as the libraries of OpenAI and Google give them
     ("unreachable", openai.APIConnectionError(request=REQUEST), None),
     ("unreachable", openai.APITimeoutError(REQUEST), None),
@@ -111,7 +115,8 @@ def test_the_sentences_say_what_helps():
         "Raise the limit at the provider, or choose another model."
     )
     assert "Settings or in the agent" in SENTENCES["unreachable"]
-    assert len(set(SENTENCES.values())) == 7
+    assert "in your request, or in the instructions of the agent that writes it" in SENTENCES["content filter"]
+    assert len(set(SENTENCES.values())) == 8
 
 
 @pytest.mark.parametrize("error", [
@@ -128,6 +133,8 @@ def test_anything_else_stays_the_general_sentence(error):
 
 @pytest.mark.parametrize("error,logged", [
     (refused.BadRequestError(SECRET, **AT), "BadRequestError (400)"),
+    (refused.BadRequestError(f"Invalid text: write about our content policy {SECRET}", **AT), "BadRequestError (400)"),
+    (refused.BadRequestError(f"Invalid text: a poster about sensitive information {SECRET}", **AT), "BadRequestError (400)"),
     (refused.APIConnectionError(f"'NoneType' has no len() {SECRET}\nTraceback ... connection.py", **AT), "APIConnectionError (500)"),
 ])
 def test_a_refusal_of_another_kind_stays_the_general_sentence_too(error, logged):

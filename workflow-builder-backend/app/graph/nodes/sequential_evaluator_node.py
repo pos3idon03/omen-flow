@@ -20,7 +20,7 @@ from app.graph.state import WorkflowState
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, is_paid_already
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
-from app.utils.tool_outcome import judge_was_not_content, why_not_again
+from app.utils.tool_outcome import REFUSED_AGAIN, judge_was_not_content, why_not_again
 
 logger = get_logger(__name__)
 
@@ -60,9 +60,13 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
 
         agent_output = _extract_agent_output(messages, agent_name, agent_graph_name)
 
-        not_again = why_not_again(feedback, own_tool_results(messages, agent_name, agent_graph_name))
+        not_again = why_not_again(feedback, own_tool_results(messages, agent_name, agent_graph_name), agent_output)
         if feedback.get("outcome_unknown"):
             logger.warning("Sequential evaluator [%s]: not started again, it is not known what it did", agent_graph_name)
+            return _build_pass_result(graph_name, node_name, agent_graph_name, not_checked=not_again)
+
+        if REFUSED_AGAIN in not_again:
+            logger.warning("Sequential evaluator [%s]: not started again, the provider would refuse the same request", agent_graph_name)
             return _build_pass_result(graph_name, node_name, agent_graph_name, not_checked=not_again)
 
         if thin := judge_was_not_content(feedback):
