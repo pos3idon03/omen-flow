@@ -19,6 +19,7 @@ from pydantic_core import to_json
 
 from app.features.approvals.approval_expiry import MAX_MINUTES
 from app.features.code_steps import MAX_SAMPLE, json_in
+from app.features.templates.placement import LogoPlacement
 from app.features.workflow.arrows import APPROVED, REJECTED
 from app.graph.nodes.node_utils import normalize_node_name
 from app.utils.errors import WorkflowBuilderError
@@ -112,6 +113,10 @@ class Makes(Part):
     )
 
 
+class Logo(LogoPlacement):
+    """A corner of the finished image"""
+
+
 class Agent(_Step):
     """A model that reads, writes or uses tools, or that makes an image or a video"""
 
@@ -125,6 +130,8 @@ class Agent(_Step):
     needs_knowledge: bool = Field(False, description="Answers from documents that the user adds later")
     only_reads: bool = Field(False, description="True only if its tools change and send nothing")
     makes: Makes | None = Field(None, description="Only for a step that makes an image or a video. Its task says how")
+    templates: list[ToolName] = Field([], max_length=10, description="Exact names of artifacts")
+    logo: Logo | None = Field(None, description="Only with makes image and a logo in templates")
     next: Name
 
     def ways(self) -> list[Way]:

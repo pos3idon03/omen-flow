@@ -13,6 +13,8 @@ from pydantic import BaseModel
 from app.features.agents.tool_catalogue import CatalogueEntry
 from app.features.code_steps import CodeStepError, check_code, run_code
 from app.features.exchange.import_service import check_bundle
+from app.features.templates.catalogue import IMAGE, LOGO, Artifact, find_artifact
+from app.features.templates.catalogue import name_problem as artifact_problem
 from app.features.tools.loaders import google_maps
 from app.features.tools.sandbox_tool import SandboxBusyError
 from app.features.workflow.workflow_compiler import check_workflow
@@ -22,6 +24,7 @@ from app.features.workflow_planner.plan import (
     END, Agent, Approval, Code, Makes, ModelDecision, Plan, RuleDecision, Step, Ways, after, key_of, name_problem, way_problems, ways_of,
 )
 from app.graph.nodes.router_node import value_at
+from app.models.template import is_document
 from app.utils.errors import SandboxNotRunningError, WorkflowBuilderError
 
 MAX_SECONDS = 120  # for the code of all steps together
@@ -31,18 +34,20 @@ _MAX_FIELDS = 20  # of a result that a problem names
 _ASK_OUTSIDE = frozenset({"crawl4ai", google_maps.SOURCE, "yahoo_finance_toolkit"})
 
 
-async def find_problems(plan: Plan, tools: list[CatalogueEntry], makers: Sequence[Maker] = ()) -> list[str]:
+async def find_problems(
+    plan: Plan, tools: list[CatalogueEntry], makers: Sequence[Maker] = (), artifacts: Sequence[Artifact] = (),
+) -> list[str]:
     """Empty when the plan is a workflow that can be imported and run. Saves nothing, loads no tool, runs no code."""
     if problems := _names(plan):
         return problems  # nothing else can be said while it is not clear which steps there are
-    if problems := [*tool_problems(plan, tools), *step_problems(plan, makers)]:
+    if problems := [*tool_problems(plan, tools), *artifact_problems(plan, artifacts), *step_problems(plan, makers, artifacts)]:
         return problems
-    return await _as_workflow(plan, tools, makers)
+    return await _as_workflow(plan, tools, makers, artifacts)
 
 
-def step_problems(plan: Plan, makers: Sequence[Maker]) -> list[str]:
+def step_problems(plan: Plan, makers: Sequence[Maker], artifacts: Sequence[Artifact] = ()) -> list[str]:
     """What is wrong with the way through these steps, and with those that calculate or make images and videos."""
-    return [*_media(plan, makers), *_flow(plan), *_what_comes_before(plan), *code_problems(plan)]
+    return [*_media(plan, makers), *_use_of_artifacts(plan, makers, artifacts), *_flow(plan), *_what_comes_before(plan), *code_problems(plan)]
 
 
 async def try_code(plan: Plan, only: set[str] | None = None) -> list[str]:
@@ -174,6 +179,44 @@ def tool_problems(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
     return problems
 
 
+def artifact_problems(plan: Plan, artifacts: Sequence[Artifact]) -> list[str]:
+    """Names that are none here, and a place for a logo that is not there."""
+    problems = [
+        f"'{step.name}': {problem}" for step in _of(plan, Agent) for said in step.templates if (problem := artifact_problem(said, artifacts))
+    ]
+    return problems or [
+        f"'{step.name}' has a place for a logo, but {'no logo in templates' if makes_image else 'makes no image'}. "
+        "The app puts a logo of the templates only on images. Leave logo out, or put the name of the logo into templates."
+        for step in _of(plan, Agent) if step.logo and not (
+            (makes_image := bool(step.makes and step.makes.kind == "image")) and _kinds(step, artifacts)[LOGO]
+        )
+    ]
+
+
+def _kinds(step: Agent, artifacts: Sequence[Artifact]) -> Counter[str]:
+    ids = {artifact["id"]: artifact["category"] for said in step.templates for artifact in find_artifact(said, artifacts)[:1]}
+    return Counter(ids.values())
+
+
+def _use_of_artifacts(plan: Plan, makers: Sequence[Maker], artifacts: Sequence[Artifact]) -> list[str]:
+    """What a step cannot do with the artifacts that it has."""
+    problems = []
+    for step in _of(plan, Agent):
+        has = _kinds(step, artifacts)
+        if has[LOGO] > 1:
+            problems.append(f"'{step.name}' has {has[LOGO]} logos, and a step can have only one.")
+        if not step.makes:
+            continue
+        if step.makes.kind == "video" and has[LOGO]:
+            problems.append(f"'{step.name}' makes a video, and the app puts no logo on videos. Leave the logo out, and say so.")
+        if documents := sum(number for category, number in has.items() if is_document(category)):
+            problems.append(f"'{step.name}' makes {_a(step.makes.kind)}, so it cannot read documents, and has {documents} in templates. Give them to an agent.")
+        maker = next((maker for maker in find_maker(step.makes.model, makers) if maker.kind == step.makes.kind), None)
+        if maker and maker.offers and has[IMAGE] > (most := maker.offers.takes.most if maker.offers.takes else 0):
+            problems.append(f"'{step.name}' has {has[IMAGE]} images in templates, and its model takes {f'at most {most}' if most else 'none'}.")
+    return problems
+
+
 def _media(plan: Plan, makers: Sequence[Maker]) -> list[str]:
     by_key, problems = {key_of(step.name): step for step in plan.steps}, []
     for step in _of(plan, Agent):
@@ -275,10 +318,16 @@ async def models_of(plan: Plan, makers: Sequence[Maker]) -> list[dict[str, Any]]
     return made
 
 
-def notes_on_costs(models: list[dict[str, Any]]) -> list[str]:
+def go_by_images(plan: Plan, artifacts: Sequence[Artifact]) -> set[str]:
+    """The names of the steps that give images of the templates to their model."""
+    return {step.name for step in _of(plan, Agent) if step.makes and _kinds(step, artifacts)[IMAGE]}
+
+
+def notes_on_costs(models: list[dict[str, Any]], with_images: Collection[str] = ()) -> list[str]:
+    plus = ", plus what the provider asks for the images it goes by"
     return [
         f"Each run of '{made['step']}' is paid: " + (
-            f"{made['price'][0].lower()}{made['price'][1:]} with the model {made['model']}." if made["price"] else
+            f"{made['price'][0].lower()}{made['price'][1:]} with the model {made['model']}{plus if made['step'] in with_images else ''}." if made["price"] else
             f"what {_a(made['kind'])} of the model {made['model']} costs is not known here. Look at its provider before you use it often."
         ) for made in models
     ]
@@ -384,9 +433,11 @@ def code_problems(plan: Plan) -> list[str]:
     return problems
 
 
-async def _as_workflow(plan: Plan, tools: list[CatalogueEntry], makers: Sequence[Maker]) -> list[str]:
+async def _as_workflow(
+    plan: Plan, tools: list[CatalogueEntry], makers: Sequence[Maker], artifacts: Sequence[Artifact],
+) -> list[str]:
     """What the import and the engine themselves refuse."""
-    bundle = build_bundle(plan, tools, makers)
+    bundle = build_bundle(plan, tools, makers, artifacts)
     try:
         await check_bundle(bundle)
         await check_workflow(bundle["workflows"][0])
