@@ -6,6 +6,7 @@ import type { Step, StepModel } from '../../types/workflowPlanner';
 import { fromMinutes } from '../../utils/approvalExpiry';
 import { conditionText, rulesOf } from '../../utils/flowHelpers';
 import { waysOf, type Drawn } from '../../utils/proposal';
+import { VisibleText } from '../shared/ActionArguments';
 import StepModelLine from './StepModelLine';
 
 interface ProposalStepsProps {
@@ -134,6 +135,9 @@ export default function ProposalSteps({ steps, models, drawn, selected, onSelect
             </button>
             <p className="mt-1 break-words text-sm text-ink-muted">{step.why}</p>
             {models.filter((model) => model.step === step.name).map((model) => <StepModelLine key={model.model} model={model} />)}
+            {step.templates.length > 0 && (
+              <p className="mt-1 break-words text-sm text-ink">Templates / Artifacts: <VisibleText text={step.templates.join(', ')} /></p>
+            )}
             {asked.length > 0 && (
               <p className="mt-1 break-words text-sm text-ink">Asks for an approval before each action with {asked.join(' and ')}.</p>
             )}

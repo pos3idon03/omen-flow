@@ -405,6 +405,7 @@ describe('an item', () => {
 
   it.each([
     ['rules', 'Remove this rule.'], ['tools', 'Choose none.'], ['knowledge_store', 'Choose none.'],
+    ['templates', 'Choose none.'], ['logo_placement', 'Choose bottom right and small.'],
     ['makes', 'Choose the system default model.'], ['constraints', 'Empty this field.'],
   ])('says what is done with an old value of "%s"', async (key, text) => {
     await only({ key, field: 'A label in any words', before: 'Old', after: null });
@@ -414,6 +415,16 @@ describe('an item', () => {
   it('says from where the arrow for a rejection is drawn', async () => {
     await withChanges({ ...CHANGES, items: [{ ...CHANGES.items[3], details: { from: 'Check', to: 'Draft Post', condition: 'rejected' } }] });
     expect((await items())[0]).toHaveTextContent('Drag from the dot beside "Rejected" of \'Check\'');
+  });
+
+  it('leads to the artifacts of a step', async () => {
+    const { router } = await only({ tab: 'templates', key: 'templates', field: 'Templates / Artifacts', before: null, after: 'Company logo, Brand' });
+    const [own] = await items();
+    expect(own).toHaveTextContent("In step 'Draft Post', tab Templates / Artifacts, field Templates / Artifacts");
+    expect(within(own).getByRole('region', { name: 'New' })).toHaveTextContent('Company logo, Brand');
+    await userEvent.click(within(own).getByRole('button', { name: 'Open this step' }));
+    await screen.findByText('The step');
+    expect(router.state.location.search).toBe('?tab=templates&field=templates');
   });
 
   it('shows its step on the canvas, also when two have the same name', async () => {

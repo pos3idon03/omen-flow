@@ -46,15 +46,15 @@ import { useToolStore } from '../../stores/toolStore';
 import { usePromptStore } from '../../stores/promptStore';
 import { useRAGStore } from '../../stores/ragStore';
 import { useChannelStore } from '../../stores/channelStore';
-import { useTemplateStore } from '../../stores/templateStore';
 import { useLLMStore } from '../../stores/llmStore';
 import { useUIStore } from '../../stores/uiStore';
 import {
   Cpu, Wrench, BookOpen, Shield,
-  Plus, Trash2, Users, FileSpreadsheet, ChevronDown, Save, Database,
+  Plus, Trash2, Users, ChevronDown, Save, Database,
 } from 'lucide-react';
 import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../../types/tool';
 import type { ToolResponse } from '../../types/tool';
+import ArtifactPicker from '../artifacts/ArtifactPicker';
 import BrandIcon from '../shared/BrandIcon';
 import DecisionRouterFields from './DecisionRouterFields';
 import RuleRouterFields from './RuleRouterFields';
@@ -123,8 +123,6 @@ export default function WorkflowNodeConfigTabs({
   const fetchRAGStores = useRAGStore((s) => s.fetchStores);
 
   const fetchChannels = useChannelStore((s) => s.fetchChannels);
-  const docTemplates = useTemplateStore((s) => s.templates);
-  const fetchTemplates = useTemplateStore((s) => s.fetchTemplates);
   const fetchLLMConfigs = useLLMStore((s) => s.fetchConfigs);
   const addToast = useUIStore((s) => s.addToast);
 
@@ -142,9 +140,8 @@ export default function WorkflowNodeConfigTabs({
     fetchPrompts();
     fetchRAGStores();
     fetchChannels();
-    fetchTemplates();
     fetchLLMConfigs();
-  }, [fetchTools, fetchPrompts, fetchRAGStores, fetchChannels, fetchTemplates, fetchLLMConfigs]);
+  }, [fetchTools, fetchPrompts, fetchRAGStores, fetchChannels, fetchLLMConfigs]);
 
   const currentMode = (config.execution_mode || 'solo') as ExecutionMode;
 
@@ -255,7 +252,7 @@ export default function WorkflowNodeConfigTabs({
         ...(hasPrompt ? [{ key: 'prompt' as TabKey, label: 'Prompt' }] : []),
         ...(hasSkills ? [{ key: 'skills' as TabKey, label: 'Skills' }] : []),
         ...(hasKnowledge ? [{ key: 'knowledge' as TabKey, label: 'Knowledge' }] : []),
-        ...(hasTemplates ? [{ key: 'templates' as TabKey, label: 'Templates' }] : []),
+        ...(hasTemplates ? [{ key: 'templates' as TabKey, label: 'Templates / Artifacts' }] : []),
         { key: 'config' as TabKey, label: 'Config' },
       ];
 
@@ -617,61 +614,8 @@ export default function WorkflowNodeConfigTabs({
             );
           })()}
 
-          {/* --- TEMPLATES --- */}
-          {tab === 'templates' && hasTemplates && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 mb-2">
-                <FileSpreadsheet size={14} className="text-ink-muted" />
-                <p className="text-sm text-ink-muted">Select document templates for this agent</p>
-              </div>
-              {docTemplates.length === 0 ? (
-                <p className="text-sm text-ink-subtle">No templates available. Upload templates in the Settings page.</p>
-              ) : (
-                <div className="space-y-2">
-                  {docTemplates.map((tmpl) => {
-                    const templateIds = (config.template_ids as string[]) || [];
-                    const checked = templateIds.includes(tmpl.id);
-                    const catColors: Record<string, string> = {
-                      presentation: 'bg-info-soft text-info border-info/40',
-                      newsletter: 'bg-accent-soft text-accent-ink border-accent/40',
-                      spreadsheet: 'bg-success-soft text-success border-success/40',
-                      report: 'bg-warning-soft text-warning border-warning/40',
-                      other: 'bg-surface-sunken text-ink-subtle border-line',
-                    };
-                    return (
-                      <div key={tmpl.id} className="rounded-lg border border-transparent hover:border-line">
-                        <label className="flex items-center gap-3 p-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              const next = checked
-                                ? templateIds.filter((id) => id !== tmpl.id)
-                                : [...templateIds, tmpl.id];
-                              updateConfig('template_ids', next);
-                            }}
-                            className="accent-accent"
-                          />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2">
-                              <p className="text-sm text-ink">{tmpl.name}</p>
-                              <span className={`px-1.5 py-0.5 rounded text-xs font-medium border ${catColors[tmpl.category] || catColors.other}`}>
-                                {tmpl.category}
-                              </span>
-                              <span className="text-xs text-ink-subtle uppercase">.{tmpl.file_type}</span>
-                            </div>
-                            {tmpl.description && (
-                              <p className="text-xs text-ink-subtle truncate">{tmpl.description}</p>
-                            )}
-                          </div>
-                        </label>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+          {/* --- TEMPLATES / ARTIFACTS --- */}
+          {tab === 'templates' && hasTemplates && <ArtifactPicker config={config} onConfigChange={onConfigChange} />}
 
           {/* --- CONFIG --- */}
           {tab === 'config' && (

@@ -182,6 +182,13 @@ Run the tests of an app with `npm test` in its folder.
 | Characters that cannot be seen are shown in the texts of a change, and Copy says that they are copied | - | `changeWithAI` |
 | An unsent message is still in the box after a step was opened | - | `changeWithAI` |
 | "Create a changed copy" makes a new workflow only after its dialog, with every point confirmed, and once with a double click. The tab remembers it, and another one is a choice of its own. When the workflow has changed since, there is no copy, and a new list can be asked for | - | `changeWithAI`, `workflowPlannerApi` |
+| What is stored under "Templates / Artifacts" is filtered by category, with a picture, a logo on a checkered ground or the colors with their codes. A picture above 10 MB, and a color without a name or a right code, are told before anything is sent. A file is not uploaded before its category is chosen | - | `artifacts` |
+| Before an artifact is deleted, the page says which agents and workflows use it, or that this could not be checked | - | `artifacts` |
+| An agent or a step chooses saved artifacts, and a new one is chosen as soon as it is stored. A refused upload changes nothing in the agent and keeps what was typed. An agent has one logo: another takes its place, and that is said | - | `artifacts` |
+| What happens with images, colors and the logo is said for the kind of model. The corner and size of the logo are asked only when the agent makes images and has one. With a chosen image it is said that the price leaves it out, or that the guard holds it back | - | `artifacts` |
+| A chosen artifact that was deleted is told, and the next change drops it. Without a list nothing is dropped | - | `artifacts` |
+| The Agent Planner shows the saved artifacts that it recommends, and each can be left out. Of several logos one is ticked, also with "Select all". "Use this prompt" adds the others to those of the agent, each once. The logo of the agent stays, and that is said. Without recommendations nothing changes | - | `plannerArtifacts` |
+| A planned step names its artifacts, and a change of them leads to the tab "Templates / Artifacts" | - | `WorkflowPlannerPage`, `changeWithAI` |
 | A message or conversation that cannot be exported says why | `MessageExport` (messages) | `MessageExport`, `ConversationExport` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
 | A file that is not there for this person, or not their upload, is told in a sentence; nothing is opened or goes on waiting | `components/shared/__tests__/MessageAttachments`, `components/shared/__tests__/MarkdownContent`, `refusals` | `refusals` |

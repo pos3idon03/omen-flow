@@ -192,7 +192,7 @@ describe.each([['Builder', true], ['Viewer', false], [null, false]])('the role %
     expect(screen.getByLabelText('Primary LLM')).toHaveValue('c');
     expect(screen.getByLabelText('Primary OCR LLM').matches(':disabled')).toBe(!can);
     expect(await screen.findByText('Report 1')).toBeInTheDocument();
-    offers(can, ['Test', 'Save LLM Preferences', 'Save SOUL Description', 'Upload Template', 'Delete Report 1']);
+    offers(can, ['Test', 'Save LLM Preferences', 'Save SOUL Description', 'Upload', 'Delete Report 1']);
     expect(screen.getByRole('button', { name: /Change Password/ })).toBeInTheDocument();
     saysWhoMayChange(can);
   });
@@ -232,7 +232,7 @@ describe.each([['Builder', true], ['Viewer', false], [null, false]])('the role %
       ['/job-positions', <JobPositionsPage />, /No job positions yet/, /Create your first/, 'Create Job Position'],
       ['/llm-vendors', <LLMVendorsPage />, /No LLM vendors configured yet/, /$^/, 'Add Vendor'],
       ['/rag', <RAGPage />, /No knowledge bases yet/, /Create your first/, 'Create Knowledge Graph'],
-      ['/settings', <SettingsPage />, /No templates uploaded yet/, /Click "Upload Template"/, 'Upload Template'],
+      ['/settings', <SettingsPage />, /Nothing here yet/, /Upload a file or make a color palette/, 'Upload'],
       ['/office', <OfficePage />, /No departments yet/, /Create one/, 'Add'],
     ];
     for (const [path, page, empty, invitation, button] of pages) {

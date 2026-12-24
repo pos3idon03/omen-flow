@@ -23,6 +23,11 @@
   cursor: move !important;
 }
 
+/* Under a logo, to show what is transparent. Two middle greys, so that a dark and a light logo are both seen. */
+.checkered {
+  background: repeating-conic-gradient(rgb(var(--line-strong)) 0 25%, rgb(var(--ink-subtle)) 0 50%) 0 0 / 12px 12px;
+}
+
 /* A disabled control stays readable (its text is a grey of the page, at most 60 % faded) and is never louder than the text. */
 :is(.disabled\:opacity-30, .disabled\:opacity-40, .disabled\:opacity-50):disabled {
   opacity: 0.6;

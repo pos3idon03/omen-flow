@@ -32,17 +32,17 @@ import { isFieldVisible } from '../../utils/executionModeFields';
 import { hasModel } from '../../utils/savedModel';
 import { useToolStore } from '../../stores/toolStore';
 import { usePromptStore } from '../../stores/promptStore';
-import { useTemplateStore } from '../../stores/templateStore';
 import { useRAGStore } from '../../stores/ragStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { PIIGuardConfig, PIIStrategy, PIITypeKey } from '../../types/workflow';
 import { HOLD_BACK_IMAGES_HELP } from '../../types/workflow';
 import {
   Cpu, Wrench, BookOpen, Shield,
-  Plus, Trash2, Users, FileSpreadsheet, ChevronDown, Save, Database, X,
+  Plus, Trash2, Users, ChevronDown, Save, Database, X,
 } from 'lucide-react';
 import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../../types/tool';
 import type { ToolResponse } from '../../types/tool';
+import ArtifactPicker from '../artifacts/ArtifactPicker';
 import BrandIcon from '../shared/BrandIcon';
 
 interface AgentConfigTabsProps {
@@ -72,7 +72,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'skills', label: 'Skills' },
   { key: 'knowledge', label: 'Knowledge' },
   { key: 'guardrails', label: 'Guardrails' },
-  { key: 'templates', label: 'Templates' },
+  { key: 'templates', label: 'Templates / Artifacts' },
   { key: 'config', label: 'Config' },
 ];
 
@@ -119,8 +119,6 @@ export default function AgentConfigTabs({
   const fetchTools = useToolStore((s) => s.fetchTools);
   const libraryPrompts = usePromptStore((s) => s.prompts);
   const fetchPrompts = usePromptStore((s) => s.fetchPrompts);
-  const docTemplates = useTemplateStore((s) => s.templates);
-  const fetchTemplates = useTemplateStore((s) => s.fetchTemplates);
   const ragStores = useRAGStore((s) => s.stores);
   const fetchRAGStores = useRAGStore((s) => s.fetchStores);
   const createPromptInLibrary = usePromptStore((s) => s.createPrompt);
@@ -140,9 +138,8 @@ export default function AgentConfigTabs({
   useEffect(() => {
     fetchTools();
     fetchPrompts();
-    fetchTemplates();
     fetchRAGStores();
-  }, [fetchTools, fetchPrompts, fetchTemplates, fetchRAGStores]);
+  }, [fetchTools, fetchPrompts, fetchRAGStores]);
 
   // Before the screen is painted: the message that names this tab comes with the same change.
   useLayoutEffect(() => {
@@ -666,61 +663,8 @@ export default function AgentConfigTabs({
             );
           })()}
 
-          {/* --- TEMPLATES --- */}
-          {tab === 'templates' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 mb-2">
-                <FileSpreadsheet size={14} className="text-ink-muted" />
-                <p className="text-sm text-ink-muted">Select document templates for this agent</p>
-              </div>
-              {docTemplates.length === 0 ? (
-                <p className="text-sm text-ink-subtle">No templates available. Upload templates in the Settings page.</p>
-              ) : (
-                <div className="space-y-2">
-                  {docTemplates.map((tmpl) => {
-                    const templateIds = (config.template_ids as string[]) || [];
-                    const checked = templateIds.includes(tmpl.id);
-                    const catColors: Record<string, string> = {
-                      presentation: 'bg-info-soft text-info border-info/40',
-                      newsletter: 'bg-accent-soft text-accent-ink border-accent/40',
-                      spreadsheet: 'bg-success-soft text-success border-success/40',
-                      report: 'bg-warning-soft text-warning border-warning/40',
-                      other: 'bg-surface-sunken text-ink-subtle border-line',
-                    };
-                    return (
-                      <div key={tmpl.id} className="rounded-lg border border-transparent hover:border-line">
-                        <label className="flex items-center gap-3 p-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              const next = checked
-                                ? templateIds.filter((id) => id !== tmpl.id)
-                                : [...templateIds, tmpl.id];
-                              updateConfig('template_ids', next);
-                            }}
-                            className="accent-accent"
-                          />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2">
-                              <p className="text-sm text-ink">{tmpl.name}</p>
-                              <span className={`px-1.5 py-0.5 rounded text-xs font-medium border ${catColors[tmpl.category] || catColors.other}`}>
-                                {tmpl.category}
-                              </span>
-                              <span className="text-xs text-ink-subtle uppercase">.{tmpl.file_type}</span>
-                            </div>
-                            {tmpl.description && (
-                              <p className="text-xs text-ink-subtle truncate">{tmpl.description}</p>
-                            )}
-                          </div>
-                        </label>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+          {/* --- TEMPLATES / ARTIFACTS --- */}
+          {tab === 'templates' && <ArtifactPicker config={config} onConfigChange={onConfigChange} />}
 
           {/* --- KNOWLEDGE (RAG) --- */}
           {tab === 'knowledge' && (() => {

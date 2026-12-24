@@ -1,3 +1,4 @@
+import type { PlannerRecommendedArtifact } from '../types/agent';
 import type { PromptConfig } from '../types/node';
 
 const SECTIONS = ['role', 'sop', 'constraints', 'output structure', 'recommended tools'];
@@ -8,6 +9,8 @@ export interface PlannedPrompt {
   fields: Partial<Omit<PromptConfig, 'examples'>>;
   /** Names of tools. */
   tools: string[];
+  /** Those that the person did not leave out. The text of an answer has none. */
+  artifacts?: PlannerRecommendedArtifact[];
 }
 
 /**

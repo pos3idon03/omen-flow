@@ -2,6 +2,7 @@ import type { PlanStep } from '../utils/runProgress';
 import type { ApprovalMetadata } from './approval';
 import type { AgentConfig, RAGConfig } from './node';
 import type { Attachment } from './execution';
+import type { ArtifactCategory } from './template';
 
 export type { RAGConfig };
 
@@ -121,6 +122,14 @@ export interface PlannerRecommendedTool {
   reason: string;
 }
 
+/** A stored artifact that would help the agent. */
+export interface PlannerRecommendedArtifact {
+  id: string;
+  name: string;
+  category: ArtifactCategory;
+  reason: string;
+}
+
 export interface PlannerAnalysis {
   failure_points: string[];
   logic_archetype: string;
@@ -149,11 +158,13 @@ export interface AgentPlannerStreamEvent {
   message?: string;
   analysis?: PlannerAnalysis;
   recommended_tools?: PlannerRecommendedTool[];
+  /** Older conversations have none. */
+  recommended_artifacts?: PlannerRecommendedArtifact[] | null;
 }
 
 /** The tools that the planner proposes, while the person has not chosen. */
 export type PlannerToolSelection = Pick<
-  AgentPlannerStreamEvent, 'message' | 'recommended_tools' | 'analysis'
+  AgentPlannerStreamEvent, 'message' | 'recommended_tools' | 'recommended_artifacts' | 'analysis'
 >;
 
 // Planner conversation persistence types
@@ -165,7 +176,7 @@ export interface PlannerConversationMessage {
   content: string;
   message_type: string;
   /** `type` is what came of a run. Older messages have none. */
-  metadata?: Pick<AgentPlannerStreamEvent, 'recommended_tools' | 'analysis'> & {
+  metadata?: Pick<AgentPlannerStreamEvent, 'recommended_tools' | 'recommended_artifacts' | 'analysis'> & {
     type?: 'tool_selection' | 'result' | 'error' | 'stopped';
   } | null;
   created_at?: string | null;

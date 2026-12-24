@@ -49,7 +49,7 @@ export function proposalOf(name: string, claims: Proposal['claims'] = []): Propo
       name,
       description: 'Checks what is to be paid.',
       steps: nodes.filter(({ id }) => id.startsWith('step')).map(({ name: step, why }) => (
-        { name: step, why, needs_knowledge: step === 'Look up order' })),
+        { name: step, why, needs_knowledge: step === 'Look up order', templates: step === 'Look up order' ? ['Price list', 'Brand'] : [] })),
     },
     bundle: {
       schema_version: '1.0', exported_at: '2026-12-23T10:00:00Z', source_instance: 'Workflow Planner', agents: [],
