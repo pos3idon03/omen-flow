@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useSettingsStore } from '../stores/settingsStore';
 import type { SystemSettingsResponse } from '../types/settings';
 
@@ -12,7 +12,8 @@ export function useSettingsForm<Form extends Record<string, string>>(formOf: (se
   const formOfRef = useRef(formOf);
   const shown = useRef(settings);
 
-  useEffect(() => {
+  // Before the page is drawn: it would show the values from before for a moment.
+  useLayoutEffect(() => {
     const [before, now] = [formOfRef.current(shown.current), formOfRef.current(settings)];
     shown.current = settings;
     setForm((typed) => replaceUntouched(typed, before, now));

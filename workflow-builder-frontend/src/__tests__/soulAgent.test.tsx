@@ -399,6 +399,18 @@ describe('the settings', () => {
     expect(button('Fill with AI')).toBeInTheDocument();
   });
 
+  it('show the saved model from the first moment, and not that none is configured', async () => {
+    const shown: string[] = [];
+    const observer = new MutationObserver(() => {
+      const model = screen.queryByLabelText<HTMLSelectElement>('Primary LLM');
+      if (model) shown.push(model.value);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    await open();
+    observer.disconnect();
+    expect(new Set(shown)).toEqual(new Set(['m']));
+  });
+
   it('send only the sections that were changed here, also an emptied one', async () => {
     await open({ soul_north_star: 'Be kind', soul_entity_profile: 'A bakery' });
     saved = { ...saved, soul_entity_profile: 'Of another Builder' };
