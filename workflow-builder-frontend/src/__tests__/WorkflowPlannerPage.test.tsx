@@ -197,6 +197,15 @@ describe('a proposal', () => {
     expect(screen.getByText(/You also approve the instructions of the steps/)).toBeInTheDocument();
   });
 
+  it('shows the model for images with its options and price, without opening anything', async () => {
+    await withProposal();
+    const [agent, code] = steps();
+    expect(agent).toHaveTextContent('Makes an image with dall-e-3');
+    expect(agent).toHaveTextContent('Quality: hd, Sound: Off');
+    expect(within(agent).getByText('Price not known').closest('details')).toBeNull();
+    expect(code).not.toHaveTextContent('Price not known');
+  });
+
   it('says with which tools a step asks before each action', async () => {
     await withProposal();
     expect(screen.getAllByText(/^Asks for an approval/).map((line) => line.textContent)).toEqual([
@@ -268,6 +277,13 @@ describe('the approval', () => {
     expect(button('Download JSON')).toBeInTheDocument();
     await userEvent.click(other);
     expect(screen.queryByRole('button', { name: 'Create workflow' })).not.toBeInTheDocument();
+    expect(button('Approve')).toBeDisabled();
+  });
+
+  it('shows a claim that has its own words as it is', async () => {
+    const text = "'Draw House' makes an image, which is paid, without an approval before it.";
+    await withProposal(proposalOf('House post', [{ step: 'Draw House', tools: [], text }]));
+    expect(screen.getByRole('checkbox', { name: text })).not.toBeChecked();
     expect(button('Approve')).toBeDisabled();
   });
 
@@ -385,6 +401,7 @@ describe('after the approval', () => {
     expect(await screen.findByText('You have created a workflow from this proposal.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open in the editor' })).toHaveAttribute('href', '/workflows/new-workflow');
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.getByText(/press Change with AI/)).toBeInTheDocument();
 
     await press('Create it again');
     expect(screen.getByText(/This makes a second workflow\./)).toHaveFocus();

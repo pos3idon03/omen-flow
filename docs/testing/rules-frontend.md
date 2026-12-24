@@ -161,6 +161,7 @@ Run the tests of an app with `npm test` in its folder.
 | The planner works on the server: the browser saves no message and makes no conversation, a choice of tools or a result is there again after a reload, and a wish that came with the page is sent once, also when the page is loaded again | - | `lostConnection`, `usePlannedPrompt` |
 | The dialog of a workflow shows the latest run when it is opened: one at work is followed and can be stopped, one that has ended says how. What was typed stays, and "New run" leaves a run without stopping it | - | `lostConnection` |
 | A run that has said nothing for 3 seconds is called waiting for a free place, not while the connection is lost | `lostConnection`, `plansOnTheServer` | `lostConnection` |
+| "Plan with AI" on the Agents page is for Builders. It opens the planner with the earlier conversations and sends nothing; a conversation that is opened there goes on, also after a reload | - | `roleGates`, `usePlannedPrompt` |
 | An error of the planner is shown in the words of the server | - | `usePlannedPrompt` |
 | The workflow planner is offered to Builders only, and `/workflows/planner` is a page and not a workflow | - | `roleGates`, `AppRoutes`, `WorkflowPlannerPage` |
 | Both planners share the chat (`usePlanner`, `PlannerChat`): sending once, stop, waiting for a place, a lost connection and a reload are the same. The choice of tools is known only to the planner of prompts, also when a lost run ended in one. An example fills the box and sends nothing | - | `lostConnection` (with the planner of prompts), `WorkflowPlannerPage` |
@@ -172,6 +173,15 @@ Run the tests of an app with `npm test` in its folder.
 | What is downloaded or created has the places of the diagram, so that the editor does not lay it out again | - | `WorkflowPlannerPage` |
 | A workflow is created once per proposal, also with a double click. The tab remembers it: after a reload the page offers the workflow, and a second one only after "Create it again" and a new approval | - | `WorkflowPlannerPage` |
 | The warnings of the import are shown, with a link to the editor. A refusal keeps everything and stands at the button in the words of the server until the next message or another conversation; when another one is open by then, it is a notice. A lost answer says to look first | - | `WorkflowPlannerPage` |
+| A step of a proposal that makes images or videos shows its model, options and price without being opened; an unknown price is called so | - | `WorkflowPlannerPage` |
+| "Change with AI" is a chat beside the canvas, for Builders. It shows only conversations about this workflow, and is there again after a reload and after a step was opened | - | `changeWithAI`, `workflowPlannerApi`, `roleGates` |
+| The planner's changes of a saved workflow are a list for the person: nothing on the page writes to this workflow, and a tick says only what the person ticked. What needs less approval than before stands first | - | `changeWithAI` |
+| Each change says where it is made and why, with the old and the new text and the words that differ. "Open this step" leads to the right tab, and the way back to the same change | - | `changeWithAI`, `textDiff`, `WorkflowNodeEditorPage` |
+| When the workflow has changed since the list was made, that is said when the list opens, the person comes back to the tab or the canvas beside it is edited, and never when it could not be read | - | `changeWithAI` |
+| A new step is added with its name alone. Then the list opens it, for each of its fields and for what comes later, but never guesses between two steps of one name. The code box of a Code step can be reached before there is code | - | `changeWithAI`, `CodeStepEditor`, `WorkflowNodeEditorPage` |
+| Characters that cannot be seen are shown in the texts of a change, and Copy says that they are copied | - | `changeWithAI` |
+| An unsent message is still in the box after a step was opened | - | `changeWithAI` |
+| "Create a changed copy" makes a new workflow only after its dialog, with every point confirmed, and once with a double click. The tab remembers it, and another one is a choice of its own. When the workflow has changed since, there is no copy, and a new list can be asked for | - | `changeWithAI`, `workflowPlannerApi` |
 | A message or conversation that cannot be exported says why | `MessageExport` (messages) | `MessageExport`, `ConversationExport` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
 | A file that is not there for this person, or not their upload, is told in a sentence; nothing is opened or goes on waiting | `components/shared/__tests__/MessageAttachments`, `components/shared/__tests__/MarkdownContent`, `refusals` | `refusals` |

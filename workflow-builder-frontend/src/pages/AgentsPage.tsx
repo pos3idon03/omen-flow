@@ -16,7 +16,7 @@ import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import ImportPreviewModal from '../components/exchange/ImportPreviewModal';
 import ImportReportModal from '../components/exchange/ImportReportModal';
-import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload } from 'lucide-react';
+import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload, Sparkles } from 'lucide-react';
 import { getDefaultConfig } from '../utils/nodeDefaults';
 import { useTableSort } from '../hooks/useTableSort';
 import { useExchange } from '../hooks/useExchange';
@@ -205,6 +205,9 @@ export default function AgentsPage() {
             <>
               <Button variant="secondary" onClick={openFilePicker}>
                 <Upload size={14} /> Import
+              </Button>
+              <Button variant="secondary" onClick={() => navigate('/agents/planner')}>
+                <Sparkles size={14} /> Plan with AI
               </Button>
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus size={16} /> Create Agent

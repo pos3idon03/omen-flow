@@ -32,6 +32,8 @@ interface PlannerChatProps<Line extends PlannerLine> {
   actionsOf?: (line: Line) => ReactNode;
   /** Below an answer. */
   belowAnswer?: (line: Line) => ReactNode;
+  /** Whether an answer has the whole width, for what stands below it. It is then shown from its beginning. */
+  isWide?: (line: Line) => boolean;
   /** False while another panel is shown in its place. */
   active?: boolean;
   /** Below the messages. */
@@ -41,14 +43,19 @@ interface PlannerChatProps<Line extends PlannerLine> {
 /** The conversation of a planner, for the state of usePlanner. */
 export default function PlannerChat<Line extends PlannerLine>({
   chat, title, doing, onSend, sendLabel, boxLabel, placeholder, boxRef, isLarge, isClosed = false, empty, actionsOf,
-  belowAnswer, active = true, children,
+  belowAnswer, isWide, active = true, children,
 }: PlannerChatProps<Line>) {
   const { messages, input, setInput, running, loadingHistory, isNotLoaded, problem, notice } = chat;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastRef = useRef<HTMLDivElement>(null);
+  const last = messages[messages.length - 1];
   const isOff = loadingHistory || isNotLoaded || isClosed;
 
   useLayoutEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (!scrollRef.current) return;
+    const fromTop = last && isWide?.(last) && !problem && !notice;
+    scrollRef.current.scrollTop = fromTop ? lastRef.current?.offsetTop ?? 0 : scrollRef.current.scrollHeight;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when something is added, not when it is drawn again
   }, [messages, chat.progress, problem, notice, isClosed]);
 
   const box = {
@@ -89,7 +96,7 @@ export default function PlannerChat<Line extends PlannerLine>({
         )}
       </div>
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
+      <div ref={scrollRef} className="relative flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
         {loadingHistory && (
           <div role="status" className="flex items-center justify-center gap-2 py-4 text-xs text-ink-muted">
             <Loader2 size={16} aria-hidden className="animate-spin" />
@@ -98,14 +105,11 @@ export default function PlannerChat<Line extends PlannerLine>({
         )}
         {messages.length === 0 && !running && !loadingHistory && !isNotLoaded && empty}
         {messages.map((msg, idx) => (
-          <div key={idx} className={`flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            {msg.role === 'assistant' && <Bot size={14} className="text-accent-ink mt-0.5 shrink-0" />}
+          <div key={idx} ref={msg === last ? lastRef : undefined} className={`flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            {msg.role === 'assistant' && !isWide?.(msg) && <Bot size={14} className="text-accent-ink mt-0.5 shrink-0" />}
             <div
-              className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
-                msg.role === 'user'
-                  ? 'bg-accent-soft text-ink whitespace-pre-wrap'
-                  : 'bg-surface-sunken text-ink'
-              }`}
+              className={`text-sm text-ink ${isWide?.(msg) ? 'w-full min-w-0' : `max-w-[85%] rounded-lg px-3 py-2 ${
+                msg.role === 'user' ? 'bg-accent-soft whitespace-pre-wrap' : 'bg-surface-sunken'}`}`}
             >
               {msg.role === 'assistant' ? (
                 <>

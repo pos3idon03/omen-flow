@@ -67,6 +67,22 @@ describe('CodeStepEditor', () => {
     expect(screen.getByText(/needs approval/i)).toBeInTheDocument();
   });
 
+  it('takes code that was written elsewhere, also into an empty step', async () => {
+    const user = userEvent.setup();
+    const { last } = show();
+    await user.click(screen.getByRole('button', { name: 'Write or paste code' }));
+    await user.click(screen.getByLabelText('Step code'));
+    await user.paste(CODE);
+    expect(last()).toMatchObject({ code: CODE, approved_code_hash: null });
+    await user.clear(screen.getByLabelText('Step code'));
+    expect(screen.getByLabelText('Step code')).toBeInTheDocument();
+  });
+
+  it('has its code open when somebody comes for it', () => {
+    render(<CodeStepEditor config={{ transform_type: 'code' }} onChange={vi.fn()} isCodeOpen />);
+    expect(screen.getByLabelText('Step code')).toBeInTheDocument();
+  });
+
   it('tells why the step could not be generated', async () => {
     vi.mocked(generateCodeStep).mockRejectedValue(new Error('The code must define a function run(input).'));
     const user = userEvent.setup();

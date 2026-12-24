@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import { useWorkflowStore } from '../stores/workflowStore';
@@ -13,6 +13,7 @@ import NodeModal from '../components/modals/NodeModal';
 import type { NodeModalPreFill } from '../components/modals/NodeModal';
 import AgentSelectorModal from '../components/modals/AgentSelectorModal';
 import ExecuteModal from '../components/modals/ExecuteModal';
+import ChangePanel, { keepOpen, wasOpen } from '../components/planner/ChangePanel';
 import Button from '../components/shared/Button';
 import { compileWorkflow } from '../api/execution';
 import { createNode } from '../api/nodes';
@@ -20,7 +21,7 @@ import { getDefaultConfig } from '../utils/nodeDefaults';
 import type { NodeType, NodeResponse } from '../types/node';
 import type { StandaloneAgent } from '../types/agent';
 import { CONTROL_FLOW_TYPES, NODE_TYPE_LABELS } from '../types/node';
-import { Loader2, Play, Hammer, CheckCircle, Plus, X } from 'lucide-react';
+import { Loader2, Play, Hammer, CheckCircle, Plus, Sparkles, X } from 'lucide-react';
 
 export default function WorkflowEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -43,6 +44,11 @@ export default function WorkflowEditorPage() {
   const [executeOpen, setExecuteOpen] = useState(false);
   // On a phone the palette lies over the canvas and is pulled out when wanted.
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** The workflow whose "Change with AI" is open. `isNew`: the person has just opened it. */
+  const [planning, setPlanning] = useState(() => (id && wasOpen(id) ? { id, isNew: false } : null));
+  const isPlanning = canBuild && !!id && planning?.id === id;
+  const planButton = useRef<HTMLButtonElement>(null);
+  const isStepSelected = useFlowStore((s) => !!s.selectedNodeId);
   const [compiled, setCompiled] = useState(false);
   const [compiling, setCompiling] = useState(false);
 
@@ -120,12 +126,21 @@ export default function WorkflowEditorPage() {
     setNodeModalOpen(true);
   }, []);
 
-  const handleEditNode = useCallback(async (node: NodeResponse) => {
+  const openStep = useCallback(async (nodeId: string, tab?: string | null, field?: string | null) => {
     if (!id) return;
     // The page of a step shows the saved workflow: it must know what was added and connected here.
     await fetchWorkflow(id);
-    navigate(`/workflows/${id}/nodes/${node.id}`);
+    const place = new URLSearchParams({ ...(tab && { tab }), ...(field && { field }) }).toString();
+    navigate(`/workflows/${id}/nodes/${nodeId}${place && `?${place}`}`);
   }, [id, navigate, fetchWorkflow]);
+  const handleEditNode = useCallback((node: NodeResponse) => openStep(node.id), [openStep]);
+
+  const showPlanner = (isOpen: boolean) => {
+    if (!id) return;
+    keepOpen(id, isOpen);
+    setPlanning(isOpen ? { id, isNew: true } : null);
+    if (!isOpen) planButton.current?.focus();
+  };
 
   const handleNodeDoubleClick = useCallback(
     (nodeId: string) => {
@@ -194,6 +209,17 @@ export default function WorkflowEditorPage() {
               <CheckCircle size={14} /> Compiled
             </span>
           )}
+          {canBuild && (
+            <button
+              ref={planButton}
+              type="button"
+              aria-expanded={isPlanning}
+              onClick={() => showPlanner(!isPlanning)}
+              className="btn btn-secondary btn-sm"
+            >
+              <Sparkles size={14} aria-hidden /> Change with AI
+            </button>
+          )}
           <Button
             variant="secondary"
             size="sm"
@@ -237,10 +263,23 @@ export default function WorkflowEditorPage() {
                 {paletteOpen ? 'Close' : 'Add node'}
               </button>
             )}
-            <FlowCanvas onNodeDoubleClick={handleNodeDoubleClick} />
+            <FlowCanvas onNodeDoubleClick={handleNodeDoubleClick} isNarrow={isPlanning} />
+            {/* Its place is taken by the planner. A step is still deleted with its button. */}
+            {isPlanning && isStepSelected && (
+              <div className="absolute inset-y-0 right-0 z-20 shadow-modal"><NodeConfigPanel onEditNode={handleEditNode} /></div>
+            )}
           </div>
         </div>
-        <NodeConfigPanel onEditNode={handleEditNode} />
+        {isPlanning ? (
+          <ChangePanel
+            key={id}
+            workflowId={id}
+            workflowName={currentWorkflow.name}
+            hasFocus={planning.isNew}
+            onClose={() => showPlanner(false)}
+            onOpenStep={(...place) => void openStep(...place)}
+          />
+        ) : <NodeConfigPanel onEditNode={handleEditNode} />}
       </div>
 
       <AgentSelectorModal
