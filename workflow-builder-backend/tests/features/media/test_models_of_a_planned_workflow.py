@@ -9,11 +9,11 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.dal import workflow_dal
 from app.features.workflow import workflow_compiler
 from app.features.workflow.agent_text import REQUEST
-from app.features.workflow_planner.builder import SHOW_WHAT_WAS_MADE, build_bundle, last_after_media
+from app.features.workflow_planner.builder import NO_BRANDS, SHOW_WHAT_WAS_MADE, build_bundle, last_after_media
 from app.features.workflow_planner.checks import claims, find_problems, models_of, notes_on_costs
 from app.features.workflow_planner.media import makers_here
 from app.features.workflow_planner.plan import check_plan
-from app.features.workflow_planner.prompt import system_prompt
+from app.features.workflow_planner.prompt import PROMPT_OF_CHANGES, SYSTEM_PROMPT, system_prompt
 from tests.features.llm.litellm_kit import answers, says
 from tests.features.media.openrouter_kit import FLUX, FLUX_VIDEO, GEMINI, LINK, VECTOR
 from tests.features.workflow.node_settings import assert_only_settings_that_exist
@@ -196,9 +196,26 @@ async def test_the_step_gets_the_model_as_the_picker_saves_it(openrouter, save):
         "llm": {"vendor_name": "openrouter", "name": FLUX}, "max_tokens": 10, "temperature": 0.0, "config_id": config_id,
         "media_options": {"quality": "high"},
     }
-    assert "llm_config" not in nodes["Brief"] and nodes["Draw"]["prompt"]["constraints"] == "No text."
+    assert "llm_config" not in nodes["Brief"] and nodes["Draw"]["prompt"]["constraints"] == f"No text. {NO_BRANDS}"
     assert not any(secret in json.dumps(bundle) for secret in ("sk-own", "own.example"))
     assert_only_settings_that_exist(bundle["workflows"][0]["nodes"])
+
+
+@pytest.mark.parametrize("own, saved", [("", NO_BRANDS), (f"{NO_BRANDS} Warm light.", f"{NO_BRANDS} Warm light.")])
+async def test_a_step_that_makes_media_is_told_once_to_keep_brands_out(openrouter, save, own, saved):
+    """Only that step: the caption after it may name the brand."""
+    await save()
+    made = check_plan(plan(agent("Brief", "Draw"), draws("Draw", "Caption", constraints=own), agent("Caption", "End")))
+    prompts = {node["name"]: node["config"].get("prompt", {}) for node in build_bundle(made, [], await makers_here())["workflows"][0]["nodes"]}
+    assert prompts["Draw"]["constraints"] == saved
+    assert not any(NO_BRANDS in prompts[name]["constraints"] for name in ("Brief", "Caption"))
+
+
+@pytest.mark.parametrize("rules", [SYSTEM_PROMPT, PROMPT_OF_CHANGES])
+def test_the_planner_keeps_brands_out_of_what_is_drawn(rules):
+    for told in ("only the brief", "No caption or hashtags", "names of brands", "logos", "real people", "#1A73E8", "constraints of the brief writer",
+                 "may name the brand", "a person adds the logo afterwards"):
+        assert told in rules, told
 
 
 async def test_the_proposal_says_what_it_costs_and_never_guesses(openrouter, save, fake_db):
@@ -248,6 +265,6 @@ async def test_the_brief_is_drawn_and_the_last_answer_can_show_the_picture(clien
         {"messages": [HumanMessage("A post about houses", additional_kwargs={REQUEST: True})], "thread_id": "t-1"}, {"configurable": {"thread_id": "t-1"}},
     )
     [drawn] = openrouter.bodies
-    assert "Photo-realistic" in drawn["prompt"] and "A sunny house with a red door" in drawn["prompt"]
+    assert "Photo-realistic" in drawn["prompt"] and "A sunny house with a red door" in drawn["prompt"] and NO_BRANDS in drawn["prompt"]
     [caption] = [text for chat in chats if SHOW_WHAT_WAS_MADE in (text := str(chat["messages"]))]
     assert LINK in caption
