@@ -239,6 +239,7 @@ TABLE = {
         PUT /workflows/{workflow_id}/schedule
         DELETE /workflows/{workflow_id}/schedule
         PUT /settings
+        POST /settings/soul/draft
         POST /templates/upload
         POST /templates/palettes
         PATCH /templates/{template_id}

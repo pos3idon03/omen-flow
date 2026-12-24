@@ -98,7 +98,7 @@ def changes_schema() -> dict[str, Any]:
 
 
 def check_changes(data: Any) -> list[Change]:
-    """The changes in what a model wrote, which ``MAX_PLAN`` has bounded already."""
+    """The changes in what a model wrote, which ``MAX_ANSWER`` has bounded already."""
     if not isinstance(data, list):
         raise PlanRefusedError(["changes is not a list."])
     if len(data) > MAX_CHANGES:

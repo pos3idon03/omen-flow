@@ -244,11 +244,6 @@ def request_text(
     return "\n\n".join([*parts, f"## New message of the person\n{message}"])
 
 
-def repair_text(problems: list[str]) -> str:
-    listed = "\n".join(f"- {problem}" for problem in problems)
-    return f"The app cannot use this answer:\n{listed}\nCorrect that, leave the rest as it is, and write the whole JSON object again."
-
-
 def _within_limit(said: list[str]) -> str:
     """The first message, which says what it is all about, and the newest ones."""
     first, *rest = said
