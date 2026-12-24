@@ -4,9 +4,10 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, File
 
-from app.dtos.templates_dto import TemplateResponse, UpdateTemplateRequest
+from app.dtos.templates_dto import CreatePaletteRequest, TemplateResponse, TemplateUsesResponse, UpdateTemplateRequest
 from app.features.auth.dependencies import require_builder_dep
 from app.features.templates import template_manager
+from app.models.template import MAX_TEMPLATE_SIZE
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -37,6 +38,21 @@ async def get_template(template_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
+@router.get("/{template_id}/uses", response_model=TemplateUsesResponse)
+async def template_uses(template_id: str):
+    """The names of the agents and workflows that use a template."""
+    try:
+        return await template_manager.uses_of(template_id)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/palettes", response_model=TemplateResponse, status_code=201, dependencies=_BUILDER)
+async def create_palette(request: CreatePaletteRequest):
+    """Store a color palette, which has no file."""
+    return TemplateResponse(**await template_manager.create_palette(request.model_dump()))
+
+
 @router.post("/upload", response_model=TemplateResponse, dependencies=_BUILDER)
 async def upload_template(
     file: UploadFile = File(...),
@@ -48,7 +64,7 @@ async def upload_template(
     """Upload a template file and create a record."""
     filename = file.filename or "unnamed"
     content_type = file.content_type or "application/octet-stream"
-    file_bytes = await file.read()
+    file_bytes = await file.read(MAX_TEMPLATE_SIZE + 1)
 
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
 
