@@ -1,6 +1,6 @@
 # Connected apps through Composio
 
-Status: owner's decisions recorded 2026-12-24, phase 0 is next
+Status: phase 0 partly done 2026-12-24; Slack, QuickBooks and SAP need a decision
 Date: 2026-12-24
 
 ## Intent
@@ -45,26 +45,25 @@ service to host. The price is a dependency on an outside company, see
 
 ## The apps
 
-Status from Composio's documentation on 2026-12-24, read through a documentation index
-because the site itself could not be reached. Phase 0 checks each one against the live API.
+Read from the live API of the **EU region** on 2026-12-24. It offers clearly fewer one-click
+apps than the documentation, which seems to describe the US region (not checked there).
 
-| Group | One click, Composio's app | Needs something from the admin | Not confirmed |
+| Group | One click in the EU | Needs our own OAuth app or a key | Not there |
 |---|---|---|---|
-| Google | Gmail, Calendar, Drive, Docs, Sheets, Slides, Meet, Tasks | | |
-| Microsoft | Outlook, OneDrive, SharePoint, Teams, Excel | | |
-| Team chat | Slack | | |
-| CRM and support | HubSpot, Zoho, Pipedrive, Dynamics 365, Attio, Zendesk, Intercom | | Salesforce: the marketing page says one click |
-| ERP and accounting | QuickBooks | **NetSuite, Xero**: our own OAuth app. **Odoo**: an API key. **SAP S/4HANA Cloud Public Edition**: a user name and password for its API | Business Central and any local ERP. SAP Business One and older or private SAP systems were not found |
-| Commerce | | **Shopify**: our own OAuth app | Stripe |
-| Work and files | Notion, Airtable, Asana, ClickUp, Calendly, Dropbox | | |
+| Google | Gmail, Drive, Docs, Sheets, Slides. **Calendar** and Tasks through the combined toolkit `googlesuper` | Meet | |
+| Microsoft | Outlook with its calendar, OneDrive, SharePoint, Teams, Excel, Word, PowerPoint | | |
+| Team chat | | **Slack** | |
+| CRM and support | HubSpot, Salesforce, Zoho | Dynamics 365, Pipedrive, Attio, Zendesk, Intercom | |
+| ERP and accounting | | **QuickBooks**, Xero, NetSuite, Zoho Books. **Odoo**: an API key | **SAP S/4HANA**, Business Central. Of SAP only SuccessFactors, for HR |
+| Commerce | | Shopify, Stripe | |
+| Work and files | Notion, Asana, Jira, Confluence | Airtable, ClickUp, Calendly, Dropbox | |
 
-**ERP is the weak spot.** Most of these systems have no shared app, so the admin of each
-installation registers one, or people enter a key. The catalogue says so before
-somebody starts. An ERP that Composio lacks is added as an MCP server, as today.
-
-SAP has 552 actions, so the short list matters most there. Its sign-in is a technical user,
-which makes it a company account, not a personal one. Its version is given as `00000000_00`,
-so phase 0 checks whether its actions can be fixed at a version at all.
+- **No ERP is one click in the EU.** An ERP that Composio lacks is added as an MCP server, as
+  today. For SAP that is the only way in this region.
+- **Slack** needs an app that the customer creates in their own Slack workspace, as they
+  already do for our Slack bots.
+- The documentation lists Slack, QuickBooks and SAP S/4HANA for the US region. Moving there for
+  them would put all tokens and content in the US, so we stay in the EU.
 
 Work or school accounts can also be blocked by their own organisation: a Google
 Workspace or Microsoft 365 administrator may have to allow the app first. The message
@@ -135,7 +134,7 @@ Agent step ──► tool_manager ──► loaders/composio.py ──► approv
 **Region: EU, for development too.** The host `backend-eu.composio.dev` is fixed in the code,
 so nobody can enter another one. The key must come from `dashboard-eu.composio.dev`: a
 key of the US region does not work there. Composio's own OAuth apps are offered in the EU
-region. Its Instant tools and Firewall are not, and we use neither.
+region, but for fewer apps, see [The apps](#the-apps).
 
 ### Who keeps the content: a decision of each customer
 
@@ -196,33 +195,41 @@ how it signs in, what the admin must prepare, and the recommended actions.
 
 - **At most about 12 actions per app.** Outlook alone has 336 and Teams 394; an agent
   that sees them all chooses badly and costs more. An admin can change the selection.
-- Composio marks actions with hints such as `readOnlyHint`. The hint fills in
+- Composio marks actions with hints such as `readOnlyHint`. All 1077 actions of the seven apps that
+  were checked have them. The hint fills in
   `reads_only`, and we check it by hand for the recommended actions. For any other action
   the admin confirms it. An action without a hint counts as changing something.
+- **The sign-in asks only for the access that the actions need.** By default Composio asks for
+  much more: HubSpot for its accounting and security data, `googlesuper` for mail, Drive and Ads
+  together. Reducing it works with Composio's own apps, checked for Gmail, Calendar and Outlook.
 - A script compares the files with the live API, and is run before a version is raised.
   Raising the version of a tool shows the admin which actions changed.
 
 ### Connecting an account
 
-1. The person presses Connect. The backend asks Composio for a link, with the user id
-   `omen:<account uuid>` or `omen:company:<tool id>`. No name or mail address is sent.
-2. The backend keeps in Redis for ten minutes, for one use: a random state, the
-   person, the tool and the `connected_account_id` of the answer. The browser gets only
-   the address of the link page.
-3. The person signs in. Composio sends the browser to our callback page with the state,
-   `status` and `connected_account_id`.
-4. The backend compares state, signed-in person and `connected_account_id` with what it
-   kept, then asks Composio whether the account is active and belongs to this app. Only
-   then is the row saved.
-
 **The attack to stop:** somebody starts a connection and sends the link to a colleague,
-who signs in. The colleague's mailbox must not end up with the sender. So the
-`connected_account_id` is treated as a secret that arrives only through the redirect: it is
-never returned by our API or logged, and there is no polling as another way to finish.
-Phase 0 checks that Composio's link page does not show it before the sign-in. If it
-does, we need another proof and this step is designed again before anything is built.
+who signs in. The colleague's mailbox must not end up with the sender. The state and the
+`connected_account_id` do not prevent it: Composio's page holds that id before anybody signs in,
+which phase 0 confirmed. Composio's **callback identity verification** does:
 
-Keys, as for Odoo, are entered on Composio's page too. They never pass through omen-flow.
+1. The person presses Connect. The backend asks Composio for a link, with the user id
+   `omen:<account uuid>` or `omen:company:<tool id>`. No name or mail address is sent. The
+   browser gets only the address of the link page.
+2. The person signs in at the provider. Composio does not activate the connection. It sends the
+   browser to our page with a `session_uri` that is valid once and for ten minutes.
+3. The page passes it to the backend, which calls `complete_auth` with the `session_uri` and the
+   user id of **whoever is signed in to omen-flow in this browser**. For a company account it
+   checks instead that this is the admin who started it.
+4. Composio activates the connection only when this is the person it was started for. Then the
+   row is saved. A colleague who was sent a link gets an error, and nothing is connected.
+
+The address of our page is set once per Composio project, in Settings > General, and is one
+page of the chat app, also for connections from the builder. **Without it Composio activates
+connections by itself.** So a return without `session_uri` is refused and the connection is
+removed, and an app cannot be turned on until a test connection has come back the right way.
+
+Keys, as for Odoo, are entered on Composio's page and never pass through omen-flow. The
+verification covers OAuth only, so apps with a key are company accounts for now.
 
 ### Running an action
 
@@ -341,15 +348,15 @@ needs an account that is missing, the answer has a Connect button.
 
 | # | Phase | Done when |
 |---|---|---|
-| 0 | **Check with a real key** of the EU region on the free plan: sign-in of each app, the redirect secret, action hints, prices | The table of apps has no unconfirmed entry, and the open questions below are answered |
-| 1 | **Gmail, Calendar, Outlook, Slack, HubSpot**, reading and approved writing, personal accounts | Two people in one workflow each reach only their own mailbox |
+| 0 | **Check with a real key**. Done: region, apps, hints, scopes, link page. Open: a full sign-in with test accounts, prices | The open questions below are answered |
+| 1 | **Gmail, Calendar, Outlook, HubSpot**, reading and approved writing, personal accounts. **Slack** with the customer's own Slack app | Two people in one workflow each reach only their own mailbox |
 | 2 | **Files**, with Drive, Docs, Sheets, OneDrive, SharePoint, Teams. **Company accounts** | An invoice from a mail is filed in Drive by a schedule |
-| 3 | **ERP**: QuickBooks, Odoo, SAP S/4HANA Cloud Public Edition | An approved invoice is booked in each of them, and exactly once |
+| 3 | **ERP**: Odoo first, as it needs only a key. QuickBooks with our own Intuit app. SAP as an MCP server, in a design of its own | An approved invoice is booked in each of them, and exactly once |
 | Later | By demand: Xero, NetSuite, Pipedrive, Zoho, Dynamics 365, Zendesk | |
 | 4 | **Start from events**: new mail, changed deal. Own design | A new mail starts a workflow without polling |
 
 Phase 1 comes first because mail, calendar, chat and one CRM serve three of the six
-workflows, and all of them connect with one click.
+workflows, and all but Slack connect with one click.
 
 ## Tests
 
@@ -358,8 +365,8 @@ With a fake Composio server, as `tests/features/tools/oauth_server.py` is for OA
 - Person A's run never uses B's account: also when one agent runs for both, after a
   resume, from a schedule, and with a workflow that names another person's connection.
 - A shared bot reaches no personal tool, and a company tool only when allowed.
-- The callback is refused with another person's session, a wrong or missing
-  `connected_account_id`, a used state and an expired one.
+- A link that A started and B finished connects nothing, for A or for B.
+- A return without `session_uri`, or with a used or expired one, is refused.
 - An action that changes something asks first; one without a hint asks too; it is not
   repeated after a timeout. One with `always_asks` asks although the step turned approval off.
 - No app can be turned on before the choice about logs is made.
@@ -375,26 +382,30 @@ supply. Without them it is reported as not done.
 
 1. **Composio and its logs**: each customer decides. Development uses the free plan, with logs.
 2. **Region**: EU.
-3. **First apps**: HubSpot as CRM; QuickBooks, Odoo and SAP as ERP.
+3. **First apps**: HubSpot as CRM; QuickBooks, Odoo and SAP as ERP. Decided before it was known
+   that the EU region has no SAP S/4HANA and no one-click QuickBooks.
 4. **Approval**: builders may turn it off per step, except for sending from a personal
    account and for changes in an ERP.
 
 ## Open questions for phase 0
 
-- Does the link page reveal the `connected_account_id` before the sign-in?
-- Does the EU region offer the free plan, and Composio's OAuth apps for all apps of phases 1 to 3?
-- Can its API tell whether zero data retention is on?
-- Which scopes do they ask for, and can they be reduced to our actions?
-- Which providers support revoking?
+- Does a full sign-in with the verification work as documented? The endpoint exists in the EU
+  region; the rest needs a public address and test accounts.
+- Can the API tell whether zero data retention is on, and whether the verification is set?
+- What does Intuit ask for before a QuickBooks app may be used by customers?
 - What does a run of each showcase workflow cost, with and without zero data retention?
+
+Answered: providers support revoking for Gmail, Drive, Outlook, HubSpot, Salesforce, Zoho, OneDrive,
+Teams and Notion, but **not for SharePoint**, where people remove the access themselves.
 
 ## Sources
 
-- [SAP S/4HANA](https://docs.composio.dev/toolkits/sap_s4hana)
+- The live API at `backend-eu.composio.dev/api/v3.1`, 2026-12-24
+- [Callback identity verification](https://docs.composio.dev/reference/api-reference/connected-accounts)
 - [Managed OAuth apps](https://docs.composio.dev/toolkits/managed-auth) and
   [managed or own app](https://docs.composio.dev/docs/authentication/custom-app-vs-managed-app)
 - [Connecting an account](https://docs.composio.dev/docs/tools-direct/authenticating-tools) and
-  [verifying the callback](https://docs.composio.dev/docs/authentication/manually-authenticating)
+  [completing a sign-in](https://docs.composio.dev/reference/api-reference/connected-accounts/postConnectedAccountsCompleteAuth)
 - [Executing an action](https://docs.composio.dev/reference/api-reference/tools/postToolsExecuteByToolSlug)
 - [EU region](https://docs.composio.dev/docs/deployment/eu-region),
   [data retention](https://docs.composio.dev/docs/security/data-retention),
