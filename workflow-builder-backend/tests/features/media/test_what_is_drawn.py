@@ -7,10 +7,11 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.features.agents import deep_agent_orchestrator as plans
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.rag import model_resolver, rag_query
-from app.features.workflow.agent_text import APP_NOTE, ASKED_NOW
+from app.features.workflow.agent_text import ANSWER, APP_NOTE, ASKED_NOW, REQUEST
 from app.graph.nodes import evaluator_node, sequential_evaluator_node
 from app.graph.nodes.agent_node import validation
 from app.graph.nodes.supervisor_node.state_inspection import build_iteration_status
+from app.graph.state import _merge_feedback
 from app.utils.errors import PERHAPS_PAID
 from tests.features.media.openrouter_kit import JPEG, PNG, drawn
 
@@ -71,6 +72,13 @@ async def test_a_follow_up_knows_what_it_changes(prompts):
     ]
 
 
+@pytest.mark.parametrize("answer, drawn_last", [("approved", "Draw a red bicycle"), ("rejected: make it blue", "rejected: make it blue")])
+async def test_the_yes_of_a_reviewer_is_not_drawn_and_a_comment_is(prompts, answer, drawn_last):
+    said = [HumanMessage("Draw a red bicycle", additional_kwargs={REQUEST: True}), HumanMessage(answer, additional_kwargs={ANSWER: True})]
+    [prompt] = await prompts(messages=said, state={"agent_feedback": {"Writer": {"status": "success", "result_summary": "At dusk"}}})
+    assert prompt.endswith(f"\n{drawn_last}") and "At dusk" in prompt
+
+
 async def test_a_long_conversation_is_bounded_and_the_last_request_is_whole(prompts):
     said = [HumanMessage(f"no {i} " + "x" * 5000) for i in range(30)] + [HumanMessage("y" * 6000)]
     [prompt] = await prompts(messages=said)
@@ -95,6 +103,16 @@ async def test_what_earlier_agents_made_comes_before_the_task_and_is_cut(prompts
     [prompt] = await prompts(state=state, graph_name="painter")
     assert prompt.startswith("What it is about:\nmood: sad\nA poem of rain") and "No key" not in prompt
     assert prompt.endswith("\n\nDraw this now:\nIllustrate it") and len(prompt) < 3000
+
+
+async def test_the_brief_arrives_whole_whatever_came_before_it(prompts):
+    """Also when a step before it has spoken again, and with a file: the brief is what was said last."""
+    brief = "BRIEF " + "b" * 1485 + " THE-END"
+    first = {f"step {i}": {"status": "success", "handoff_output": f"result {i} " + "other " * 200} for i in range(4)}
+    said = {"status": "success", "handoff_output": brief}
+    for feedback in ({**first, "brief": said}, _merge_feedback({"brief": {**said, "handoff_output": "An old brief"}, **first}, {"brief": said})):
+        [prompt] = await prompts("A post", state={"agent_feedback": feedback}, prompt={"task": "Photo-realistic"})
+        assert brief in prompt and all(f"result {i}" in prompt for i in range(4)) and len(prompt) < 2_300
 
 
 STEPS = [{"step_number": i, "agent_name": name, "description": what} for i, (name, what) in enumerate(

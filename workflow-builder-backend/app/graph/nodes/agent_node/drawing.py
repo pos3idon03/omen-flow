@@ -9,12 +9,13 @@ from typing import Any
 from langchain_core.messages import HumanMessage
 
 from app.features.tools.web_tools import FRAMED
-from app.features.workflow.agent_text import APP_NOTE, ASKED_NOW, WRITTEN, conversation, last_request, retrieved_text
+from app.features.workflow.agent_text import ANSWER, APP_NOTE, ASKED_NOW, WRITTEN, conversation, last_request, retrieved_text
 from app.features.workflow.llm_provider import makes_videos
 from app.features.workflow.human_message import ALL_FILES, SERVER_LINE
 from app.graph.nodes.node_utils import handoff_of, normalize_node_name, steps_at_work
 from app.graph.state import WorkflowState
 from app.utils.agent_summary import sanitize_internal_urls
+from app.utils.answer_words import approves
 from app.utils.llm_compat.openai_image import DRAW_NOW
 from app.utils.llm_content import extract_text_content
 
@@ -23,6 +24,8 @@ from .settings import AgentSettings, of_this_agent
 FILM_NOW = "Make a video of this now:\n"  # as ``DRAW_NOW``
 _RULES_CHARS = 4000  # of the task and of the constraints of the agent
 _MATERIAL_CHARS = 2000  # of all that was found and written before
+_NEWEST_CHARS = 1500  # of them for the newest text, if it needs them: the brief of a planned workflow has as many
+_MAX_OLDER = 50  # older texts
 _EARLIER, _EARLIER_CHARS = 5, 400  # how many requests before the last one, and how much of each
 _EARLIER_REQUESTS = "Earlier requests of this conversation, oldest first. Where the last request differs, it decides:"
 
@@ -43,14 +46,21 @@ def what_to_draw(state: WorkflowState, messages: list[Any], instruction: str, mo
     earlier: list[str] = []
     ordered = _has_a_step(state, settings) and of_this_agent(state.get("agent_instructions") or {}, settings)
     if mode == "full" and not ordered:
+        messages = [message for message in messages if not _only_approves(message)]
         asked = next((m for i, m in reversed(list(enumerate(messages))) if isinstance(m, HumanMessage) and retrieved_text(messages, i) is None), None)
         if asked and (state.get("waits_for") or asked.additional_kwargs.get(APP_NOTE)):
             before, instruction = _step_of_a_plan(asked)
             material += before
         elif requests := [turn["content"] for turn in conversation(messages) if turn["role"] == "user" and turn["content"]]:
             *earlier, instruction = requests
-            material.append(_text_of_files(asked))
+            material.insert(1, _text_of_files(asked))  # it came before the agents spoke
     return _prompt(instruction, earlier, [text for text in material if text.strip()], settings)
+
+
+def _only_approves(message: Any) -> bool:
+    """The yes of a reviewer is no request: the model would draw the word."""
+    marks = message.additional_kwargs if isinstance(message, HumanMessage) else {}
+    return bool(marks.get(ANSWER)) and not marks.get("in_response_to") and approves(extract_text_content(message.content))
 
 
 def _prompt(request: str, earlier: list[str], material: list[str], settings: AgentSettings) -> str:
@@ -58,16 +68,25 @@ def _prompt(request: str, earlier: list[str], material: list[str], settings: Age
     task, rules = ((settings.prompt_data.get(name) or "").strip() for name in ("task", "constraints"))
     if _plain(task) == _plain(request):
         task = ""
-    share = _MATERIAL_CHARS // max(len(material), 1)
     is_video = makes_videos(settings.llm_config)
     parts = [
         ("How to make each video:" if is_video else "How to draw each image:", task[:_RULES_CHARS]),
         ("Always keep to:", rules[:_RULES_CHARS]),
-        ("What it is about:", "\n".join(_short(text, share) for text in material)),
+        ("What it is about:", "\n".join(_shared(material))),
         (_EARLIER_REQUESTS, "\n".join(f"{i}. {_short(text, _EARLIER_CHARS)}" for i, text in enumerate(earlier[-_EARLIER:], 1))),
     ]
     told = [f"{head}\n{text}" for head, text in parts if text]
     return "\n\n".join([*told, f"{FILM_NOW if is_video else DRAW_NOW}{request}"]) if told else request
+
+
+def _shared(material: list[str]) -> list[str]:
+    """Each text as long as there is room. The last one is the newest and comes first, and the others share what is left."""
+    if not material:
+        return []
+    *older, newest = [" ".join(text.split()) for text in material[-_MAX_OLDER - 1:]]
+    share = (_MATERIAL_CHARS - min(len(newest), _NEWEST_CHARS)) // max(len(older), 1)
+    older = [_short(text, share) for text in older]
+    return [*older, _short(newest, _MATERIAL_CHARS - sum(map(len, older)))]
 
 
 def _step_of_a_plan(message: HumanMessage) -> tuple[list[str], str]:
