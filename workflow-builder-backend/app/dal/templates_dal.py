@@ -2,7 +2,9 @@
 
 from typing import Any, Optional
 
+from app.dal import agent_dal, node_dal, workflow_dal
 from app.dal.database import db_manager
+from app.dal.many_rows import all_pages
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -17,6 +19,13 @@ async def list_templates(category: Optional[str] = None) -> list[dict[str, Any]]
         query = query.eq("category", category)
     result = query.execute()
     return result.data or []
+
+
+async def list_for_planners() -> list[dict[str, Any]]:
+    """What each template is for, the newest first, without its content or where its file is."""
+    return all_pages(lambda: (
+        db_manager.table(TABLE).select("id,name,category,description,tags,colors").order("created_at", desc=True).order("id")
+    ))
 
 
 async def get_template(template_id: str) -> Optional[dict[str, Any]]:
@@ -42,6 +51,20 @@ async def get_templates_by_ids(ids: list[str]) -> list[dict[str, Any]]:
         .execute()
     )
     return result.data or []
+
+
+async def names_of_users(template_id: str) -> dict[str, list[str]]:
+    """The names of the agents and of the workflows with this template in a config."""
+    def rows_with_it(table: str, column: str) -> list[dict[str, Any]]:
+        return all_pages(lambda: (
+            db_manager.table(table).select(column).contains("config", {"template_ids": [template_id]}).order(column).order("id")
+        ))
+
+    workflow_ids = list(dict.fromkeys(row["workflow_id"] for row in rows_with_it(node_dal.TABLE, "workflow_id")))
+    return {
+        "agents": [row["name"] for row in rows_with_it(agent_dal.TABLE, "name")],
+        "workflows": [row["name"] for row in await workflow_dal.list_workflows_by_ids(workflow_ids)],
+    }
 
 
 async def insert_template(data: dict[str, Any]) -> dict[str, Any]:

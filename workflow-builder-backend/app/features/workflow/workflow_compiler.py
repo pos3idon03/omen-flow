@@ -8,6 +8,7 @@ from langgraph.errors import GraphInterrupt
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import RetryPolicy
 
+from app.dal import templates_dal
 from app.features.approvals.approval_expiry import PERIOD_KEY, is_period
 from app.features.code_steps import ensure_all_approved
 from app.features.governance.agent_identity import build_agent_identity
@@ -36,6 +37,7 @@ _MakeCallable = Callable[[str, dict[str, Any]], Awaitable[Callable]]
 from app.graph.nodes.router_node import problem_with_rule, problem_with_shape
 from app.models.nodes import CONTROL_FLOW_TYPES
 from app.models.prompt import prompt_of
+from app.models.template import is_document
 from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, PromptShapeError, WorkflowCompilationError
 from app.utils.logger import get_logger
 
@@ -356,30 +358,7 @@ async def _register_nodes(
         if cfg.get("node_type") == "router":
             _prepare_decision(nd, cfg, edges, node_id_to_name, node_data_by_id)
 
-    all_template_ids: list[str] = []
-    for _, _, cfg in pending:
-        if cfg.get("node_type") == "agent":
-            all_template_ids.extend(cfg.get("template_ids") or [])
-
-    template_name_map: dict[str, str] = {}
-    template_meta_map: dict[str, dict[str, str]] = {}
-    if all_template_ids:
-        try:
-            from app.dal import templates_dal
-            tmpl_rows = await templates_dal.get_templates_by_ids(all_template_ids)
-            template_name_map = {
-                str(r["id"]): r.get("name", "Unnamed")
-                for r in tmpl_rows
-            }
-            template_meta_map = {
-                str(r["id"]): {
-                    "name": r.get("name", "Unnamed"),
-                    "file_type": r.get("file_type", ""),
-                }
-                for r in tmpl_rows
-            }
-        except Exception as exc:
-            logger.warning("Failed to fetch template names for manifest: %s", exc)
+    template_names, agent_template_map = await documents_of([cfg for _, _, cfg in pending if cfg.get("node_type") == "agent"])
 
     agent_manifest = [
         {
@@ -393,28 +372,13 @@ async def _register_nodes(
             ],
             "llm_model": model.get("name") or "",
             **({"makes_videos": "yes"} if makes_videos(model) else {"makes_images": "yes"} if makes_images(model) else {}),
-            "templates": [
-                template_name_map.get(tid, tid)
-                for tid in (cfg.get("template_ids") or [])
-            ],
+            "templates": template_names.get(cfg["node_name"], []),
         }
         for _, _, cfg in pending
         if cfg.get("node_type") == "agent"
         for model in [await model_in_use(cfg.get("llm_config"), may_make_media=True)]
     ]
 
-    agent_template_map: dict[str, list[dict[str, str]]] = {}
-    for _, _, cfg in pending:
-        if cfg.get("node_type") != "agent":
-            continue
-        tids = cfg.get("template_ids") or []
-        if not tids:
-            continue
-        tmpl_entries = [
-            template_meta_map.get(tid, {"name": tid, "file_type": ""})
-            for tid in tids
-        ]
-        agent_template_map[cfg["node_name"]] = tmpl_entries
     for nd, gn, cfg in deferred_plan_routers:
         cfg["agent_template_map"] = agent_template_map
 
@@ -493,6 +457,25 @@ async def _register_nodes(
         builder.add_node(graph_name, callable_fn, retry=retry)
 
     return node_id_to_name, control_flow_ids, node_id_to_type, deferred_plan_routers
+
+
+async def documents_of(configs: list[dict[str, Any]]) -> tuple[dict[str, list[str]], dict[str, list[dict[str, str]]]]:
+    """By the names of these agents, the names of the documents among their templates, and those with their file types.
+
+    Images, logos and colours are for the agent alone: whoever plans for it would name them, and names of brands get no picture.
+    """
+    try:
+        rows = {
+            str(row["id"]): {"name": row.get("name", "Unnamed"), "file_type": row.get("file_type", "")}
+            for row in await templates_dal.get_templates_by_ids([one for cfg in configs for one in cfg.get("template_ids") or []])
+            if is_document(row["category"])
+        }
+    except Exception as exc:
+        logger.warning("Failed to fetch template names for manifest: %s", type(exc).__name__)
+        rows = {}
+    found = {cfg["node_name"]: [rows[one] for one in cfg.get("template_ids") or [] if one in rows] for cfg in configs}
+    found = {name: own for name, own in found.items() if own}
+    return {name: [one["name"] for one in own] for name, own in found.items()}, found
 
 
 def _absorb_rag_into_agents(

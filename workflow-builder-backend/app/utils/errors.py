@@ -638,6 +638,8 @@ VIDEO_NOT_IN_TEST = f"The video took too long for a test, which has no conversat
 
 # How the texts begin that a model which only draws gives in the place of an image or a video.
 NOTHING_MADE = (NO_IMAGE, NO_VIDEO, VIDEO_NOT_STORED, VIDEO_LATER, VIDEO_NOT_IN_TEST)
+# How each line begins that tells what of the templates of an agent is not in the image or video that it made.
+ABOUT_ARTIFACTS = "About Templates / Artifacts:"
 # What stands in each text about something that is paid, or may be, although nobody can see it.
 MAY_BE_PAID = (IMAGE_NOT_STORED, PERHAPS_PAID, VIDEO_LATER)
 
@@ -714,6 +716,13 @@ class NoFileStorageError(FileStorageError):
             "Whoever runs the app finds more about it in deploy/README.md.",
             status_code=503,
         )
+
+
+class PictureNotUsableError(WorkflowBuilderError):
+    """A picture that somebody sent, or that a model made, is none that we can work with."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=400)
 
 
 class FileNotStoredError(FileStorageError):

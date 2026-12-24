@@ -19,13 +19,16 @@ export function mediaOf(type?: LLMType): MediaModality | null {
   return type === 'video' ? 'video' : null;
 }
 
-/** Whether an agent or a step makes images or videos. Without a `config_id` the server finds the saved one by its name. */
-export function makesMedia(config: InlineLLMConfig | undefined, configs: LLMConfigResponse[]): boolean {
-  if (!config) return false;
+/** What an agent or a step makes. Without a `config_id` the server finds the saved one by its name. */
+export function mediaMadeBy(config: InlineLLMConfig | undefined, configs: LLMConfigResponse[]): MediaModality | null {
+  if (!config) return null;
   const { config_id, llm, media_options } = config;
-  return !!media_options || configs.some((c) => mediaOf(c.type)
+  const saved = configs.find((c) => mediaOf(c.type)
     && (config_id ? c.id === config_id : c.vendor_name === llm?.vendor_name && c.name === llm?.name));
+  return mediaOf(saved?.type) ?? (media_options ? 'image' : null);
 }
+
+export const makesMedia = (config: InlineLLMConfig | undefined, configs: LLMConfigResponse[]) => !!mediaMadeBy(config, configs);
 
 export const valueText = (value: MediaValue) => (typeof value === 'boolean' ? (value ? 'On' : 'Off') : String(value));
 

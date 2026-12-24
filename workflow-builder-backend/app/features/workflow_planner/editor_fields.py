@@ -15,8 +15,10 @@ from pydantic import Field as Limit
 from pydantic import TypeAdapter
 
 from app.features.approvals.approval_expiry import MAX_MINUTES, PERIOD_KEY
+from app.features.templates.catalogue import Artifact
+from app.features.templates.placement import placement_in
 from app.features.workflow_planner.media import Maker
-from app.features.workflow_planner.plan import CodeText, LongOrEmpty, LongText, Makes, Name, Rule, Sample, ToolName
+from app.features.workflow_planner.plan import CodeText, Logo, LongOrEmpty, LongText, Makes, Name, Rule, Sample, ToolName
 
 GONE = "(deleted)"
 _OPERATORS = {"equals": "is", "contains": "contains", "greater_than": "is more than", "less_than": "is less than"}
@@ -48,6 +50,7 @@ class Known:
     stores: dict[str, str]
     models: dict[str, str]
     makers: Sequence[Maker] = ()
+    artifacts: Sequence[Artifact] = ()
 
 
 def _config(*path: str) -> tuple[str, ...]:
@@ -74,6 +77,13 @@ FIELDS: dict[str, tuple[EditorField, ...]] = {
         EditorField(
             "tools_that_ask", "skills", "Require approval", Annotated[list[ToolName], Limit(max_length=50)],
             hint="those of its tools whose every action waits for an approval",
+        ),
+        EditorField(
+            "templates", "templates", "Templates / Artifacts", Annotated[list[ToolName], Limit(max_length=50)],
+            hint="all that it has then",
+        ),
+        EditorField(
+            "logo_placement", "templates", "Logo", Logo, _config("logo_placement"), hint="as logo of a step",
         ),
         EditorField("knowledge_store", "knowledge", "Knowledge Graph Store", ToolName | None, hint="name of a store, or null"),
         EditorField(
@@ -185,6 +195,12 @@ def tools_in(node: dict[str, Any], known: Known) -> list[str]:
     return list(dict.fromkeys(tool_name(entry, known) for entry in entries)) if isinstance(entries, list) else []
 
 
+def artifacts_in(node: dict[str, Any], known: Known) -> list[Artifact]:
+    """Without the deleted ones, which a run leaves out too."""
+    ids, by_id = saved_at(node, _config("template_ids")), {str(artifact["id"]): artifact for artifact in known.artifacts}
+    return [by_id[str(one)] for one in dict.fromkeys(ids) if str(one) in by_id] if isinstance(ids, list) else []
+
+
 def tool_key(entry: Any) -> str:
     """By which the settings of a tool are saved in a step: its id, or in a new step its name."""
     tool = entry.get("tool") if isinstance(entry, dict) and isinstance(entry.get("tool"), dict) else entry
@@ -248,6 +264,11 @@ def read(node: dict[str, Any], own: EditorField, known: Known) -> Any:
             return _where_all(node, known, lambda entry: tool_key(entry) in switched_on(node))
         case "makes":
             return makes_in(node, known)
+        case "templates":
+            return [artifact["name"] for artifact in artifacts_in(node, known)]
+        case "logo_placement":
+            placement = placement_in(node["config"])
+            return placement if placement != placement_in({}) else None  # the editor begins with that one
         case "knowledge_store":
             store = saved_at(node, _config("rag_config", "rag_store_id"))
             return known.stores.get(str(store), GONE) if store else None
@@ -275,6 +296,8 @@ def as_shown(own: EditorField, value: Any) -> str | None:
     if own.key == "makes":
         chosen = (f"{_OPTIONS.get(name, name)}: {_shown(option)}" for name, option in value["options"].items())
         return ", ".join([value["model"], *chosen])
+    if own.key == "logo_placement":
+        return f"{value['position'].replace('_', ' ').capitalize()}, {value['size']}"
     if own.key == "expires_after_minutes":
         return f"{value} minutes"
     return ", ".join(value) if isinstance(value, list) else str(value)

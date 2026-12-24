@@ -78,6 +78,7 @@ TABLE = {
         GET /settings
         GET /templates
         GET /templates/{template_id}
+        GET /templates/{template_id}/uses
         GET /agents
         GET /agents/{agent_id}
         GET /operational-roles
@@ -239,6 +240,7 @@ TABLE = {
         DELETE /workflows/{workflow_id}/schedule
         PUT /settings
         POST /templates/upload
+        POST /templates/palettes
         PATCH /templates/{template_id}
         DELETE /templates/{template_id}
         POST /agents

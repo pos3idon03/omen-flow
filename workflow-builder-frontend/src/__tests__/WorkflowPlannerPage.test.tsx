@@ -208,6 +208,7 @@ describe('a proposal', () => {
 
   it('says with which tools a step asks before each action', async () => {
     await withProposal();
+    expect(screen.getAllByText(/^Templates \/ Artifacts:/).map((line) => line.textContent)).toEqual(['Templates / Artifacts: Price list, Brand']);
     expect(screen.getAllByText(/^Asks for an approval/).map((line) => line.textContent)).toEqual([
       'Asks for an approval before each action with Shop.',
     ]);

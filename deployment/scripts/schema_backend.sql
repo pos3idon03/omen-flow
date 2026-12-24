@@ -704,6 +704,34 @@ CREATE TABLE IF NOT EXISTS public.document_templates (
     updated_at    timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.document_templates ADD COLUMN IF NOT EXISTS markdown_content text DEFAULT '';
+-- Images, logos and color palettes: migrations/099_template_artifacts.sql
+ALTER TABLE public.document_templates
+    ADD COLUMN IF NOT EXISTS colors jsonb NOT NULL DEFAULT '[]',
+    ADD COLUMN IF NOT EXISTS width  integer,
+    ADD COLUMN IF NOT EXISTS height integer,
+    DROP CONSTRAINT IF EXISTS document_templates_category_check,
+    ADD CONSTRAINT document_templates_category_check CHECK (category IN (
+        'presentation', 'newsletter', 'spreadsheet', 'report', 'other', 'image', 'logo', 'palette')),
+    -- strict: else a color inside a second array counts as one
+    DROP CONSTRAINT IF EXISTS document_templates_colors_check,
+    ADD CONSTRAINT document_templates_colors_check CHECK (CASE
+        WHEN category <> 'palette' THEN colors = '[]'
+        WHEN jsonb_typeof(colors) <> 'array' THEN false
+        ELSE jsonb_array_length(colors) BETWEEN 1 AND 12
+            AND jsonb_array_length(colors) = jsonb_array_length(jsonb_path_query_array(colors,
+                'strict $[*] ? (@.name like_regex "\\S" && @.hex like_regex "^#[0-9A-Fa-f]{6}$")'))
+        END),
+    DROP CONSTRAINT IF EXISTS document_templates_file_check,
+    ADD CONSTRAINT document_templates_file_check CHECK (
+        (category = 'palette') = (storage_path = '') AND (category = 'palette') = (file_type = '')) NOT VALID,
+    DROP CONSTRAINT IF EXISTS document_templates_dimensions_check,
+    ADD CONSTRAINT document_templates_dimensions_check CHECK (num_nulls(width, height) = 2
+        OR (category IN ('image', 'logo') AND num_nulls(width, height) = 0 AND width > 0 AND height > 0));
+
+COMMENT ON COLUMN public.document_templates.colors IS
+    'Of a palette: 1 to 12 of {"name": "Red", "hex": "#DC1C2E"}. [] for all others.';
+COMMENT ON COLUMN public.document_templates.width IS
+    'Pixels, of an image or logo, together with height. NULL: not known, or not a picture.';
 
 CREATE INDEX IF NOT EXISTS idx_document_templates_category ON public.document_templates(category);
 

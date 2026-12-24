@@ -21,13 +21,14 @@ from app.features.agents import planning_runs
 from app.features.agents.tool_catalogue import CatalogueEntry, build_tool_catalogue
 from app.features.code_steps import json_in
 from app.features.settings.settings_manager import get_system_decision_configs, get_system_llm_config
+from app.features.templates.catalogue import Artifact, artifacts_here
 from app.features.tools.sandbox_tool import SandboxBusyError, is_sandbox_running
 from app.features.tracing.tracing_projects import get_workflow_planner_project_name, project_scope
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow_planner import guidance, saved_workflow, turns
 from app.features.workflow_planner.builder import build_bundle
 from app.features.workflow_planner.changes import Change, Made, apply_changes, check_changes
-from app.features.workflow_planner.checks import claims, find_problems, models_of, notes_for_user, notes_on_costs, try_code
+from app.features.workflow_planner.checks import claims, find_problems, go_by_images, models_of, notes_for_user, notes_on_costs, try_code
 from app.features.workflow_planner.editor_fields import Known
 from app.features.workflow_planner.media import Maker, makers_here
 from app.features.workflow_planner.plan import MAX_PLAN, Code, Plan, PlanRefusedError, check_plan
@@ -107,6 +108,7 @@ class _Here:
     llm: Any
     tools: list[CatalogueEntry]
     makers: list[Maker]
+    artifacts: list[Artifact]
     has_decision_model: bool
     not_tried: str  # why no code can be tried now. Empty when it can
     system_prompt: Callable[..., str]
@@ -115,12 +117,13 @@ class _Here:
 async def _here() -> _Here:
     llm = init_chat_llm_from_db(await get_system_llm_config("primary"))
     tools, makers, has_sandbox = await build_tool_catalogue(), await makers_here(), await is_sandbox_running()
+    artifacts = await artifacts_here()
     stores = [store["name"] for store in await rag_dal.list_stores(include_thread_scoped=False)]
     has_decision_model = bool(await get_system_decision_configs())
     return _Here(
-        llm, tools, makers, has_decision_model,
+        llm, tools, makers, artifacts, has_decision_model,
         NOT_TRIED_WITH_NETWORK if sandbox_has_network() else "" if has_sandbox else NOT_TRIED,
-        partial(system_prompt, tools, stores, makers, has_decision_model=has_decision_model, has_sandbox=has_sandbox),
+        partial(system_prompt, tools, stores, makers, artifacts, has_decision_model=has_decision_model, has_sandbox=has_sandbox),
     )
 
 
@@ -231,7 +234,7 @@ async def _checked(answer: Answer, here: _Here) -> tuple[Plan | None, list[str]]
         plan = check_plan(answer.plan)
     except PlanRefusedError as exc:
         return None, exc.problems
-    problems = await find_problems(plan, here.tools, here.makers)
+    problems = await find_problems(plan, here.tools, here.makers, here.artifacts)
     return (None if problems else plan), problems
 
 
@@ -258,8 +261,8 @@ async def _proposal(say: str, plan: Plan, here: _Here, notes: list[str]) -> dict
     models = await models_of(plan, here.makers)
     return _answer(say or _HERE_IT_IS, turns.PROPOSAL, proposal={
         "plan": plan.model_dump(mode="json"),
-        "bundle": build_bundle(plan, here.tools, here.makers),
-        "notes": [*notes, *notes_for_user(plan, here.tools, has_decision_model=here.has_decision_model), *notes_on_costs(models)],
+        "bundle": build_bundle(plan, here.tools, here.makers, here.artifacts),
+        "notes": [*notes, *notes_for_user(plan, here.tools, has_decision_model=here.has_decision_model), *notes_on_costs(models, go_by_images(plan, here.artifacts))],
         "claims": claims(plan, here.tools),
         "models": models,
     })
@@ -272,13 +275,14 @@ async def _changes(
     items = guidance.items_of(saved, made, known, here.tools)
     if not items:
         return _answer(ALREADY_SO)
-    models = await models_of(guidance.new_makers(saved, made, known), here.makers)
+    makers = guidance.new_makers(saved, made, known)
+    models = await models_of(makers, here.makers)
     left_to_do = guidance.notes_on_changes(saved, made, known, here.tools, has_decision_model=here.has_decision_model)
     return _answer(say or _WHAT_TO_CHANGE, turns.CHANGES, changes={
         "workflow_id": workflow_id,
         "base": base,
         "items": items,
-        "notes": [*notes, *left_to_do, *notes_on_costs(models)],
+        "notes": [*notes, *left_to_do, *notes_on_costs(models, go_by_images(makers, here.artifacts))],
         "claims": guidance.claims_on_changes(saved, made, known, here.tools),
         "models": models,
     }, **{turns.TO_COPY: [change.model_dump(mode="json") for change in changes]})

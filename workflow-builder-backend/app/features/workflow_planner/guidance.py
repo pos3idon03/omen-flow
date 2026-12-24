@@ -79,7 +79,7 @@ def _faults(graph: Graph, known: Known) -> dict[str, None]:
     Without a Start the engine begins with the steps that no arrow leads to, so nothing is said of the way in.
     """
     if plan := as_plan(graph, known):
-        return dict.fromkeys(step_problems(plan, known.makers))
+        return dict.fromkeys(step_problems(plan, known.makers, known.artifacts))
     kinds = {graph.kind(node_id) for node_id in graph.nodes}
     return {NO_WAY_IN: None} if "start" in kinds and kinds - {"start", "end", "trigger"} else {}
 

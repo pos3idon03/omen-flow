@@ -1,9 +1,19 @@
 """Request/Response DTOs for document template endpoints."""
 
 import uuid
-from typing import Optional
+from typing import Annotated, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+
+class PaletteColor(BaseModel):
+    """One color of a palette."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] = Field(examples=["Red"])
+    hex: Annotated[str, StringConstraints(to_upper=True, pattern=r"^#[0-9A-Fa-f]{6}$")] = Field(examples=["#DC1C2E"])
+
+
+Colors = Annotated[list[PaletteColor], Field(min_length=1, max_length=12)]
 
 
 class TemplateResponse(BaseModel):
@@ -37,7 +47,7 @@ class TemplateResponse(BaseModel):
     )
     signed_url: str = Field(
         default="",
-        description="Pre-signed download URL (time-limited). Begins with /api/ when the server keeps the files itself.",
+        description="Pre-signed download URL (time-limited), empty for a palette. Begins with /api/ when the server keeps the files itself.",
     )
     description: str = Field(
         default="",
@@ -49,6 +59,12 @@ class TemplateResponse(BaseModel):
         description="Free-form tags for filtering.",
         examples=[["finance", "monthly"]],
     )
+    colors: list[PaletteColor] = Field(
+        default_factory=list,
+        description="The colors of a palette. Empty for all others.",
+    )
+    width: Optional[int] = Field(default=None, description="Width in pixels, of an image or logo.")
+    height: Optional[int] = Field(default=None, description="Height in pixels, of an image or logo.")
     markdown_content: str = Field(
         default="",
         description="Markdown-rendered content of the template, if available.",
@@ -70,6 +86,22 @@ class TemplateResponse(BaseModel):
     )
 
 
+class CreatePaletteRequest(BaseModel):
+    """A new color palette."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(examples=["Brand"])
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    colors: Colors
+
+
+class TemplateUsesResponse(BaseModel):
+    """Who uses a template, by name."""
+
+    agents: list[str]
+    workflows: list[str]
+
+
 class UpdateTemplateRequest(BaseModel):
     """Partial update for an existing template. Only supplied fields are changed."""
 
@@ -80,7 +112,7 @@ class UpdateTemplateRequest(BaseModel):
     )
     category: Optional[str] = Field(
         default=None,
-        description="Updated template category.",
+        description="Updated template category. A document, an image, a logo and a palette stay what they are.",
         examples=["reports"],
     )
     description: Optional[str] = Field(
@@ -92,6 +124,7 @@ class UpdateTemplateRequest(BaseModel):
         description="Replacement tag list (full overwrite).",
         examples=[["finance", "quarterly"]],
     )
+    colors: Optional[Colors] = Field(default=None, description="All colors of a palette, instead of those it has.")
     is_default: Optional[bool] = Field(
         default=None,
         description="Set or unset this template as the category default.",

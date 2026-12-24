@@ -39,6 +39,15 @@ def _ilike_to_match(pattern: str, value: Any) -> bool:
     return re.fullmatch(regex, str(value), re.IGNORECASE | re.DOTALL) is not None
 
 
+def _contains(value: Any, part: Any) -> bool:
+    """``@>`` of Postgres for JSON."""
+    if isinstance(part, dict):
+        return isinstance(value, dict) and all(k in value and _contains(value[k], v) for k, v in part.items())
+    if isinstance(part, list):
+        return isinstance(value, list) and all(any(_contains(v, p) for v in value) for p in part)
+    return value == part
+
+
 class _Not:
     def __init__(self, query: "FakeQuery") -> None:
         self._q = query
@@ -246,6 +255,9 @@ class FakeQuery:
 
     def ilike(self, column: str, pattern: str) -> "FakeQuery":
         return self._add(lambda r: _ilike_to_match(pattern, _read(r, column)))
+
+    def contains(self, column: str, value: Any) -> "FakeQuery":
+        return self._add(lambda r: _contains(r.get(column), value))
 
     # -- modifiers ------------------------------------------------------------
     def order(self, column: str, desc: bool = False, **kwargs: Any) -> "FakeQuery":

@@ -5,6 +5,7 @@ from typing import Any
 
 from app.features.shared_files import names
 from app.features.templates.template_manager import download_templates_to_shared
+from app.models.template import is_document
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -15,6 +16,18 @@ _WORD_INSPECT_TOOL = "word_inspect_document"
 
 _PPTX_EDITABLE_EXTENSIONS = {"pptx"}
 _PPTX_INSPECT_TOOL = "powerpoint_inspect_presentation"
+
+
+def _artifact(row: dict[str, Any]) -> list[str]:
+    category, about = row["category"], row["category"]
+    if category != "palette" and row.get("width") and row.get("height"):
+        about = f"{category}, {row['width']} x {row['height']} pixels"
+    entry = f"- **{row['name']}** ({about})"
+    if category == "palette":
+        entry += f": {', '.join(f'{colour["name"]} {colour["hex"]}' for colour in row.get('colors') or [])}"
+    if row.get("description"):
+        entry += f" — {row['description']}"
+    return [entry, *([f"  File: {row['local_filename']}"] if row.get("local_filename") else [])]
 
 
 def _has_word_edit_tools(available_tool_names: set[str]) -> bool:
@@ -32,13 +45,15 @@ async def build_template_context(
     node_name: str,
     available_tool_names: set[str] | None = None,
 ) -> str:
-    """Download templates to the shared volume and build prompt instructions.
+    """Download templates and artifacts to the shared volume and build prompt instructions.
+
+    A palette is told by its colour codes, an image or a logo by its size. What follows is about documents.
 
     When the agent has **Word editing tools** (``word_inspect_document``,
     ``word_add_paragraph``, etc.) the instructions tell the LLM to edit the
     template document *in place* — inspect first, then modify, then download.
 
-    All templates also receive a MarkItDown-accessible URI so the agent can
+    All documents also receive a MarkItDown-accessible URI so the agent can
     call ``markitdown_convert_to_markdown`` at runtime to read their content.
     """
     from app.utils.config import get_markitdown_shared_dir
@@ -58,7 +73,8 @@ async def build_template_context(
     can_edit_word = _has_word_edit_tools(available_tool_names)
     can_edit_pptx = _has_pptx_edit_tools(available_tool_names)
 
-    lines = ["## Document Templates", ""]
+    lines = ["## Templates and artifacts", ""]
+    has_document = False
     has_word_editable = False
     has_pptx_editable = False
     has_content = False
@@ -72,6 +88,11 @@ async def build_template_context(
         description = tmpl.get("description", "")
         local_filename = tmpl.get("local_filename", "")
         markdown_content = tmpl.get("markdown_content", "")
+
+        if not is_document(category):
+            lines += _artifact(tmpl)
+            continue
+        has_document = True
 
         entry = f"- **{name}** ({category}, .{file_type})"
         if description:
@@ -169,7 +190,7 @@ async def build_template_context(
             "Replicate the template's layout, headings, sections, and formatting "
             "style when generating the document."
         )
-    elif not has_word_editable and not has_pptx_editable:
+    elif has_document and not has_word_editable and not has_pptx_editable:
         lines.append(
             "When generating documents, use these templates as the structural and "
             "stylistic foundation. Maintain the template's layout, formatting, and "

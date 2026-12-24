@@ -10,11 +10,14 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, TypeAdapter, ValidationError
 
 from app.features.agents.tool_catalogue import CatalogueEntry
+from app.features.templates.catalogue import LOGO, find_artifact
+from app.features.templates.catalogue import name_problem as artifact_problem
 from app.features.workflow.arrows import ONE_ARROW_TYPES, has_supervisor
 from app.features.workflow_planner.builder import SHOW_WHAT_WAS_MADE, last_after_media, outside_tools, skills_of, step_node
-from app.features.workflow_planner.checks import model_problems, tool_problems
+from app.features.workflow_planner.checks import artifact_problems, model_problems, tool_problems
 from app.features.workflow_planner.editor_fields import (
-    FIELDS, HIDDEN_BY_MODE, STEP_FIELDS, EditorField, Known, checked, field_of, read, saved_at, sample_text, tool_key, tool_name, tools_in,
+    FIELDS, HIDDEN_BY_MODE, STEP_FIELDS, EditorField, Known, artifacts_in, checked, field_of, makes_in, read, saved_at, sample_text, tool_key,
+    tool_name, tools_in,
 )
 from app.features.workflow_planner.media import maker_of, read_options
 from app.features.workflow_planner.plan import (
@@ -219,12 +222,13 @@ class _Work:
             if END not in ids and any(key_of(name) == END for name, _ in step.ways()):
                 problems.append(_only_by_hand("End"))
             if isinstance(step, Agent):
-                problems += tool_problems(Plan.model_construct(steps=[step]), self.tools)
+                alone = Plan.model_construct(steps=[step])
+                problems += [*tool_problems(alone, self.tools), *artifact_problems(alone, self.known.artifacts)]
                 problems += model_problems(step.name, step.makes, self.known.makers) if step.makes else []
             if problems:
                 self.problems += problems
                 continue
-            self.graph.nodes[node_id] = step_node(step, ids, self.tools, self.known.makers, shows_media=False)
+            self.graph.nodes[node_id] = step_node(step, ids, self.tools, self.known.makers, self.known.artifacts, shows_media=False)
             self.made.added[node_id] = step
             self._note(node_id, step.why)
             for name, condition in dict.fromkeys(step.ways()):
@@ -378,6 +382,10 @@ class _Work:
         for change in changes:
             node = self.graph.nodes.get(self._id(change.step) or "")
             mode = saved_at(node, ("config", "execution_mode")) if node else None
+            if change.field == "logo_placement" and node and not (
+                (makes_in(node, self.known) or {}).get("kind") == "image" and any(own["category"] == LOGO for own in artifacts_in(node, self.known))
+            ):
+                self.problems.append(f"'{change.step}': logo_placement does nothing without a logo in templates and a model that makes images.")
             if change.field in HIDDEN_BY_MODE.get(mode, ()):
                 self.problems.append(f"'{change.step}': {change.field} does nothing in the mode {mode}, and the editor does not show it. Leave it out.")
 
@@ -391,6 +399,10 @@ class _Work:
                 self.graph.names[node_id] = value
             case "tools":
                 return self._write_tools(node_id, value)
+            case "templates":
+                return self._write_templates(node_id, value)
+            case "logo_placement":
+                value = value.model_dump()
             case "tools_that_ask":
                 return self._write_guards(node_id, value)
             case "makes":
@@ -450,6 +462,19 @@ class _Work:
             if isinstance(config.get(settings), dict):
                 config[settings] = {key: value for key, value in config[settings].items() if key in left}
         self._switch_on(config, set(outside_tools(new, self.tools)))
+        return []
+
+    def _write_templates(self, node_id: str, names: list[str]) -> list[str]:
+        """Those that it has stay as they are, also when two here have the same name."""
+        node = self.graph.nodes[node_id]
+        has = artifacts_in(node, self.known)
+        found = [find_artifact(name, has) or find_artifact(name, self.known.artifacts) for name in names]
+        if problems := [
+            f"'{self.graph.names[node_id]}': {problem}" for name in names
+            if not find_artifact(name, has) and (problem := artifact_problem(name, self.known.artifacts))
+        ]:
+            return problems
+        node["config"]["template_ids"] = list(dict.fromkeys(str(artifact["id"]) for own in found for artifact in own))
         return []
 
     def _write_guards(self, node_id: str, names: list[str]) -> list[str]:

@@ -229,7 +229,7 @@ def test_what_small_models_often_write_is_understood():
 
 
 def test_its_schema_has_room_in_a_prompt():
-    assert len(json.dumps(Plan.model_json_schema())) < 8_500  # characters, about 2,100 tokens
+    assert len(json.dumps(Plan.model_json_schema())) < 9_400  # characters, about 2,300 tokens, which go along with each prompt
 
 
 # -- what is wrong with a plan ------------------------------------------------------------------

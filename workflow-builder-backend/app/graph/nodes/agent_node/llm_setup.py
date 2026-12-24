@@ -4,6 +4,7 @@ import functools
 from typing import Any
 
 from app.features.llm_vendor import openrouter_media
+from app.features.templates import for_media
 from app.features.tools.tool_manager import (
     get_tools_and_instructions_for_node,
     flatten_tools,
@@ -53,6 +54,7 @@ async def build_llm(
             name, api_key=key_for(api_base, llm_config.get("api_key")), api_base=api_base,
             config_id=str(llm_config.get("config_id") or ""),
             options=functools.partial(openrouter_media.video_options_to_send, name, chosen),
+            with_image=functools.partial(openrouter_media.with_first_frame, name, chosen, for_media.image_parts),
         ), pii_guard_config)
     if adapter.lists_media_models:
         name = vendor_and_name(llm_config)[1]
@@ -62,7 +64,7 @@ async def build_llm(
             logger.info("Agent LLM '%s' only draws: it is asked at the Images API of its vendor", name)
             return guarded(OpenRouterImageModel(
                 name, api_key=key_for(api_base, llm_config.get("api_key")), api_base=api_base,
-                options=functools.partial(openrouter_media.options_to_send, name, chosen),
+                options=functools.partial(openrouter_media.image_options, name, chosen, for_media.image_parts),
             ), pii_guard_config)
         if listed:
             openrouter_media.refuse_unknown(name, listed, chosen)
@@ -85,6 +87,19 @@ async def build_llm(
         )
         return guarded(llm, pii_guard_config)
     return init_chat_llm_from_db(llm_config, pii_guard_config=pii_guard_config, skip_type_check=True)
+
+
+async def with_images(messages: list[Any], llm_config: dict[str, Any]) -> list[Any]:
+    """These messages for a model that draws in its chat, with the images of the agent in the last one when it is known to take them."""
+    if not adapter_for({"vendor_name": llm_config.get("vendor_name")}).lists_media_models:
+        return messages
+    listed = (await openrouter_media.image_models()).get(vendor_and_name(llm_config)[1].lower())
+    parts = await for_media.image_parts(listed.takes if listed else None)
+    if not parts:
+        return messages
+    *before, last = messages
+    content = [{"type": "text", "text": last.content}] if isinstance(last.content, str) else last.content
+    return [*before, last.model_copy(update={"content": [*content, *parts]})]
 
 
 def _drawn_in_chat(options: dict[str, Any]) -> dict[str, Any] | None:

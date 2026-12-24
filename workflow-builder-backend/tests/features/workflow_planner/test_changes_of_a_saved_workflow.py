@@ -633,7 +633,7 @@ async def test_the_example_can_be_applied_and_the_prompt_stays_short(panel, save
          arrows(("n-start", "n-1"), ("n-1", "n-2"), ("n-2", "n-end"), ("n-3", "n-end")))
     made = await changes_of(panel, *EXAMPLE_OF_CHANGES)
     assert len(made["items"]) == 6 and made["claims"] == []
-    assert len(PROMPT_OF_CHANGES) <= 17_342
+    assert len(PROMPT_OF_CHANGES) <= 18_900  # each turn pays for it, and a model follows fewer rules of a longer one
 
 
 NODE_TYPES = {"approval": "human", "code": "transformer", "rule_decision": "router", "model_decision": "router"}
@@ -648,6 +648,10 @@ def _part(tabs: str, own: EditorField, kind: str) -> str:
     file = OWN_FILES.get(kind) if own.tab == "config" else None
     if own.key == "expires_after_minutes":
         file = "editor/ApprovalExpiryField"
+    if own.key == "logo_placement":
+        file = "artifacts/ArtifactPicker"
+    if own.key == "templates":  # the tab has the name of its one field
+        return tabs
     if own.key == "tools_that_ask":
         file, shown = "modals/SkillApprovalModal", tabs  # a window over the tab
     if file:
@@ -664,7 +668,7 @@ def test_the_labels_are_those_of_the_editor():
             if kind == OTHER:
                 continue  # it has the general tab of the others
             shown = _part(tabs, own, kind)
-            assert own.label in shown, (kind, own.tab, own.label)
+            assert (own.label if own.key != "logo_placement" else "Position of the logo") in shown, (kind, own.tab, own.label)
             if own.default is not None:
                 default = f"config.{own.path[-1]}"
                 assert re.search(rf"{default} (\|\||\?\?) '?{own.default}\b", tabs) or own.key == "execution_mode", own.key
@@ -697,7 +701,7 @@ def test_the_settings_that_the_planner_leaves_out_are_left_out_on_purpose():
         "agent": {"pdf_ocr_mode", "rag_enabled", "rag_store_id"}, "transformer": {"transform_type", "approved_code_hash"},
         "router": {"router_type"}, "human": {"approval_mode", "notification_channel"}, "trigger": {"trigger_service"}, "start": set(), "end": set(),
     }
-    own_way = {"makes": "llm_config", "tools": "skills", "tools_that_ask": "skill_approval_configs", "rules": "conditions"}
+    own_way = {"makes": "llm_config", "tools": "skills", "tools_that_ask": "skill_approval_configs", "templates": "template_ids", "rules": "conditions"}
     for node_type, settings in SETTINGS.items():
         kinds = [kind for kind, name in {"agent": "agent", **NODE_TYPES}.items() if name == node_type]
         can = {own_way.get(own.key) or (own.path[1] if own.path[:1] == ("config",) else "") for kind in kinds for own in FIELDS[kind]}

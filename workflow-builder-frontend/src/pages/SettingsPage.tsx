@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSettingsStore } from '../stores/settingsStore';
 import { useLLMStore } from '../stores/llmStore';
-import { useTemplateStore } from '../stores/templateStore';
 import { useUIStore } from '../stores/uiStore';
 import { useCanBuild } from '../hooks/useRole';
 import TopBar from '../components/layout/TopBar';
@@ -10,10 +9,10 @@ import Select from '../components/shared/Select';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import NeedsBuilderRole from '../components/shared/NeedsBuilderRole';
-import TemplateUploadModal from '../components/modals/TemplateUploadModal';
+import ArtifactsSection from '../components/artifacts/ArtifactsSection';
 import ThemeToggle from '../components/shared/ThemeToggle';
 import AccountSecurity from '../components/settings/AccountSecurity';
-import { Loader2, Save, Zap, Info, Upload, Trash2, Download, FileText, Star } from 'lucide-react';
+import { Loader2, Save, Zap, Info } from 'lucide-react';
 import * as llmApi from '../api/llm';
 import { isChatType } from '../types/llm';
 
@@ -99,25 +98,14 @@ export default function SettingsPage() {
     soul_cultural_values: '',
   });
 
-  const templates = useTemplateStore((s) => s.templates);
-  const templatesLoading = useTemplateStore((s) => s.loading);
-  const fetchTemplates = useTemplateStore((s) => s.fetchTemplates);
-  const uploadTemplate = useTemplateStore((s) => s.uploadTemplate);
-  const deleteTemplate = useTemplateStore((s) => s.deleteTemplate);
-
   const [savingLlm, setSavingLlm] = useState(false);
   const [savingSoul, setSavingSoul] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
 
-  const [templateFilter, setTemplateFilter] = useState<string>('all');
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-
   useEffect(() => {
     fetchSettings();
     fetchConfigs();
-    fetchTemplates();
-  }, [fetchSettings, fetchConfigs, fetchTemplates]);
+  }, [fetchSettings, fetchConfigs]);
 
   useEffect(() => {
     if (settings) {
@@ -256,47 +244,6 @@ export default function SettingsPage() {
     } finally {
       setTestingId(null);
     }
-  };
-
-  const handleUploadTemplate = async (
-    file: File,
-    name: string,
-    category: string,
-    description: string,
-    tags: string[],
-  ) => {
-    await uploadTemplate(file, name, category, description, tags);
-    addToast('Template uploaded successfully', 'success');
-  };
-
-  const handleDeleteTemplate = async (id: string) => {
-    setDeletingId(id);
-    try {
-      await deleteTemplate(id);
-      addToast('Template deleted', 'success');
-    } catch (err) {
-      addToast((err as Error).message, 'error');
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  const formatFileSize = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  };
-
-  const filteredTemplates = templateFilter === 'all'
-    ? templates
-    : templates.filter((t) => t.category === templateFilter);
-
-  const categoryColors: Record<string, string> = {
-    presentation: 'bg-info-soft text-info border-info/40',
-    newsletter: 'bg-accent-soft text-accent-ink border-accent/40',
-    spreadsheet: 'bg-success-soft text-success border-success/40',
-    report: 'bg-warning-soft text-warning border-warning/40',
-    other: 'bg-surface-sunken text-ink-subtle border-line',
   };
 
   const renderModelRow = (
@@ -511,137 +458,7 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* ── Section 3: Document Templates ── */}
-        <section className="bg-surface rounded-lg border border-line p-6">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-lg font-semibold text-ink">
-              Document Templates
-            </h2>
-            {canBuild && (
-              <Button size="sm" onClick={() => setUploadModalOpen(true)}>
-                <Upload size={14} />
-                Upload Template
-              </Button>
-            )}
-          </div>
-          <p className="text-sm text-ink-muted mb-6">
-            Upload and manage reusable document templates (presentations, newsletters,
-            spreadsheets, reports). Agents can reference these templates when generating
-            documents in workflows.
-          </p>
-
-          <TemplateUploadModal
-            open={uploadModalOpen}
-            onClose={() => setUploadModalOpen(false)}
-            onUpload={handleUploadTemplate}
-          />
-
-          <div className="flex flex-wrap gap-2 mb-4">
-            {['all', 'presentation', 'newsletter', 'spreadsheet', 'report', 'other'].map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setTemplateFilter(cat)}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-                  templateFilter === cat
-                    ? 'bg-accent-soft text-accent-ink'
-                    : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                }`}
-              >
-                {cat === 'all' ? 'All' : cat.charAt(0).toUpperCase() + cat.slice(1)}
-              </button>
-            ))}
-          </div>
-
-          {templatesLoading && templates.length === 0 ? (
-            <div className="flex items-center justify-center h-24">
-              <Loader2 className="animate-spin text-accent-ink" size={24} />
-            </div>
-          ) : filteredTemplates.length === 0 ? (
-            <p className="text-sm text-ink-subtle text-center py-8">
-              {templates.length === 0
-                ? `No templates uploaded yet.${canBuild ? ' Click "Upload Template" to get started.' : ''}`
-                : 'No templates match the selected category.'}
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {filteredTemplates.map((tmpl) => (
-                <div
-                  key={tmpl.id}
-                  className="flex items-center gap-3 p-3 rounded-lg border border-line hover:border-line transition-colors"
-                >
-                  <FileText size={20} className="text-ink-muted shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm text-ink font-medium truncate">
-                        {tmpl.name}
-                      </p>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-xs font-medium border ${
-                          categoryColors[tmpl.category] || categoryColors.other
-                        }`}
-                      >
-                        {tmpl.category}
-                      </span>
-                      <span className="text-xs text-ink-subtle uppercase">
-                        .{tmpl.file_type}
-                      </span>
-                      <span className="text-xs text-ink-subtle">
-                        {formatFileSize(tmpl.file_size)}
-                      </span>
-                      {tmpl.is_default && (
-                        <Star size={11} className="text-warning fill-warning" />
-                      )}
-                    </div>
-                    {tmpl.description && (
-                      <p className="text-xs text-ink-subtle truncate mt-0.5">
-                        {tmpl.description}
-                      </p>
-                    )}
-                    {tmpl.tags.length > 0 && (
-                      <div className="flex gap-1 mt-1">
-                        {tmpl.tags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="px-1.5 py-0.5 rounded text-xs bg-surface-sunken text-ink-muted"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {tmpl.signed_url && (
-                      <a
-                        href={tmpl.signed_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-1.5 rounded-md text-ink-muted hover:text-ink transition-colors"
-                        title="Download"
-                      >
-                        <Download size={14} />
-                      </a>
-                    )}
-                    {canBuild && (
-                      <button
-                        onClick={() => handleDeleteTemplate(tmpl.id)}
-                        disabled={deletingId === tmpl.id}
-                        className="p-1.5 rounded-md text-ink-muted hover:text-danger transition-colors disabled:opacity-50"
-                        title={`Delete ${tmpl.name}`}
-                      >
-                        {deletingId === tmpl.id ? (
-                          <Loader2 size={14} className="animate-spin" />
-                        ) : (
-                          <Trash2 size={14} />
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+        <ArtifactsSection />
       </div>
     </>
   );

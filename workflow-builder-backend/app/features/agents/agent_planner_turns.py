@@ -21,8 +21,8 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 SELECTION, RESULT, ERROR, STOPPED = "tool_selection", "result", "error", "stopped"
-_OF_A_SELECTION = ("message", "planner_analysis", "recommended_tools", "analysis")
-_OF_A_RESULT = ("analysis", "recommended_tools", "selected_tool_names")
+_OF_A_SELECTION = ("message", "planner_analysis", "recommended_tools", "recommended_artifacts", "analysis")
+_OF_A_RESULT = ("analysis", "recommended_tools", "recommended_artifacts", "selected_tool_names")
 NO_ANSWER = "error"  # the message_type of an end without a result. It is no part of what the planner reads
 
 

@@ -1,9 +1,9 @@
 import { create } from 'zustand';
-import type { DocumentTemplate, UpdateTemplateRequest } from '../types/template';
+import type { Artifact, PaletteRequest, UpdateArtifactRequest } from '../types/template';
 import * as templatesApi from '../api/templates';
 
 interface TemplateStore {
-  templates: DocumentTemplate[];
+  templates: Artifact[];
   loading: boolean;
   error: string | null;
 
@@ -14,8 +14,9 @@ interface TemplateStore {
     category: string,
     description?: string,
     tags?: string[],
-  ) => Promise<DocumentTemplate>;
-  updateTemplate: (id: string, req: UpdateTemplateRequest) => Promise<DocumentTemplate>;
+  ) => Promise<Artifact>;
+  createPalette: (req: PaletteRequest) => Promise<Artifact>;
+  updateTemplate: (id: string, req: UpdateArtifactRequest) => Promise<Artifact>;
   deleteTemplate: (id: string) => Promise<void>;
 }
 
@@ -36,6 +37,12 @@ export const useTemplateStore = create<TemplateStore>((set, get) => ({
 
   uploadTemplate: async (file, name, category, description, tags) => {
     const result = await templatesApi.uploadTemplate(file, name, category, description, tags);
+    set({ templates: [result, ...get().templates] });
+    return result;
+  },
+
+  createPalette: async (req) => {
+    const result = await templatesApi.createPalette(req);
     set({ templates: [result, ...get().templates] });
     return result;
   },

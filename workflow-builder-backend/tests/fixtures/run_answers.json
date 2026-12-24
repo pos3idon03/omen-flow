@@ -157,6 +157,7 @@
           ],
           "intent_summary": "Mails"
         },
+        "recommended_artifacts": [],
         "recommended_tools": [
           {
             "name": "Gmail",
@@ -187,6 +188,7 @@
         ],
         "intent_summary": "Mails"
       },
+      "recommended_artifacts": [],
       "recommended_tools": [
         {
           "name": "Gmail",
@@ -227,6 +229,7 @@
           "persona_traits": [],
           "success_metrics": []
         },
+        "recommended_artifacts": [],
         "recommended_tools": [
           {
             "name": "Gmail",

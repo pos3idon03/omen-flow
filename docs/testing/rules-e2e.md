@@ -60,6 +60,7 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | An error of the model is told, a busy model is asked again | `test_runs`: `an_error_of_the_model_is_told`, `a_busy_model_is_asked_again` |
 | A plan runs each step once, also through reload and reopening from Threads | `test_plans`: `a_plan_runs_each_step_once_also_when_the_page_is_left` |
 | A video of an agent is ordered and paid once, is played and downloaded where it was asked for, and is there after a reload, also when the worker was killed while it was made | `test_videos`: `a_video_is_made_in_the_chat`, `a_killed_worker_does_not_lose_a_video_or_pay_it_twice` |
+| A logo, colours and an image are uploaded once and chosen in an agent. The colours are in what its model is asked, names are not, and the app puts the logo on the finished image. Who deletes one sees which agents use it | `test_artifacts`: `artifacts_of_the_settings_are_in_the_picture_of_an_agent` |
 | An agent with a plan shows its steps while it works, and its report is there once, also after a reload | `test_live_status`: `the_chat_shows_the_plan_and_the_report_once`, `the_test_chat_of_the_builder_does_so_too` |
 | A plan that is stopped while it waits does not do the guarded step | `test_plans`: `a_plan_that_is_stopped_while_it_waits_pays_nothing` |
 | A schedule that is due runs once, one for later does not run | `test_schedules`: `a_schedule_that_is_due_runs_once_and_one_for_later_does_not` |

@@ -22,6 +22,7 @@ from app.features.agents.tool_catalogue import (
     with_app_names,
 )
 from app.features.settings.settings_manager import get_system_llm_config
+from app.features.templates.catalogue import Artifact, artifacts_here, find_artifact, list_for_the_model
 from app.features.tracing.tracing_projects import (
     get_agent_planner_project_name,
     project_scope,
@@ -34,6 +35,7 @@ from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
 
+_MAX_QUESTION = 500  # characters
 _TOOL_SELECTION_MESSAGE = (
     "Select which of the proposed MCP tools to include in the agent prompt "
     "(all, a subset, or none). Confirm to generate the final prompt."
@@ -121,6 +123,20 @@ def _default_analysis() -> dict[str, Any]:
     }
 
 
+def _artifacts_in(analysis: dict[str, Any], artifacts: list[Artifact]) -> list[dict[str, str]]:
+    """The recommended artifacts that are here, with the ids for the agent. What is unknown, or a name that several have, is left out."""
+    said = analysis.get("recommended_artifacts")
+    found: dict[str, dict[str, str]] = {}
+    for one in said if isinstance(said, list) else []:
+        name, reason = (one.get("name"), one.get("reason")) if isinstance(one, dict) else (one, "")
+        here = find_artifact(name, artifacts) if isinstance(name, str) else []
+        if len(here) != 1:
+            continue
+        own = {"id": str(here[0]["id"]), "name": here[0]["name"], "category": here[0]["category"], "reason": reason if isinstance(reason, str) else ""}
+        found.setdefault(own["id"], own)
+    return list(found.values())
+
+
 async def _run_synthesis_leg(
     *,
     llm: Any,
@@ -181,6 +197,8 @@ async def plan_agent(
                 analysis_for_llm = _filter_analysis_for_synthesis(
                     planner_analysis, names_set
                 )
+                for about_artifacts in ("recommended_artifacts", "artifact_question"):  # the agent gets them at run time
+                    analysis_for_llm.pop(about_artifacts, None)
 
                 yield {"type": "phase_start", "phase": "synthesis"}
                 markdown = await _run_synthesis_leg(
@@ -203,17 +221,20 @@ async def plan_agent(
                     "recommended_tools": analysis_for_llm.get(
                         "recommended_tools", []
                     ),
+                    "recommended_artifacts": _artifacts_in(planner_analysis, await artifacts_here()),
                     "selected_tool_names": sorted(names_set),
                 }
             else:
                 catalogue = await build_tool_catalogue()
                 catalogue_text = format_catalogue_for_prompt(catalogue)
 
+                artifacts = await artifacts_here()
+
                 # --- Phase A: Analysis ---
                 yield {"type": "phase_start", "phase": "analysis"}
 
                 analysis_system = ANALYSIS_SYSTEM_PROMPT.format(
-                    tools_catalogue=catalogue_text
+                    tools_catalogue=catalogue_text, artifacts=list_for_the_model(artifacts),
                 )
                 analysis_user = (
                     f"User intent:\n{intent}\n\n"
@@ -239,11 +260,14 @@ async def plan_agent(
                 }
                 yield {"type": "phase_done", "phase": "analysis"}
 
+                question = analysis.get("artifact_question")
+                question = question.strip()[:_MAX_QUESTION] if isinstance(question, str) else ""
                 yield {
                     "type": "awaiting_tool_selection",
-                    "message": _TOOL_SELECTION_MESSAGE,
+                    "message": "\n\n".join(filter(None, [_TOOL_SELECTION_MESSAGE, question])),
                     "planner_analysis": analysis,
                     "recommended_tools": analysis.get("recommended_tools", []),
+                    "recommended_artifacts": _artifacts_in(analysis, artifacts),
                     "analysis": _result_analysis_view(analysis),
                 }
 
