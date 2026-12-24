@@ -19,6 +19,7 @@ from app.dtos.node_dto import (
     TestNodeRequest,
 )
 from app.features.approvals.approval_settings import validate_approval_settings
+from app.features.templates.placement import validate_artifacts
 from app.features.rag.conversation_stores import check_connection
 from app.features.workflow import workflow_manager
 from app.features.workflow.llm_provider import validate_model_address
@@ -43,6 +44,7 @@ async def create_node(workflow_id: str, request: CreateNodeRequest):
     try:
         prompt_of(request.config)
         await validate_approval_settings(request.config)
+        await validate_artifacts(request.config)
         await check_connection(request.config)
         await validate_model_address(request.config)
         result = await workflow_manager.add_node(
@@ -102,6 +104,7 @@ async def update_node(workflow_id: str, node_id: str, request: UpdateNodeRequest
         config = updates.get("config") or {}
         prompt_of(config)
         await validate_approval_settings(config)
+        await validate_artifacts(config)
         await check_connection(config)
         await validate_model_address(config)
         node = await workflow_manager.update_node(node_id, updates)

@@ -89,6 +89,7 @@ class AgentNode(BaseNode):
     code_exec_config: Optional[CodeExecConfig] = None
     strategy: Optional[str] = None
     template_ids: list[str] = Field(default_factory=list)
+    logo_placement: Optional[dict[str, str]] = None  # see app/features/templates/placement.py
 
 
 class SupervisorNode(BaseNode):

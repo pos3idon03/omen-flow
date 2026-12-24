@@ -33,6 +33,7 @@ from app.features.agents import agent_planner_history, agent_planner_turns, plan
 from app.features.agents.agent_access_manager import ensure_may_use
 from app.features.agents.general_agent import GENERAL_AGENT_ID
 from app.features.approvals.approval_settings import validate_approval_settings
+from app.features.templates.placement import validate_artifacts
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context, require_builder_dep
@@ -183,6 +184,7 @@ async def create_agent(request: CreateAgentRequest):
     try:
         prompt_of(request.config)
         await validate_approval_settings(request.config)
+        await validate_artifacts(request.config)
         await check_connection(request.config)
         await validate_model_address(request.config)
         row = await agent_dal.create_agent(data)
@@ -224,6 +226,7 @@ async def update_agent(agent_id: str, request: UpdateAgentRequest):
         config = updates.get("config") or {}
         prompt_of(config)
         await validate_approval_settings(config)
+        await validate_artifacts(config)
         await check_connection(config)
         await validate_model_address(config)
         row = await agent_dal.update_agent(agent_id, updates)

@@ -49,7 +49,7 @@ def read_input(
     if settings.only_draws:
         mode = _input_mode(state, settings)
         own = of_this_agent(state.get("agent_instructions", {}), settings) or settings.task_description
-        return RunInput(count, instruction, [HumanMessage(what_to_draw(state, messages, own, mode, settings))], base_prompt)
+        return RunInput(count, instruction, [HumanMessage(what_to_draw(state, messages, own, mode, settings, templates))], base_prompt)
     # An image model would draw the other steps too.
     others = "" if settings.makes_media or input_mode == "prompt_only" else _other_steps(state, settings)
     messages = build_scoped_context(
