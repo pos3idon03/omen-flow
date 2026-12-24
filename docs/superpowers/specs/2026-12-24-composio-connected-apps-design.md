@@ -1,7 +1,6 @@
 # Connected apps through Composio
 
-Status: region changed to US on 2026-12-24; the checks of phase 0 were made in the EU region and
-are repeated in the US
+Status: phase 0 done except for a full sign-in and prices, waiting for approval to build phase 1
 Date: 2026-12-24
 
 ## Intent
@@ -46,26 +45,24 @@ service to host. The price is a dependency on an outside company, see
 
 ## The apps
 
-Read from the live API of the **EU region** on 2026-12-24. It offers clearly fewer one-click
-apps than the documentation, which seems to describe the US region (not checked there).
+Read from the live API of both regions on 2026-12-24. We start in the **US region**.
 
-| Group | One click in the EU | Needs our own OAuth app or a key | Not there |
+| Group | One click in the US | Needs our own OAuth app or a key | One click in the EU too |
 |---|---|---|---|
-| Google | Gmail, Drive, Docs, Sheets, Slides. **Calendar** and Tasks through the combined toolkit `googlesuper` | Meet | |
-| Microsoft | Outlook with its calendar, OneDrive, SharePoint, Teams, Excel, Word, PowerPoint | | |
-| Team chat | | **Slack** | |
-| CRM and support | HubSpot, Salesforce, Zoho | Dynamics 365, Pipedrive, Attio, Zendesk, Intercom | |
-| ERP and accounting | | **QuickBooks**, Xero, NetSuite, Zoho Books. **Odoo**: an API key | **SAP S/4HANA**, Business Central. Of SAP only SuccessFactors, for HR |
-| Commerce | | Shopify, Stripe | |
-| Work and files | Notion, Asana, Jira, Confluence | Airtable, ClickUp, Calendly, Dropbox | |
+| Google | Gmail, Calendar, Drive, Docs, Sheets, Slides, Meet, Tasks | | All but Meet. Calendar and Tasks only through the combined toolkit `googlesuper` |
+| Microsoft | Outlook with its calendar, OneDrive, SharePoint, Teams, Excel | | All |
+| Team chat | Slack | | **No** |
+| CRM and support | HubSpot, Salesforce, Zoho, Pipedrive, Dynamics 365, Attio, Zendesk, Intercom | | Only HubSpot, Salesforce, Zoho |
+| ERP and accounting | QuickBooks | **Odoo**: address and API key. **SAP S/4HANA Cloud Public Edition**: a technical user with password. Xero, NetSuite: our own OAuth app | **No.** Odoo works with a key, SAP S/4HANA is missing |
+| Commerce | Stripe | Shopify: our own OAuth app | No |
+| Work and files | Notion, Airtable, Asana, ClickUp, Calendly, Dropbox | | Only Notion, Asana |
 
-- **No ERP is one click in the EU.** An ERP that Composio lacks is added as an MCP server, as
-  today. For SAP that is the only way in this region.
-- **Slack** needs an app that the customer creates in their own Slack workspace, as they
-  already do for our Slack bots.
-- **We start in the US region** (owner, 2026-12-24). The documentation, which has not been checked
-  there yet, lists Slack, Calendar and QuickBooks as one click and has SAP S/4HANA Cloud Public
-  Edition with a user name and password. The table above then holds only for customers who choose the EU.
+- An ERP that Composio lacks, such as SAP Business One or a local one, is added as an MCP server, as today.
+- Microsoft Dynamics 365 Business Central exists in the US region, with our own OAuth app.
+- **SAP** signs in with one technical user that an SAP administrator sets up, so it is a company
+  account. Its 552 actions, like those of Business Central, have only the version `00000000_00`, so Composio can change them
+  under us. For such apps we keep a hash of the definition of each allowed action. When it
+  no longer fits, the action is not offered until an admin has confirmed it again.
 
 Work or school accounts can also be blocked by their own organisation: a Google
 Workspace or Microsoft 365 administrator may have to allow the app first. The message
@@ -198,13 +195,13 @@ how it signs in, what the admin must prepare, and the recommended actions.
 
 - **At most about 12 actions per app.** Outlook alone has 336 and Teams 394; an agent
   that sees them all chooses badly and costs more. An admin can change the selection.
-- Composio marks actions with hints such as `readOnlyHint`. All 1077 actions of the seven apps that
-  were checked have them. The hint fills in
+- Composio marks actions with hints such as `readOnlyHint`. All 1714 actions of the eight apps that
+  were checked in the US region have them. The hint fills in
   `reads_only`, and we check it by hand for the recommended actions. For any other action
   the admin confirms it. An action without a hint counts as changing something.
 - **The sign-in asks only for the access that the actions need.** By default Composio asks for
   much more: HubSpot for its accounting and security data, `googlesuper` for mail, Drive and Ads
-  together. Reducing it works with Composio's own apps, checked for Gmail, Calendar and Outlook.
+  together. Reducing it works with Composio's own apps, checked for Gmail, Calendar and Outlook in the EU region.
 - A script compares the files with the live API, and is run before a version is raised.
   Raising the version of a tool shows the admin which actions changed.
 
@@ -352,9 +349,9 @@ needs an account that is missing, the answer has a Connect button.
 | # | Phase | Done when |
 |---|---|---|
 | 0 | **Check with a real key**. Done: region, apps, hints, scopes, link page. Open: a full sign-in with test accounts, prices | The open questions below are answered |
-| 1 | **Gmail, Calendar, Outlook, HubSpot**, reading and approved writing, personal accounts. **Slack**, one click if the US region confirms it | Two people in one workflow each reach only their own mailbox |
+| 1 | **Gmail, Calendar, Outlook, HubSpot**, reading and approved writing, personal accounts. **Slack** | Two people in one workflow each reach only their own mailbox |
 | 2 | **Files**, with Drive, Docs, Sheets, OneDrive, SharePoint, Teams. **Company accounts** | An invoice from a mail is filed in Drive by a schedule |
-| 3 | **ERP**: Odoo, QuickBooks, SAP S/4HANA Cloud Public Edition, if the US region confirms them | An approved invoice is booked in each of them, and exactly once |
+| 3 | **ERP**: Odoo, QuickBooks, SAP S/4HANA Cloud Public Edition | An approved invoice is booked in each of them, and exactly once |
 | Later | By demand: Xero, NetSuite, Pipedrive, Zoho, Dynamics 365, Zendesk | |
 | 4 | **Start from events**: new mail, changed deal. Own design | A new mail starts a workflow without polling |
 
@@ -391,19 +388,17 @@ supply. Without them it is reported as not done.
 
 ## Open questions for phase 0
 
-- Do the apps, scopes, action hints and the verification hold in the US region?
-- Does a full sign-in with the verification work as documented? The endpoint exists in the EU
-  region; the rest needs a public address and test accounts.
+- Does a full sign-in with the verification work as documented? The endpoint exists in both
+  regions; the rest needs a public address and test accounts.
 - Can the API tell whether zero data retention is on, and whether the verification is set?
-- What does Intuit ask for before a QuickBooks app may be used by customers?
 - What does a run of each showcase workflow cost, with and without zero data retention?
 
 Answered: providers support revoking for Gmail, Drive, Outlook, HubSpot, Salesforce, Zoho, OneDrive,
-Teams and Notion, but **not for SharePoint**, where people remove the access themselves.
+Teams, Notion, Slack and QuickBooks, but **not for SharePoint, Dynamics 365 and Attio**, where people remove the access themselves.
 
 ## Sources
 
-- The live API at `backend-eu.composio.dev/api/v3.1`, 2026-12-24
+- The live API at `backend.composio.dev/api/v3.1` and `backend-eu.composio.dev/api/v3.1`, 2026-12-24
 - [Callback identity verification](https://docs.composio.dev/reference/api-reference/connected-accounts)
 - [Managed OAuth apps](https://docs.composio.dev/toolkits/managed-auth) and
   [managed or own app](https://docs.composio.dev/docs/authentication/custom-app-vs-managed-app)
