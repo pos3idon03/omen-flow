@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import datetime
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.dtos.attachment_dto import AttachmentPayload
@@ -243,6 +243,11 @@ class WorkflowPlannerRequest(BaseModel):
         examples=["Turn a list of open invoices into reminders, and let Finance approve the final notices"],
     )
     conversation_id: Optional[str] = Field(None, description="The conversation that it belongs to. Without it one is made")
+    workflow_id: Optional[uuid.UUID] = Field(
+        None,
+        description="The saved workflow that a new conversation is about: it then proposes changes, and none is made. "
+        "An existing conversation keeps its own: leave it out, or send the same",
+    )
     request_id: Optional[uuid.UUID] = Field(
         None,
         description="Made by the client for one press. A second request with it starts nothing and gets the first answer",
@@ -318,6 +323,30 @@ class _ConversationWithPlanner(BaseModel):
 
 class WorkflowPlannerConversationResponse(_ConversationWithPlanner):
     """Conversation with the workflow planner."""
+
+    workflow_id: Optional[uuid.UUID] = Field(None, description="The saved workflow that it is about. Null: about a new one")
+
+
+class WorkflowFingerprintResponse(BaseModel):
+    """How a workflow is saved now, to compare with the ``base`` of proposed changes."""
+
+    fingerprint: str = Field(..., description="Another one after every saved change. Moving a step on the canvas is none")
+
+
+class ChangedCopyRequest(BaseModel):
+    """Make a new workflow with the changes that a message proposes."""
+
+    name: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]] = Field(
+        None, description="Of the new workflow. Without it: the name of the original with (changed). A number is added when it is taken",
+    )
+
+
+class ChangedCopyResponse(BaseModel):
+    """The new workflow. The original is as it was."""
+
+    workflow_id: uuid.UUID
+    name: str
+    notes: list[str] = Field(..., description="What a person still has to set up in it")
 
 
 class PlannerConversationResponse(_ConversationWithPlanner):

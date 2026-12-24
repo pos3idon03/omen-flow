@@ -62,11 +62,11 @@ def open_selection(messages: list[dict[str, Any]], conversation_id: str) -> dict
 @asynccontextmanager
 async def asked(
     run_id: str, user_id: str, conversation_id: str | None, intent: str, chosen: list[str] | None,
-    *, dal: PlannerDal = agent_planner,
+    *, dal: PlannerDal = agent_planner, more: dict[str, Any] | None = None,
 ) -> AsyncIterator[str]:
     """Keep the request, or the ``chosen`` tools, and queue the run inside. Yields the id of the conversation.
 
-    Without one it is made. When the run is not queued, everything is as it was.
+    Without one it is made, with these ``more`` columns. When the run is not queued, everything is as it was.
     """
     messages: list[dict[str, Any]] = []
     if conversation_id:
@@ -82,7 +82,7 @@ async def asked(
 
     made = None
     if not conversation_id:
-        made = await dal.create_conversation({"title": intent.strip()[:60] or "New Planner Chat", "user_id": user_id})
+        made = await dal.create_conversation({"title": intent.strip()[:60] or "New Planner Chat", "user_id": user_id, **(more or {})})
         conversation_id = made["id"]
     row = None
     try:

@@ -25,8 +25,9 @@ async def list_conversations(
     offset: int = 0,
     *,
     dal: PlannerDal = agent_planner,
+    only: dict[str, str | None] | None = None,
 ) -> list[dict[str, Any]]:
-    return await dal.list_conversations(user_id, limit=limit, offset=offset)
+    return await dal.list_conversations(user_id, limit=limit, offset=offset, only=only)
 
 
 async def delete_conversation(conversation_id: str, user_id: str, *, dal: PlannerDal = agent_planner) -> bool:

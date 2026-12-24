@@ -164,6 +164,8 @@ TABLE = {
         GET /workflow-planner/conversations
         GET /workflow-planner/conversations/{conversation_id}
         DELETE /workflow-planner/conversations/{conversation_id}
+        GET /workflow-planner/fingerprint/{workflow_id}
+        POST /workflow-planner/conversations/{conversation_id}/messages/{message_id}/copy
         GET /tools/oauth/redirect-uris
         GET /tools/{tool_id}/instructions/mcp-tools
         GET /tools/{tool_id}/instructions/mcp-tools/{tool_name}/schema

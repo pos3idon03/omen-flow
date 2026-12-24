@@ -5,6 +5,12 @@ from typing import Any, Optional
 from app.dal.database import db_manager
 
 
+def _where(query: Any, only: dict[str, str | None]) -> Any:
+    for column, value in only.items():
+        query = query.is_(column, "null") if value is None else query.eq(column, value)
+    return query
+
+
 class PlannerDal:
     """The conversations of a planner and their messages. The tables of each planner have the same columns."""
 
@@ -26,16 +32,18 @@ class PlannerDal:
         )
         return result.data[0] if result.data else None
 
-    async def list_conversations(self, user_id: str, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
-        result = (
-            db_manager.table(self.conversations)
-            .select("*")
-            .eq("user_id", user_id)
-            .order("created_at", desc=True)
-            .range(offset, offset + limit - 1)
-            .execute()
-        )
+    async def list_conversations(
+        self, user_id: str, limit: int = 50, offset: int = 0, only: dict[str, str | None] | None = None,
+    ) -> list[dict[str, Any]]:
+        """The newest first, only those whose columns are those of ``only``."""
+        query = db_manager.table(self.conversations).select("*").eq("user_id", user_id)
+        result = _where(query, only or {}).order("created_at", desc=True).range(offset, offset + limit - 1).execute()
         return result.data
+
+    async def workflow_of(self, conversation_id: str) -> Optional[str]:
+        """The saved workflow that a conversation with the workflow planner is about. Only its table has the column."""
+        result = db_manager.table(self.conversations).select("workflow_id").eq("id", conversation_id).execute()
+        return result.data[0].get("workflow_id") if result.data else None
 
     async def delete_conversation(self, conversation_id: str, user_id: str) -> bool:
         result = (
@@ -72,9 +80,7 @@ class PlannerDal:
     ) -> Optional[dict[str, Any]]:
         """The changed message. None, with nothing changed, when its columns are not those of ``only`` any more."""
         query = db_manager.table(self.messages).update(data).eq("id", message_id).eq("conversation_id", conversation_id)
-        for column, value in only.items():
-            query = query.is_(column, "null") if value is None else query.eq(column, value)
-        result = query.execute()
+        result = _where(query, only).execute()
         return result.data[0] if result.data else None
 
     async def delete_message(self, message_id: str, conversation_id: str) -> None:

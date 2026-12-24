@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Sequence
 from difflib import get_close_matches
 from typing import Any
 
@@ -15,10 +15,12 @@ from app.features.code_steps import CodeStepError, check_code, run_code
 from app.features.exchange.import_service import check_bundle
 from app.features.tools.loaders import google_maps
 from app.features.tools.sandbox_tool import SandboxBusyError
-from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.workflow.workflow_compiler import check_workflow
-from app.features.workflow_planner.builder import build_bundle, find_tool, outside_tools
-from app.features.workflow_planner.plan import END, RESERVED, Agent, Approval, Code, ModelDecision, Plan, RuleDecision, Step, key_of
+from app.features.workflow_planner.builder import build_bundle, find_tool, last_speakers, outside_tools
+from app.features.workflow_planner.media import Maker, all_options, find_maker, maker_of, price_of, read_options
+from app.features.workflow_planner.plan import (
+    END, Agent, Approval, Code, Makes, ModelDecision, Plan, RuleDecision, Step, Ways, after, key_of, name_problem, way_problems, ways_of,
+)
 from app.graph.nodes.router_node import value_at
 from app.utils.errors import SandboxNotRunningError, WorkflowBuilderError
 
@@ -28,20 +30,23 @@ _MAX_FIELDS = 20  # of a result that a problem names
 # A step with one of these sends an address or a question to a service outside.
 _ASK_OUTSIDE = frozenset({"crawl4ai", google_maps.SOURCE, "yahoo_finance_toolkit"})
 
-Ways = dict[str, set[str]]  # the key of each step, and those of the steps after it
 
-
-async def find_problems(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
+async def find_problems(plan: Plan, tools: list[CatalogueEntry], makers: Sequence[Maker] = ()) -> list[str]:
     """Empty when the plan is a workflow that can be imported and run. Saves nothing, loads no tool, runs no code."""
     if problems := _names(plan):
         return problems  # nothing else can be said while it is not clear which steps there are
-    if problems := [*_tools(plan, tools), *_flow(plan), *_what_comes_before(plan), *_code(plan)]:
+    if problems := [*tool_problems(plan, tools), *step_problems(plan, makers)]:
         return problems
-    return await _as_workflow(plan, tools)
+    return await _as_workflow(plan, tools, makers)
 
 
-async def try_code(plan: Plan) -> list[str]:
-    """Run each code step on its sample, in the sandbox only.
+def step_problems(plan: Plan, makers: Sequence[Maker]) -> list[str]:
+    """What is wrong with the way through these steps, and with those that calculate or make images and videos."""
+    return [*_media(plan, makers), *_flow(plan), *_what_comes_before(plan), *code_problems(plan)]
+
+
+async def try_code(plan: Plan, only: set[str] | None = None) -> list[str]:
+    """Run each code step on its sample, in the sandbox only. ``only`` those with these names, when it is given.
 
     ``SandboxNotRunningError`` when that is off, ``SandboxBusyError`` when there is no room, and ``TimeoutError`` after
     ``MAX_SECONDS``: none says anything of the code. What was found before that counts.
@@ -50,6 +55,8 @@ async def try_code(plan: Plan) -> list[str]:
     try:
         async with asyncio.timeout(MAX_SECONDS):
             for step in _of(plan, Code):
+                if only is not None and step.name not in only:
+                    continue
                 result = await run_code(step.code, step.sample_input)
                 if result.busy:
                     raise SandboxBusyError()
@@ -77,8 +84,10 @@ def _fields_that_are_missing(plan: Plan, step: Code, output: Any) -> list[str]:
     ]
 
 
-def notes_for_user(plan: Plan, tools: list[CatalogueEntry], *, has_decision_model: bool) -> list[str]:
-    """What a person still has to do after the import."""
+def notes_for_user(
+    plan: Plan, tools: list[CatalogueEntry], *, has_decision_model: bool, quiet: Collection[tuple[str, str]] = (),
+) -> list[str]:
+    """What a person still has to do after the import. ``quiet`` are steps, each with a tool that does not ask there."""
     notes = []
     for step in plan.steps:
         match step:
@@ -90,6 +99,8 @@ def notes_for_user(plan: Plan, tools: list[CatalogueEntry], *, has_decision_mode
                 if step.needs_knowledge:
                     notes.append(f"Choose a knowledge store in the Knowledge tab of '{step.name}'. Without one it has no documents to answer from.")
                 for name in outside_tools(step, tools):
+                    if (step.name, name) in quiet and not step.only_reads:
+                        continue
                     notes.append(
                         f"Check the tool '{name}' in '{step.name}': it may act on real accounts. "
                         "The plan says that it only reads there, but nothing makes sure of that."
@@ -110,8 +121,8 @@ def _ways_out(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
         key_of(step.name) for step in _of(plan, Agent)
         if step.needs_knowledge or any(tool["category"] == "file_management" for tool in found[key_of(step.name)])
     }
-    ways = _ways(plan)
-    in_reach = holds_data.union(*(_after(key, ways) for key in holds_data))
+    ways = ways_of(plan)
+    in_reach = holds_data.union(*(after(key, ways) for key in holds_data))
     return [
         f"'{step.name}' has knowledge or files in reach and uses the tool '{tool['name']}': an address or a question can carry data "
         "out. Check that nothing confidential can get there."
@@ -121,37 +132,35 @@ def _ways_out(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
 
 
 def claims(plan: Plan, tools: list[CatalogueEntry]) -> list[dict[str, Any]]:
-    """The steps of which only the plan says that their tools change and send nothing. A person has to confirm each."""
+    """What a person has to confirm: that tools change and send nothing, as only the plan says, and what is paid without asking."""
+    free = without_approval(plan)
     return [
         {"step": step.name, "tools": outside}
         for step in _of(plan, Agent) if step.only_reads and (outside := outside_tools(step, tools))
+    ] + [
+        {"step": step.name, "tools": [], "text": paid_without_approval(step)}
+        for step in _of(plan, Agent) if step.makes and key_of(step.name) in free
     ]
+
+
+def paid_without_approval(step: Agent) -> str:
+    """Also a schedule or a message in Telegram may start the workflow."""
+    return f"'{step.name}' makes {_a(step.makes.kind)}, which is paid, without an approval before it."
 
 
 def _names(plan: Plan) -> list[str]:
     times = Counter(key_of(step.name) for step in plan.steps)
     problems = []
     for step in plan.steps:
-        if key_of(step.name) in RESERVED:
-            problems.append(f"'{step.name}' is a reserved name. Give the step another one.")
-        elif times.pop(key_of(step.name), 1) > 1:
+        if problem := name_problem(step.name):
+            problems.append(problem)
+        if times.pop(key_of(step.name), 1) > 1:
             problems.append(f"Several steps have the name '{step.name}'. Give each its own.")
-        if set(step.name) & {"|", ":"}:  # LangGraph keeps them for itself, and its error names no step
-            problems.append(f"'{step.name}': a name cannot have | or : in it. Give the step another one.")
     known = {key_of(step.name) for step in plan.steps} | {END}
-    for step in plan.steps:
-        named = dict.fromkeys(name for name, _ in step.ways())
-        if isinstance(step, ModelDecision) and key_of(step.when_unsure) not in map(key_of, step.choices):
-            problems.append(f"'{step.name}': when_unsure is '{step.when_unsure}', which is not one of its choices.")
-        for name in named:
-            if key_of(name) not in known:
-                problems.append(f"'{step.name}' leads to '{name}', but there is no step with this name.")
-            elif key_of(name) == key_of(step.name):
-                problems.append(f"'{step.name}' leads to itself. Choose another next step.")
-    return problems
+    return problems + [problem for step in plan.steps for problem in way_problems(step, known)]
 
 
-def _tools(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
+def tool_problems(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
     problems = []
     for step in _of(plan, Agent):
         for said in step.tools:
@@ -165,33 +174,156 @@ def _tools(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
     return problems
 
 
+def _media(plan: Plan, makers: Sequence[Maker]) -> list[str]:
+    by_key, problems = {key_of(step.name): step for step in plan.steps}, []
+    for step in _of(plan, Agent):
+        if not (makes := step.makes):
+            continue
+        problems += model_problems(step.name, makes, makers)
+        for has, what in ((step.tools, "use tools"), (step.output == "json", "answer with json"), (step.needs_knowledge, "read documents")):
+            if has:
+                problems.append(f"'{step.name}' makes {_a(makes.kind)}, so it cannot {what}. Let an agent of its own do that, and write the brief.")
+        if isinstance(then := by_key.get(key_of(step.next)), (Code, RuleDecision, ModelDecision)):
+            problems.append(
+                f"'{step.name}' gives only {_a(makes.kind)}, which '{then.name}' after it cannot read. "
+                "Calculate and decide before it, and lead it to an approval, an agent or End."
+            )
+    ways, last = ways_of(plan), last_speakers(plan)
+    for step in _of(plan, Agent):
+        if step.makes:
+            behind = after(key_of(step.name), ways)
+            problems += [
+                _not_shown(step, end) for end in last if end is not step and key_of(end.name) in behind and _shows_no_links(end)
+                and not (isinstance(end, Code) and key_of(step.next) == key_of(end.name))  # said above
+            ]
+    free = without_approval(plan) | _after_a_rejection(plan)
+    return problems + [
+        f"'{step.name}' makes a video, which costs most, and a way leads to it without an approval, or without a new one after a rejection. "
+        "Put an approval of the brief right before it, on every way."
+        for step in _of(plan, Agent) if step.makes and step.makes.kind == "video" and key_of(step.name) in free
+    ]
+
+
+def _shows_no_links(step: Agent | Code) -> bool:
+    return isinstance(step, Code) or bool(step.makes) or step.output == "json"
+
+
+def _not_shown(made: Agent, end: Agent | Code) -> str:
+    what = "a result" if isinstance(end, Code) else f"only {_a(end.makes.kind)} of its own" if end.makes else "json"
+    return (
+        f"'{end.name}' can give the last answer of a run, and that is {what}. So nobody sees {_a(made.makes.kind)} of '{made.name}'. "
+        f"Lead '{end.name}' to an agent that answers with markdown, ends the run and shows all that was made."
+    )
+
+
+def reached(plan: Plan, refused: Collection[str] = ()) -> set[str]:
+    """The keys of the steps that a run can reach when nobody approves in the approvals with these keys."""
+    ways, first = _when_refused(plan, refused), key_of(plan.steps[0].name)
+    return {first} | after(first, ways)
+
+
+def without_approval(plan: Plan) -> set[str]:
+    """The keys of the steps that a run can reach although nobody has approved anything: whoever rejects has not."""
+    return reached(plan, _keys_of_approvals(plan))
+
+
+def _when_refused(plan: Plan, refused: Collection[str]) -> Ways:
+    return ways_of(plan) | {key_of(step.name): {key_of(step.rejected)} for step in _of(plan, Approval) if key_of(step.name) in refused}
+
+
+def _keys_of_approvals(plan: Plan) -> set[str]:
+    return {key_of(step.name) for step in _of(plan, Approval)}
+
+
+def _after_a_rejection(plan: Plan) -> set[str]:
+    """What a run can reach from each rejection before somebody approves again."""
+    ways, here = _when_refused(plan, _keys_of_approvals(plan)), reached(plan)
+    rejected = {key_of(step.rejected) for step in _of(plan, Approval) if key_of(step.name) in here}
+    return rejected.union(*(after(key, ways) for key in rejected))
+
+
+def model_problems(name: str, makes: Makes, makers: Sequence[Maker]) -> list[str]:
+    """What is wrong with the model and the options of the step with this name."""
+    said, kind, found = makes.model, makes.kind, find_maker(makes.model, makers)
+    fitting = [maker for maker in found if maker.kind == kind]
+    if len(fitting) > 1:
+        return [f"'{name}': several models here have the name '{said}'. Write one of: {', '.join(m.whole_name for m in fitting)}."]
+    if fitting:
+        return [f"'{name}': {problem}" for problem in read_options(fitting[0], makes.options)[1]]
+    wrong = f"makes no {kind}" if found else "is missing here"
+    here = ", ".join(maker.whole_name for maker in makers if maker.kind == kind)
+    repair = f"Use one of: {here}." if here else (
+        f"There is no model for {_a(kind)} here. Leave the step out, say that one can be added in LLM Hub, and propose what is possible."
+    )
+    return [f"'{name}': the model '{said}' {wrong}. {repair}"]
+
+
+def _a(kind: str) -> str:
+    return "an image" if kind == "image" else "a video"
+
+
+async def models_of(plan: Plan, makers: Sequence[Maker]) -> list[dict[str, Any]]:
+    """The models that make images and videos in this plan, with all options and the price, null when nobody knows it."""
+    made = []
+    for step in _of(plan, Agent):
+        if step.makes:
+            maker = maker_of(step.makes, makers)
+            options = all_options(maker, read_options(maker, step.makes.options)[0])
+            made.append({
+                "step": step.name, "kind": maker.kind, "model": maker.name, "options": options, "price": await price_of(maker, options),
+            })
+    return made
+
+
+def notes_on_costs(models: list[dict[str, Any]]) -> list[str]:
+    return [
+        f"Each run of '{made['step']}' is paid: " + (
+            f"{made['price'][0].lower()}{made['price'][1:]} with the model {made['model']}." if made["price"] else
+            f"what {_a(made['kind'])} of the model {made['model']} costs is not known here. Look at its provider before you use it often."
+        ) for made in models
+    ]
+
+
 def _flow(plan: Plan) -> list[str]:
-    ways, problems = _ways(plan), []
-    entry = plan.steps[0]
-    reached = {key_of(entry.name)} | _after(key_of(entry.name), ways)
+    ways, problems = ways_of(plan), []
+    here = reached(plan)
     for step in plan.steps:
-        if key_of(step.name) not in reached:
+        if key_of(step.name) not in here:
             problems.append(f"No way leads to '{step.name}'. Lead a step to it, or leave it out.")
-        elif END not in _after(key_of(step.name), ways):
+        elif END not in after(key_of(step.name), ways):
             problems.append(f"No way leads from '{step.name}' to End.")
 
-    alone = {**ways, **{key_of(step.name): set() for step in _of(plan, Approval)}}
-    if round_and_round := [step for step in plan.steps if key_of(step.name) in _after(key_of(step.name), alone)]:
-        problems.append(f"{_names_of(round_and_round)} can go round without a person. Put an approval into the loop, or take the way back out.")
+    problems += [loop_problem(plan, loop) for loop in loops(plan)]
 
     by_key = {key_of(step.name): step for step in plan.steps}
     for step in _of(plan, Approval):
         key, then = key_of(step.name), key_of(step.rejected)
-        if key not in _after(then, ways):
+        if key not in after(then, ways):
             continue
         decision = by_key[then]
         unsure = key_of(decision.when_unsure) if isinstance(decision, ModelDecision) else then
-        if key == unsure or key in _after(unsure, ways):
+        if key == unsure or key in after(unsure, ways):
             problems.append(
                 f"After a rejection '{step.name}' comes round again without a reason. Let rejected lead to a model_decision that asks "
                 "whether the comment says what to change, and whose when_unsure takes a way that ends the run."
             )
     return problems
+
+
+def loops(plan: Plan) -> list[set[str]]:
+    """The keys of the steps that can go round without a person, those of each loop together."""
+    alone = {**ways_of(plan), **{key: set() for key in _keys_of_approvals(plan)}}
+    behind = {key_of(step.name): after(key_of(step.name), alone) for step in plan.steps}
+    found: list[set[str]] = []
+    for key, then in behind.items():
+        if key in then and not any(key in loop for loop in found):
+            found.append({other for other in then if key in behind.get(other, ())})
+    return found
+
+
+def loop_problem(plan: Plan, loop: set[str]) -> str:
+    names = _names_of(step for step in plan.steps if key_of(step.name) in loop)
+    return f"{names} can go round without a person. Put an approval into the loop, or take the way back out."
 
 
 def _what_comes_before(plan: Plan) -> list[str]:
@@ -222,7 +354,7 @@ def _what_comes_before(plan: Plan) -> list[str]:
                 elif isinstance(giver, Approval):
                     if key_of(giver.rejected) == key:  # where approved leads is checked below
                         speakers.append(f"'{giver.name}'")
-                elif not (isinstance(giver, Code) or giver.output == "json"):
+                elif not (isinstance(giver, Code) or giver.output in ("json", None) or giver.makes):  # ``_media`` tells of the last
                     speakers.append(f"'{giver.name}'")
         for speaker in dict.fromkeys(speakers):
             problems.append(
@@ -242,7 +374,7 @@ def _what_comes_before(plan: Plan) -> list[str]:
     return problems
 
 
-def _code(plan: Plan) -> list[str]:
+def code_problems(plan: Plan) -> list[str]:
     problems = []
     for step in _of(plan, Code):
         try:
@@ -252,30 +384,15 @@ def _code(plan: Plan) -> list[str]:
     return problems
 
 
-async def _as_workflow(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
+async def _as_workflow(plan: Plan, tools: list[CatalogueEntry], makers: Sequence[Maker]) -> list[str]:
     """What the import and the engine themselves refuse."""
-    bundle = build_bundle(plan, tools)
+    bundle = build_bundle(plan, tools, makers)
     try:
         await check_bundle(bundle)
         await check_workflow(bundle["workflows"][0])
     except (WorkflowBuilderError, ValueError) as exc:  # LangGraph refuses a graph with a ValueError
         return [str(exc)]
     return []
-
-
-def _ways(plan: Plan) -> Ways:
-    return {key_of(step.name): {key_of(name) for name, _ in step.ways()} for step in plan.steps}
-
-
-def _after(key: str, ways: Ways) -> set[str]:
-    """All steps that can come after this one. It is one of them itself when a way leads back."""
-    found: set[str] = set()
-    todo = [key]
-    while todo:
-        new = ways.get(todo.pop(), set()) - found
-        found |= new
-        todo += new
-    return found
 
 
 def _of[Kind: BaseModel](plan: Plan, kind: type[Kind]) -> list[Kind]:

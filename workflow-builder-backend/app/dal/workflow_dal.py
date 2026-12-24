@@ -26,6 +26,10 @@ async def get_workflow(workflow_id: str) -> Optional[dict[str, Any]]:
     return result.data[0] if result.data else None
 
 
+async def is_name_taken(name: str) -> bool:
+    return bool(db_manager.table(TABLE).select("id").eq("name", name).limit(1).execute().data)
+
+
 async def list_workflows(
     limit: int = 50,
     offset: int = 0,
