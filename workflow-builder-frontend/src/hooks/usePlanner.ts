@@ -256,3 +256,8 @@ export function usePlanner<Request, Talk extends PlannerTalk, Line extends Plann
 export type PlannerState<Line extends PlannerLine = PlannerLine> = Omit<
   ReturnType<typeof usePlanner<unknown, PlannerTalk, Line, PlannerEvent>>, 'ask' | 'say'
 >;
+
+type Needed = 'messages' | 'input' | 'setInput' | 'running' | 'problem' | 'stopRun';
+/** The rest is about a stored conversation and its run. A chat without them leaves it out. */
+export type PlannerChatState<Line extends PlannerLine = PlannerLine> =
+  Pick<PlannerState<Line>, Needed> & Partial<Omit<PlannerState<Line>, Needed>>;

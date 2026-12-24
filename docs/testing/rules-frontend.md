@@ -189,6 +189,11 @@ Run the tests of an app with `npm test` in its folder.
 | A chosen artifact that was deleted is told, and the next change drops it. Without a list nothing is dropped | - | `artifacts` |
 | The Agent Planner shows the saved artifacts that it recommends, and each can be left out. Of several logos one is ticked, also with "Select all". "Use this prompt" adds the others to those of the agent, each once. The logo of the agent stays, and that is said. Without recommendations nothing changes | - | `plannerArtifacts` |
 | A planned step names its artifacts, and a change of them leads to the tab "Templates / Artifacts" | - | `WorkflowPlannerPage`, `changeWithAI` |
+| "Fill with AI" at the SOUL description opens the Soul Agent, for Builders. The conversation stays while the page is open and is stored nowhere. A message without an answer is in the box again | - | `soulAgent` |
+| Of what the Soul Agent proposes, only the ticked sections are saved, after "Approve and save". What else is typed or chosen in the settings stays. A section that was changed in the form since is marked. Only the newest proposal can be approved, and it keeps the sections that still wait; the agent gets those that are ticked. The replaced text stays under "Text before" | - | `soulAgent` |
+| Settings that could not be loaded are not shown as empty fields and cannot be saved | - | `soulAgent` |
+| Of the settings only what was changed here is sent, also an emptied section and a model that is "Not configured". What is typed during a save stays, and what another Builder has saved is shown where nothing was typed | - | `soulAgent` |
+| The answers of the planners and of the Soul Agent show the real address of each link and mark characters that cannot be seen | - | `soulAgent` |
 | A message or conversation that cannot be exported says why | `MessageExport` (messages) | `MessageExport`, `ConversationExport` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
 | A file that is not there for this person, or not their upload, is told in a sentence; nothing is opened or goes on waiting | `components/shared/__tests__/MessageAttachments`, `components/shared/__tests__/MarkdownContent`, `refusals` | `refusals` |
