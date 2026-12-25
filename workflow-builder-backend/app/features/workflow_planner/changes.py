@@ -9,15 +9,15 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError
 
-from app.features.agents.tool_catalogue import CatalogueEntry
+from app.features.agents.tool_catalogue import CatalogueEntry, free_when_off
 from app.features.templates.catalogue import LOGO, find_artifact
 from app.features.templates.catalogue import name_problem as artifact_problem
 from app.features.workflow.arrows import ONE_ARROW_TYPES, has_supervisor
 from app.features.workflow_planner.builder import SHOW_WHAT_WAS_MADE, last_after_media, outside_tools, skills_of, step_node
 from app.features.workflow_planner.checks import artifact_problems, model_problems, tool_problems
 from app.features.workflow_planner.editor_fields import (
-    FIELDS, HIDDEN_BY_MODE, STEP_FIELDS, EditorField, Known, artifacts_in, checked, field_of, makes_in, read, saved_at, sample_text, tool_key,
-    tool_name, tools_in,
+    FIELDS, HIDDEN_BY_MODE, IN_THE_CHAT, STEP_FIELDS, EditorField, Known, app_channels, artifacts_in, checked, field_of, makes_in,
+    read, saved_at, sample_text, tool_key, tool_name, tools_in,
 )
 from app.features.workflow_planner.media import maker_of, read_options
 from app.features.workflow_planner.plan import (
@@ -487,12 +487,17 @@ class _Work:
             return [f"'{self.graph.names[node_id]}' has no tool '{missing[0]}', so it cannot ask before it uses it. It has: {', '.join(tools_in(node, known)) or 'none'}."]
         # Where only one of two asks, the step reads as one that does not. So nobody meant to switch that one off.
         asked = {name.casefold() for name in read(node, field_of("agent", "tools_that_ask"), known)}
+        in_the_chat = {name.casefold(): known.apps[name] for name, channel in app_channels(node, known).items() if channel == IN_THE_CHAT}
+        if always := [app["name"] for name, app in in_the_chat.items() if name in asked - wanted and not free_when_off(app)]:
+            return [
+                f"'{self.graph.names[node_id]}': '{always[0]}' always asks a person before it changes something, and nobody can turn that off. "
+                "Keep it in tools_that_ask, and say so."
+            ]
         off = set().union(*(keys[name] for name in asked - wanted))
-        config["skill_approval_configs"] = {
-            key: {**own, "enabled": False} if key in off and isinstance(own, dict) else own
-            for key, own in (config.get("skill_approval_configs") or {}).items()
-        }
-        self._switch_on(config, set().union(*(keys[name] for name in wanted)))
+        guards = config.get("skill_approval_configs") or {}
+        config["skill_approval_configs"] = {**guards, **{key: {**(guards.get(key) or {}), "enabled": False} for key in sorted(off)}}
+        # An app that asks in the chat goes on doing so: who else is asked, a person chooses.
+        self._switch_on(config, set().union(*(keys[name] for name in wanted - in_the_chat.keys())))
         return []
 
     def _switch_on(self, config: dict[str, Any], keys: set[str]) -> None:

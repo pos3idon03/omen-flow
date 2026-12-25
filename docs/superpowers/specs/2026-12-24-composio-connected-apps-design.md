@@ -418,6 +418,9 @@ checked apps stay in the code.
   Two actions of an app never have the same name for agents.
 - Lists that people read take `listed`, the same actions without their definitions. Agents use `actions` only.
 - **The rights are changed last**, after the database: when only they fail, the admin reads that the actions are saved.
+- **The planners know every app**, checked or added, from the next planning on: which of its chosen actions run freely and which
+  ask first, by their labels, and not its description. `listed` is read once for each planning, and only when there is an
+  added app. The steps of a deep agent's plan are offered none.
 - The app does not know which action says whose account it is, so an added app shows no name of the account.
 
 ## Tests

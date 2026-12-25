@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.dal import llm_dal, rag_dal, tool_dal
+from app.features.agents.tool_catalogue import CONNECTED_APPS, CatalogueEntry
 from app.features.templates.catalogue import artifacts_here
 from app.features.workflow.arrows import APPROVED, REJECTED, has_supervisor
 from app.features.workflow.workflow_manager import get_manifest
@@ -71,7 +73,9 @@ class Graph:
         }, default=str))
 
 
-async def known_here(makers: Sequence[Maker]) -> Known:
+async def known_here(makers: Sequence[Maker], tools: Sequence[CatalogueEntry] = ()) -> Known:
+    """``tools`` is the catalogue, for what the connected apps in it may do."""
+    times = Counter(tool["name"] for tool in tools)
     return Known(
         steps={},
         tools={str(row["id"]): row["name"] for row in await tool_dal.list_tools()},
@@ -79,6 +83,7 @@ async def known_here(makers: Sequence[Maker]) -> Known:
         models={str(row["id"]): f"{row['vendor_name']}/{row['name']}" for row in await llm_dal.list_llm_configs()},
         makers=makers,
         artifacts=await artifacts_here(),
+        apps={tool["name"]: tool for tool in tools if tool["category"] == CONNECTED_APPS and times[tool["name"]] == 1},
     )
 
 
