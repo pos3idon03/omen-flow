@@ -25,6 +25,7 @@ class CatalogueEntry(TypedDict):
     source_tool: str
     category: str
     actions: NotRequired[dict[Kind, list[str]]]  # the labels of a connected app's actions. Not there when nobody knows them
+    can_run_freely: NotRequired[bool]  # whether a builder can let a change of this app run without an approval, also one not chosen here
 
 
 CONNECTED_APPS = "connected_apps"  # the category
@@ -32,10 +33,11 @@ _MAX_LABEL = 60  # characters. An app that an admin has added brings its own lab
 _HOW_TO_USE_APPS = """\
 - Use a connected app only for the actions that are listed with it. When what is asked for is not among them, say so \
 honestly and promise it nowhere.
-- What reads runs freely. What asks first waits for the yes of a person each time, by itself.
+- What reads runs freely. What asks first waits for the yes of a person each time, by itself. In a schedule nobody is in the \
+chat: there it is refused, unless the Approvals Page or Slack is chosen for the app in its Guard Config.
 - It works with the account of whoever the run acts for. So each person connects their own first, in the chat app under \
-Settings > Connected accounts. A schedule uses the account of the workflow's creator. A shared bot has no account, so it \
-cannot use the app."""
+Settings > Connected accounts. A schedule uses the account of whoever last saved the schedule. A shared bot has no \
+account, so it cannot use the app."""
 _FOR_AN_AGENT = """\
 - Name what an app cannot do here in failure_points and negative_constraints. The prompt of the agent speaks only of the \
 listed actions, and lets the agent say honestly when it is asked for another one."""
@@ -124,16 +126,12 @@ def entry_of(row: dict[str, Any], saved: dict[str, Any] | None = None) -> Catalo
         "source_tool": row.get("source_tool", ""),
         "category": CONNECTED_APPS if is_app else _categorize_tool(row.get("source_tool", "")),
     }
-    if is_app and (actions := _chosen_actions(row, saved)):
-        entry["actions"] = actions
+    if is_app:
+        app = app_of(str(row["id"])) or added.shown(row, saved)
+        entry["can_run_freely"] = any(action.kind == WRITES for action in app.actions)
+        if chosen := [action for action in app.actions if action.slug in row["composio_actions"]]:  # none, when they could not be read
+            entry["actions"] = {kind: [a.label for a in chosen if a.kind == kind] for kind in (READS, WRITES, ALWAYS)}
     return entry
-
-
-def _chosen_actions(row: dict[str, Any], saved: dict[str, Any] | None) -> dict[Kind, list[str]]:
-    """The labels by kind. Empty when there is none, as when they could not be read."""
-    app = app_of(str(row["id"])) or added.shown(row, saved)
-    chosen = [action for action in app.actions if action.slug in row["composio_actions"]]
-    return {kind: [a.label for a in chosen if a.kind == kind] for kind in (READS, WRITES, ALWAYS)} if chosen else {}
 
 
 async def build_tool_catalogue() -> list[CatalogueEntry]:
@@ -155,13 +153,12 @@ def asks_first(entry: CatalogueEntry) -> bool:
 
 
 def free_when_off(app: CatalogueEntry) -> bool:
-    """Whether some of its changes run without an approval when a builder turns that off. The others ask in the chat then."""
+    """Whether some of its changes run without an approval when a builder turns that off. The others ask in the chat then.
+
+    Not when its actions cannot be read: only those of an added app cannot, and they always ask.
+    """
     actions = app.get("actions")
-    return not actions or bool(actions[WRITES])
-
-
-def heading_of(category: str) -> str:
-    return "Connected apps" if category == CONNECTED_APPS else category.replace("_", " ").title()
+    return bool(actions and actions[WRITES])
 
 
 def actions_for_prompt(app: CatalogueEntry) -> str:
@@ -194,7 +191,7 @@ def format_catalogue_for_prompt(catalogue: list[CatalogueEntry]) -> str:
 
     lines: list[str] = []
     for cat, tools in sorted(categories.items()):
-        lines.append(f"\n### {heading_of(cat)}")
+        lines.append(f"\n### {cat.replace('_', ' ').title()}")
         for t in tools:
             if cat == CONNECTED_APPS:
                 lines.append(f"- **{' '.join(t['name'].split())}**: {actions_for_prompt(t)}")

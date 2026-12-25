@@ -359,7 +359,7 @@ async def test_what_the_import_refuses_is_a_problem_unless_it_was_so(posts):
     assert "already so before" in note and "'Say No' cannot be imported" in note
 
     saved, _ = await saved_workflow.read_saved(WF)
-    known = await saved_workflow.known_here([])
+    known = await saved_workflow.known_here([], [])
     made = apply_changes(check_changes([set_("Publisher", "task", "New.")]), saved, known, [], set())
     made.graph.nodes["n-publish"]["config"]["skill_approval_configs"] = {"x": "yes"}
     problems, _ = await guidance.judge(saved, made, known)

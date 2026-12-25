@@ -236,17 +236,29 @@ def switched_on(node: dict[str, Any]) -> set[str]:
 IN_THE_CHAT = "chat"
 
 
+def apps_of_step(node: dict[str, Any], known: Known) -> dict[str, tuple[str, CatalogueEntry]]:
+    """The connected apps of a step by their names, each with the key of its settings.
+
+    An older workflow can hold a whole tool with an address of its own under the name of an app. That one is no app.
+    """
+    entries, found = saved_at(node, _config("skills")), {}
+    for entry in entries if isinstance(entries, list) else []:
+        name, key = tool_name(entry, known), tool_key(entry)
+        of_a_plan = isinstance(entry, dict) and entry.get("tool") == {"name": name, "source_tool": None}
+        if (app := known.apps.get(name)) and (is_connected_app(key) or of_a_plan):
+            found[name] = (key, app)
+    return found
+
+
 def app_channels(node: dict[str, Any], known: Known) -> dict[str, str]:
     """Where each connected app of a step asks before it changes something, by its name. Empty: a person has turned that off.
 
     An app asks in the chat until somebody chooses something else, as ``build_guard_lookup`` and guardOf.ts have it.
     Not in here: an app that only reads, as it never asks.
     """
-    entries, saved = saved_at(node, _config("skills")), saved_at(node, _config("skill_approval_configs"))
-    channels = {}
-    for entry in entries if isinstance(entries, list) else []:
-        name, key = tool_name(entry, known), tool_key(entry)
-        if not (app := known.apps.get(name)) or not (is_connected_app(key) or key == name) or not asks_first(app):
+    saved, channels = saved_at(node, _config("skill_approval_configs")), {}
+    for name, (key, app) in apps_of_step(node, known).items():
+        if not asks_first(app):
             continue
         own = saved.get(key) if isinstance(saved, dict) else None
         own = own if isinstance(own, dict) else {}

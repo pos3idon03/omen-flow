@@ -318,6 +318,11 @@ async def test_sign_in_settings_that_are_gone_at_composio_are_told(admin, server
     if app == "notion":
         asked.append(await admin("GET", "/notion/actions", 409))
     assert all("are gone at Composio" in one["detail"] and one["detail"].endswith(f"Turn it off and {again}.") for one in asked)
+    said = (await admin("POST", f"/{app}/connect", 409))["detail"]  # a person who connects is told who can do it
+    assert "are gone at Composio" in said and said.endswith(f"An admin must turn it off and {again}.")
+    await admin("DELETE", f"/{app}", 204)
+    await admin("PUT", f"/{app}", 204, actions=[slug])
+    assert (await admin("POST", f"/{app}/connect", 200))["authorization_url"]
 
 
 async def test_who_was_slower_does_not_remove_the_app_of_the_other(admin, server, fake_db, monkeypatch):  # noqa: F811

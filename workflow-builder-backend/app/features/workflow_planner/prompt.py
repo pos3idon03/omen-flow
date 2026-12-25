@@ -6,7 +6,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from app.features.agents.tool_catalogue import CONNECTED_APPS, CatalogueEntry, actions_for_prompt, heading_of, how_to_use_apps
+from app.features.agents.tool_catalogue import CONNECTED_APPS, CatalogueEntry, actions_for_prompt, how_to_use_apps
 from app.features.code_steps import LIBRARIES
 from app.features.templates.catalogue import Artifact, list_for_the_model
 from app.features.workflow_planner.builder import in_one_line
@@ -57,7 +57,9 @@ EXAMPLE: dict[str, Any] = {
 
 # After ``how_to_use_apps``. Of a tool under Custom the rules of good workflows speak.
 _APPS_IN_A_WORKFLOW = """\
-- This holds also in a step that only reads. So put no approval before a step only because an app in it asks."""
+- This holds also in a step that only reads. So put no approval before a step only because an app in it asks.
+- A step that gets an app from you has the Approvals Page for it, unless it only reads. In a saved workflow where_apps_ask says \
+where an app asks. Only a person can change that, in the Guard Config of the app in the Skills tab of the step. Say so when it is asked for."""
 
 
 def _short(data: Any) -> str:
@@ -231,7 +233,7 @@ def _list_of(tools: list[CatalogueEntry]) -> str:
         is_app = tool["category"] == CONNECTED_APPS
         about = actions_for_prompt(tool) if is_app else _quoted(in_one_line(tool["description"] or "")[:_MAX_DESCRIPTION])
         lines.setdefault(tool["category"], []).append(f"- {_quoted(tool['name'])}: {about}")
-    return "\n".join(line for kind, own in lines.items() for line in (f"### {heading_of(kind)}", *own)) or "none"
+    return "\n".join(line for kind, own in lines.items() for line in (f"### {kind.replace('_', ' ').title()}", *own)) or "none"
 
 
 def request_text(

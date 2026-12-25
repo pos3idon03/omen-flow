@@ -60,6 +60,25 @@ describe('ConnectedAppsPage', () => {
     expect(dialog.getByRole('button', { name: 'Turn on' })).toBeDisabled();
   });
 
+  it.each([
+    ['says that schedules must be saved again when the actions of an app that is on changed', true, 1, true],
+    ['says nothing about schedules when the same actions are saved', true, 2, false],
+    ['says nothing about schedules when an app is turned on for the first time', false, 1, false],
+  ])('%s', async (_title, enabled, press, told) => {
+    vi.mocked(turnOnApp).mockResolvedValue();
+    open({ apps: [{ ...GMAIL, enabled }] });
+    await userEvent.click(await screen.findByRole('button', { name: enabled ? 'Actions of Gmail' : 'Turn on Gmail' }));
+    const dialog = within(screen.getByRole('dialog'));
+    // Twice puts it back, at the end of the list: the order does not count.
+    for (let i = 0; i < press; i++) await userEvent.click(dialog.getByRole('checkbox', { name: /Find e-mails/ }));
+    await userEvent.click(dialog.getByRole('button', { name: enabled ? 'Save' : 'Turn on' }));
+    await waitFor(() => expect(listConnectedApps).toHaveBeenCalledTimes(2));
+    expect(turnOnApp).toHaveBeenCalledTimes(1);
+    expect(useUIStore.getState().toasts.map((t) => t.message)).toEqual(
+      told ? ['The actions of Gmail are saved. Save the schedules of workflows that use Gmail again.'] : [],
+    );
+  });
+
   it('turns an app off only after a warning', async () => {
     open({ apps: [{ ...GMAIL, enabled: true, connected_people: 4 }] });
     await userEvent.click(await screen.findByRole('button', { name: 'Turn off Gmail' }));

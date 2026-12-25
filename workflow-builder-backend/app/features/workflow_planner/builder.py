@@ -35,7 +35,7 @@ _LINKS = "file_download_toolkit"
 def find_tool(said: str, tools: list[CatalogueEntry]) -> list[CatalogueEntry]:
     """The tools here that a plan means, by their name or else their source. None, or several, are a problem."""
     for field in ("name", "source_tool"):
-        if found := [tool for tool in tools if in_one_line(tool.get(field) or "").casefold() == in_one_line(said).casefold()]:
+        if found := [tool for tool in tools if key_of_tool(tool.get(field) or "") == key_of_tool(said)]:
             return found
     return []
 
@@ -43,6 +43,11 @@ def find_tool(said: str, tools: list[CatalogueEntry]) -> list[CatalogueEntry]:
 def in_one_line(text: str) -> str:
     """As the model reads the names of tools, and so also as it writes them."""
     return " ".join(text.split())
+
+
+def key_of_tool(name: str) -> str:
+    """Two tools with the same one cannot be told apart by a model."""
+    return in_one_line(name).casefold()
 
 
 def _is_app(tool: CatalogueEntry) -> bool:

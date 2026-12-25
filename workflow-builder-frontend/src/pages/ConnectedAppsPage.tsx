@@ -27,6 +27,11 @@ const LOGS: { value: LogsChoice; label: string; text: string }[] = [
 /** The open window. `add` has no app yet: it is chosen there. */
 type OpenWindow = { on: 'add' } | { on: 'actions' | 'rights'; app: ConnectedApp };
 
+const actionsSaved = (name: string) => `The actions of ${name} are saved. Save the schedules of workflows that use ${name} again.`;
+
+/** Whether these are other actions than the ones that agents have now. The server keeps its own order. */
+const areOther = (app: ConnectedApp, actions: string[]) => app.actions.some((a) => a.chosen !== actions.includes(a.slug));
+
 const CARD = 'rounded-lg border border-line bg-surface p-4 space-y-3';
 
 export default function ConnectedAppsPage() {
@@ -198,7 +203,10 @@ function Setup({ found, onChanged }: { found: ConnectedApps; onChanged: () => Pr
         <AppActionsModal
           app={open.app}
           onClose={() => setOpen(null)}
-          onSave={(actions) => saveIn(open, () => turnOnApp(open.app.toolkit, actions))}
+          onSave={(actions) => saveIn(
+            open, () => turnOnApp(open.app.toolkit, actions),
+            open.app.enabled && areOther(open.app, actions) ? actionsSaved(open.app.name) : undefined,
+          )}
         />
       )}
       {(open?.on === 'add' || (open?.on === 'actions' && open.app.added)) && (
@@ -207,8 +215,7 @@ function Setup({ found, onChanged }: { found: ConnectedApps; onChanged: () => Pr
           onClose={() => setOpen(null)}
           onSave={({ toolkit, name }, actions, scopes) => saveIn(
             open, () => turnOnApp(toolkit, actions, scopes),
-            open.on === 'add' ? `${name} is on.`
-              : `The actions of ${name} are saved. Save the schedules of workflows that use ${name} again.`,
+            open.on === 'add' ? `${name} is on.` : actionsSaved(name),
           )}
         />
       )}

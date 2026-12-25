@@ -173,10 +173,15 @@ async def _set_rights(row: dict[str, Any], scopes: list[str]) -> None:
 
 def _no_rights(exc: composio.ComposioError, row: dict[str, Any]) -> WorkflowBuilderError:
     """Why the rights of an app that is on were not read or changed."""
-    if exc.status != 404:
-        return _unavailable(exc)
-    again = "turn it on again" if app_of(str(row["id"])) else "add it again"
-    return _refusal(f"The sign-in settings of {row['name']} are gone at Composio. Turn it off and {again}.", 409)
+    return _refusal(f"{_gone(row)} Turn it off and {_again(row)}.", 409) if exc.status == 404 else _unavailable(exc)
+
+
+def _gone(row: dict[str, Any]) -> str:
+    return f"The sign-in settings of {row['name']} are gone at Composio."
+
+
+def _again(row: dict[str, Any]) -> str:
+    return "turn it on again" if app_of(str(row["id"])) else "add it again"
 
 
 async def change_scopes(toolkit: str, scopes: list[str]) -> None:
@@ -364,6 +369,8 @@ async def start(toolkit: str, user_id: str, *, is_admin: bool) -> str:
     try:
         address, account_id = await composio.create_link(row["composio_auth_config_id"], user_id, verifier_address())
     except composio.ComposioError as exc:
+        if exc.status == 404:  # waiting does not help
+            raise _refusal(f"{_gone(row)} An admin must turn it off and {_again(row)}.", 409) from None
         raise _unavailable(exc) from None
     try:
         await dal.add_pending(app.tool_id, user_id, account_id)

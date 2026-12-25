@@ -253,7 +253,7 @@ async def _changes(
     """What the person has to do in the editor. Only a sentence when all of it is so already."""
     items = guidance.items_of(saved, made, known, here.tools)
     if not items:
-        return _answer(ALREADY_SO)
+        return _answer("\n".join(guidance.who_is_asked(made)) or ALREADY_SO)
     makers = guidance.new_makers(saved, made, known)
     models = await models_of(makers, here.makers)
     left_to_do = guidance.notes_on_changes(saved, made, known, here.tools, has_decision_model=here.has_decision_model)

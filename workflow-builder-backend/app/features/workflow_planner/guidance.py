@@ -13,13 +13,13 @@ from app.features.tools.connected_apps.catalogue import WRITES
 from app.features.workflow.arrows import has_supervisor
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.features.workflow.workflow_compiler import check_workflow
-from app.features.workflow_planner.builder import apps_in, outside_tools
+from app.features.workflow_planner.builder import outside_tools
 from app.features.workflow_planner.changes import Made
 from app.features.workflow_planner.checks import (
     code_problems, connect_first, loop_problem, loops, notes_for_user, paid_without_approval, reached, step_problems, without_approval,
 )
 from app.features.workflow_planner.editor_fields import (
-    FIELDS, HIDDEN_BY_MODE, IN_THE_CHAT, TARGETS, EditorField, Known, app_channels, as_shown, field_of, guards_in, interrupts_of, kind_of,
+    FIELDS, HIDDEN_BY_MODE, IN_THE_CHAT, TARGETS, EditorField, Known, app_channels, apps_of_step, as_shown, field_of, guards_in, interrupts_of, kind_of,
     model_name, read, rule_as_shown, saved_at, switched_on, tool_key, tool_name, tools_in,
 )
 from app.features.workflow_planner.plan import Agent, Code, Plan, key_of
@@ -171,17 +171,35 @@ def notes_on_changes(saved: Graph, made: Made, known: Known, tools: list[Catalog
                 quiet |= {(name, tool) for tool in has if tool not in asks}
             elif new := set(asks) - in_chat - set(guards_in(saved.nodes[node_id], saved.with_steps(known))):
                 steps.append(Agent.model_construct(name=name, tools=sorted(new), next="End"))
-    had = _apps_in(saved, known, tools)
+    had = _apps_in(saved, known)
     return [
-        *notes_for_user(Plan.model_construct(steps=steps), tools, has_decision_model=has_decision_model, quiet=quiet),
-        *connect_first(app for app in _apps_in(graph, known, tools) if app not in had),
+        *notes_for_user(Plan.model_construct(steps=steps), _without_namesakes(tools, graph, known), has_decision_model=has_decision_model, quiet=quiet),
+        *who_is_asked(made), *connect_first(app for app in _apps_in(graph, known) if app not in had),
     ]
 
 
-def _apps_in(graph: Graph, known: Known, tools: list[CatalogueEntry]) -> list[str]:
-    """The connected apps that the agents of this workflow have."""
-    names = [name for node in graph.nodes.values() if kind_of(node) == "agent" for name in tools_in(node, graph.with_steps(known))]
-    return [app["name"] for app in apps_in(names, tools)]
+def _without_namesakes(tools: list[CatalogueEntry], graph: Graph, known: Known) -> list[CatalogueEntry]:
+    """A step can hold an older tool with the name of an app. The notes go by names, so then nobody knows what that name does."""
+    known = graph.with_steps(known)
+    others = {
+        name for node in graph.nodes.values() if kind_of(node) == "agent" for name in set(tools_in(node, known)) - set(apps_of_step(node, known))
+    }
+    return [{**tool, "category": "custom"} if tool["name"] in known.apps and tool["name"] in others else tool for tool in tools]
+
+
+def who_is_asked(made: Made) -> list[str]:
+    """How to choose reviewers for an app that asks in the chat. Only a person can: nobody else moves its questions."""
+    return [
+        f"'{app}' in '{made.graph.names[node_id]}' goes on asking the person in the chat. If a reviewer should decide, or a schedule runs this, "
+        f"open {_GUARD}{app} in the Skills tab of the step and choose Approvals Page or Slack as the Notification Channel."
+        for node_id, app in made.asked_in_chat if node_id in made.graph.nodes
+    ]
+
+
+def _apps_in(graph: Graph, known: Known) -> list[str]:
+    """The connected apps that the agents of this workflow have, each once."""
+    known = graph.with_steps(known)
+    return list(dict.fromkeys(app for node in graph.nodes.values() if kind_of(node) == "agent" for app in apps_of_step(node, known)))
 
 
 def claims_on_changes(saved: Graph, made: Made, known: Known, tools: list[CatalogueEntry]) -> list[dict[str, Any]]:
@@ -249,14 +267,13 @@ def _claims_on_tools(saved: Graph, made: Made, known: Known, tools: list[Catalog
         asked = guards_in(saved.nodes[node_id], saved.with_steps(known)) if not added else []
         quiet = [tool for tool in asked if tool in has and tool not in asks]
         new = _outside([tool for tool in has if tool not in had and tool not in asks], tools)
-        for tool in dict.fromkeys([*quiet, *new]):
-            if (app := known.apps.get(tool)) and asks_first(app):
-                found.append((name, [tool], _less_asked(app, name)))
-        if quiet := [tool for tool in quiet if tool not in known.apps]:
+        apps = {tool: app for tool, (_, app) in apps_of_step(node, graph.with_steps(known)).items()}
+        found += [(name, [tool], _less_asked(apps[tool], name)) for tool in dict.fromkeys([*quiet, *new]) if tool in apps]
+        if quiet := [tool for tool in quiet if tool not in apps]:
             found.append((name, quiet, f"Actions of {_quoted(quiet)} in '{name}' no longer wait for an approval."))
         if not added and not interrupts_of(node) and _others_listed(saved.nodes[node_id], asked, known) - switched_on(node):
             found.append((name, [], f"Some actions in '{name}' waited for an approval only as a deep agent. They no longer wait for an approval."))
-        if new := [tool for tool in new if tool not in known.apps]:
+        if new := [tool for tool in new if tool not in apps]:
             found.append((name, new, (
                 f"The plan says that {_quoted(new)} only reads in '{name}'. Nothing makes sure of that." if added and added.only_reads else
                 f"{_quoted(new)}, new in '{name}', may act on real accounts and does not wait for an approval."
@@ -265,11 +282,18 @@ def _claims_on_tools(saved: Graph, made: Made, known: Known, tools: list[Catalog
 
 
 def _less_asked(app: CatalogueEntry, step: str) -> str:
-    """A connected app whose approval is turned off. Some of its actions ask all the same."""
-    if not free_when_off(app):
-        return f"What '{app['name']}' changes in '{step}' asks only the person in the chat, and no reviewer. In a schedule it is refused."
-    free = ", ".join(app["actions"][WRITES]) if app.get("actions") else "what its actions change"
-    return f"'{app['name']}' does this in '{step}' without an approval: {free}. Whatever else it changes asks the person in the chat."
+    """A connected app whose approval is turned off. Some of its actions ask all the same, and an admin can allow others later."""
+    name, can_run_freely = app["name"], app.get("can_run_freely", True)
+    if free_when_off(app):
+        free = ", ".join(app["actions"][WRITES])
+        return f"'{name}' does this in '{step}' without an approval: {free}. Whatever else it changes asks the person in the chat."
+    later = f"some of them will run in '{step}' without an approval." if can_run_freely else (
+        f"they will ask only the person in the chat in '{step}', and no reviewer. In a schedule they will be refused."
+    )
+    if not asks_first(app):
+        return f"'{name}' only reads now. If an admin later allows changes there, {later}"
+    now = f"What '{name}' changes in '{step}' asks only the person in the chat, and no reviewer. In a schedule it is refused."
+    return f"{now} If an admin later allows other changes there, {later}" if can_run_freely else now
 
 
 def _others_listed(node: dict[str, Any], asked: list[str], known: Known) -> set[str]:

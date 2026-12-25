@@ -122,7 +122,10 @@ def notes_for_user(
 
 def _on_an_app(step: Agent, name: str) -> str:
     if step.only_reads:
-        return f"'{step.name}' should only read with '{name}'. Whatever would change something there asks a person first anyway."
+        return (
+            f"'{step.name}' should only read with '{name}'. Whatever would change something there asks a person first anyway. "
+            "In a schedule nobody is in the chat, so there it is refused."
+        )
     return (
         f"'{name}' reads freely in '{step.name}'. What changes something waits for an approval that shows what it will do. Choose a role "
         "there. Without one, any Builder may answer, and sees the content, for example a draft from somebody's own mailbox."
@@ -135,7 +138,7 @@ def connect_first(names: Iterable[str]) -> list[str]:
         return []
     return [
         f"Everybody who uses this workflow first connects their own account of {apps}, in the chat app under Settings > Connected accounts. "
-        "A schedule uses the account of the workflow's creator, and a shared bot has none."
+        "A schedule uses the account of whoever last saved the schedule, and a shared bot has none."
     ]
 
 
