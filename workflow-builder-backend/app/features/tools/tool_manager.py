@@ -1,10 +1,14 @@
 """Tool management: loading the tools of an agent at runtime."""
 
+import asyncio
+from time import monotonic
 from typing import Any
 
 from app.dal import tool_dal
+from app.features.tools import kept_tools
 from app.features.tools.connection import ONLY_OF_SAVED_TOOLS, signs_in_per_person
 from app.features.tools.loaders import composio, crawl4ai, files, google_maps, mcp, sandbox, searxng
+from app.features.tracing.tracing_projects import step_span
 from app.models.enums import AuthMethod
 from app.utils.errors import ToolNotConfiguredError
 from app.utils.logger import get_logger
@@ -53,6 +57,7 @@ async def get_tools_and_instructions_for_node(
     """Load tools and collect their instruction texts, for ``user_id``: an OAuth tool uses that person's account.
 
     *reuse* keeps what was loaded of the other tools, by tool id: whoever loads again for another person passes it back.
+    ``kept_tools`` keeps most of them for everybody.
 
     *tool_refs* are ids of tools, or whole config dicts (legacy path).
     *workflow_id* and *node_name* only label the warning logged when a
@@ -80,26 +85,24 @@ async def get_tools_and_instructions_for_node(
     tool_name_to_skill_id: dict[str, str] = {}
     failed_sources: list[str] = []
 
-    for cfg in configs:
+    # Together, as each can take seconds. What one raises comes back as its result, so that all have ended after this.
+    results = await asyncio.gather(*(_loaded(cfg, user_id, reuse) for cfg in configs), return_exceptions=True)
+    for cfg, result in zip(configs, results, strict=True):
         skill_id = str(cfg.get("id", ""))
         source = cfg.get("source_tool") or ""  # NULL for a server that somebody added by its address
         per_user = {"per_user": True} if signs_in_per_person(cfg) else {}
-        try:
-            if not per_user and reuse is not None and skill_id in reuse:
-                tool = reuse[skill_id]
-            else:
-                tool = await _load_tool_from_config(cfg, user_id=user_id)
-                if not per_user and reuse is not None:
-                    reuse[skill_id] = tool
-        except ToolNotConfiguredError as exc:
+        if isinstance(result, ToolNotConfiguredError):
             # No failure that passes by itself: the agent works without the tool, and can tell people why.
-            logger.warning("Workflow '%s' node '%s' runs without %s: %s", workflow_id, node_name, source, exc)
+            logger.warning("Workflow '%s' node '%s' runs without %s: %s", workflow_id, node_name, source, result)
             tool_metadata.append({
-                "tool_id": skill_id, "name": cfg.get("name", ""), "summary": f"Not available. {exc} {TELL_WITHOUT}", "description": "",
+                "tool_id": skill_id, "name": cfg.get("name", ""), "summary": f"Not available. {result} {TELL_WITHOUT}", "description": "",
                 "instructions": "", "reference": "", "source_tool": source, "tool_names": [],
-                "not_configured": str(exc), **per_user,
+                "not_configured": str(result), **per_user,
             })
             continue
+        if isinstance(result, BaseException):
+            raise result
+        tool = result
         tool_names = _names_of(tool) if tool else []
         if tool:
             tools.append(tool)
@@ -145,6 +148,39 @@ async def get_tools_and_instructions_for_node(
     return tools, instructions, tool_metadata, tool_name_to_skill_id, failed_sources
 
 
+async def _loaded(cfg: dict[str, Any], user_id: str, reuse: dict[str, Any] | None) -> Any | None:
+    """One toolkit, from memory when it is there. The one place that knows how long that took and where it came from."""
+    began, skill_id = monotonic(), str(cfg.get("id") or "")
+    shared = bool(skill_id) and not signs_in_per_person(cfg)
+    if shared and reuse is not None and skill_id in reuse:
+        return reuse[skill_id]
+    from_memory = False
+    with step_span("load-toolkit", **{"tool.name": str(cfg.get("source_tool") or cfg.get("name") or skill_id)}) as facts:
+        if kept_tools.may_be_kept(cfg):
+            tool, from_memory = await kept_tools.get(cfg, lambda: _load_tool_from_config(cfg, user_id=""))
+        else:
+            tool = await _load_tool_from_config(cfg, user_id=user_id)
+        facts |= {"toolkit.from_memory": from_memory, "toolkit.tools": len(_names_of(tool)) if tool else 0}
+        if not tool:  # most loaders log what went wrong and give nothing
+            facts["error.type"] = "NothingLoaded"
+    if shared and reuse is not None:
+        reuse[skill_id] = tool
+    logger.info(
+        "Toolkit %s: %.1f s, from_memory=%s", cfg.get("source_tool") or skill_id, monotonic() - began, from_memory,
+    )
+    return tool
+
+
+async def load_ahead(tool_refs: list[Any]) -> None:
+    """Load those of these tools that can be kept, so that the first message does not wait for them."""
+    configs = [cfg for cfg in await _resolve_tool_refs(tool_refs) if kept_tools.may_be_kept(cfg)]
+    with step_span("load-tools-ahead"):
+        results = await asyncio.gather(*(_loaded(cfg, "", None) for cfg in configs), return_exceptions=True)
+    for cfg, result in zip(configs, results, strict=True):
+        if isinstance(result, Exception):
+            logger.warning("Tool %s was not loaded ahead: %s", cfg["id"], type(result).__name__)
+
+
 def _names_of(tool: Any) -> list[str]:
     """The names of what a skill was loaded as: a tool, or a list of tools."""
     if isinstance(tool, list):
@@ -177,7 +213,7 @@ async def _resolve_tool_refs(
             known = {k: v for k, v in ref.items() if k not in ONLY_OF_SAVED_TOOLS}
             direct_configs.append({**known, **broken})
 
-    fetched = await tool_dal.get_tools_by_ids(ids_to_fetch)
+    fetched = [kept_tools.SavedTool(row) for row in await tool_dal.get_tools_by_ids(ids_to_fetch)]
 
     found = {str(cfg.get("id", "")) for cfg in fetched}
     gone = [tool_id for tool_id in dict.fromkeys(ids_to_fetch) if tool_id not in found]

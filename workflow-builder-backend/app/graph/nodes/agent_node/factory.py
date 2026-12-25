@@ -309,6 +309,7 @@ async def _work_on(
         tool_map=tools.tool_map,
         guard_configs=agent.tools.guard_configs,
         max_tool_rounds=tools.max_tool_rounds,
+        finish_after=tools.finish_after,
         manuals=agent.manuals,
         skill_ids=agent.tools.skill_ids,
         call_tools=tool_caller(state, settings),

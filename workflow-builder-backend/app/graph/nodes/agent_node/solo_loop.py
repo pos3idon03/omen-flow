@@ -345,6 +345,13 @@ def _build_malformed_fc_recovery(
     return " ".join(parts)
 
 
+# These words were measured with a real model: with them it stops searching, and still delivers the files.
+_FINISH = (
+    "Note of the app: you have used {n} rounds of tools. Look nothing more up. If the user asked for a file or an action, finish "
+    "it now with what you have. Otherwise answer now, and say what you could not check."
+)
+
+
 async def run_solo(
     *,
     messages: list[Any],
@@ -366,6 +373,7 @@ async def run_solo(
     transcript: list[Any] | None = None,
     llm: Any = None,
     can_go_on: bool = False,
+    finish_after: int | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Standard ReAct loop: call LLM, execute tools, repeat.
 
@@ -397,6 +405,8 @@ async def run_solo(
 
     At ``max_tool_rounds`` the model is asked once more, for an answer from what it has found. With ``can_go_on`` the
     next message of the user lets the agent go on from its steps (``cut_off``), and the answer says so.
+
+    After ``finish_after`` rounds the model is told at each call to finish. It keeps its tools, to make a file with them.
     """
     from app.utils.llm_compat.context_manager import manage_context
     messages = await around_steps(messages, lambda others: manage_context(others, llm or llm_followup))
@@ -462,6 +472,12 @@ async def run_solo(
     rounds = sum(isinstance(m, AIMessage) and _has_tool_calls(m) for m in transcript)
     t_solo_start = time.monotonic()
 
+    def told_to_finish(given: list[Any]) -> list[Any]:
+        """These messages, with a note that is not kept once the agent has had its rounds."""
+        if not finish_after or rounds < finish_after:
+            return given
+        return [*given, HumanMessage(content=_FINISH.format(n=rounds))]
+
     recovery = ToolRecoveryMiddleware(
         tool_map=tool_map,
         node_name=node_name,
@@ -471,7 +487,7 @@ async def run_solo(
 
     try:
         t0 = time.monotonic()
-        response = await ask(first_llm, so_far)
+        response = await ask(first_llm, told_to_finish(so_far))
         logger.info(
             "Agent '%s' initial LLM call: %.1fs",
             node_name, time.monotonic() - t0,
@@ -628,7 +644,8 @@ async def run_solo(
             full_history = prune_document_page_messages(full_history)
 
             nudge = build_scratchpad_nudge(full_history, tool_map)
-            if nudge:
+            full_history = told_to_finish(full_history)
+            if nudge:  # last, as pages that were just read are lost unless they are saved first
                 full_history = [*full_history, nudge]
 
             t_llm = time.monotonic()
@@ -656,7 +673,7 @@ async def run_solo(
                             completed, download_tool, filename,
                         ),
                     ))
-                    full_history = prune_document_page_messages(messages + new_messages)
+                    full_history = told_to_finish(prune_document_page_messages(messages + new_messages))
             llm_elapsed = time.monotonic() - t_llm
 
             logger.info(

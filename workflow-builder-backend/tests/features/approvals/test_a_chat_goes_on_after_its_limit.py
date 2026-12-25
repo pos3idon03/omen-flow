@@ -645,6 +645,15 @@ async def test_a_question_to_a_reviewer_in_the_next_turn_keeps_them(chat, cut, c
     assert seen(team.model.seen[-1]) == []
 
 
+async def test_the_rounds_before_a_question_count_for_the_note_to_finish_and_those_of_earlier_turns_do_not(chat, config, team, answer):  # noqa: F811
+    config |= {"max_tool_rounds": 30, "finish_after_rounds": 2, "skill_approval_configs": agent_config()["skill_approval_configs"]}
+    team.says(notes("c1"), mail("m1"), "Sent.", notes("c2"), "Bye.")
+    assert (await chat.say())["type"] == "interrupt"
+    await answer()
+    await chat.say("thanks")
+    assert ["you have used 2 rounds of tools" in str(given[-1].content) for given in team.model.seen] == [False, False, True, False, False]
+
+
 async def test_what_was_approved_before_the_limit_is_known_after_it(chat, config, team, answer):  # noqa: F811
     config["skill_approval_configs"] = agent_config()["skill_approval_configs"]
     team.says(asks(call("send_mail", "m1", to="ann@example.com")), notes("c2"), notes("c3"), "Sent.", "Done.")

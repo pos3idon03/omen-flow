@@ -55,6 +55,7 @@ class AgentSettings:
 
     max_iterations: int
     max_tool_rounds: int
+    finish_after_rounds: int | None  # of tools: then it is told to finish, where the user can let it go on, see ``can_go_on``
     max_llm_retries: int
     max_context_messages: int
     tool_timeout: int
@@ -115,6 +116,7 @@ def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSe
         deep_agent_config=config.get("deep_agent_config") or {},
         max_iterations=capped_iterations(config.get("max_iterations", 10)),
         max_tool_rounds=config.get("max_tool_rounds", MAX_TOOL_ROUNDS),
+        finish_after_rounds=_number_of_rounds(config.get("finish_after_rounds")),
         max_llm_retries=config.get("max_llm_retries", DEFAULT_ATTEMPTS_TO_GO_ON),
         max_context_messages=config.get("max_context_messages", 10),
         tool_timeout=config.get("tool_timeout", 60),
@@ -124,6 +126,11 @@ def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSe
         task_validation_enabled=get_env_bool("TASK_VALIDATION_ENABLED", True) and not tools_optional,
         max_task_retries=get_env_int("TASK_VALIDATION_MAX_RETRIES", 1),
     )
+
+
+def _number_of_rounds(asked: Any) -> int | None:
+    """No editor checks this one, so what is no number of rounds counts as not set."""
+    return asked if type(asked) is int and asked > 0 else None
 
 
 def _strategy(

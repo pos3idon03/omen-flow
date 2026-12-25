@@ -71,6 +71,7 @@ class AgentWork:
     deep_review: Callable
     in_app: bool = False  # started by a signed-in user in our own app
     can_go_on: bool = False  # after its limit of tool rounds, with the next message of its chat
+    finish_after: int | None = None  # rounds of tools, then the agent is told to finish
 
 
 @dataclass(frozen=True)
@@ -262,6 +263,7 @@ async def _solo(messages: list[Any], work: AgentWork, first: FirstAttempt | None
         fallbacks=work.fallbacks,
         manuals=work.manuals,
         can_go_on=work.can_go_on and work.settings.output_format != "json",  # what reads JSON takes no offer
+        finish_after=work.finish_after,
         **only_first,
     )
 

@@ -28,6 +28,7 @@ from .documents import (
     tools_for_attached_documents,
 )
 from .modes import WITHOUT_TOOLS
+from .run_input import can_go_on
 from .settings import AgentSettings
 from .tool_execution import execute_tool_calls
 
@@ -62,6 +63,7 @@ class RunTools:
     tool_map: dict[str, Any]
     max_tool_rounds: int
     prompt: str = field(repr=False)  # says how the tools are used
+    finish_after: int | None = None  # rounds of tools, then the agent is told to finish
     knowledge: dict[str, Any] | None = None
     document_ids: list[str] | None = None
     sources: set[str] = field(default_factory=set)  # toolkits that were loaded for this run
@@ -93,6 +95,7 @@ async def tools_for_run(
     run = RunTools(
         own=own, model=model, bound=bound, tool_map=dict(bound.tool_map),
         max_tool_rounds=settings.max_tool_rounds, prompt=prompt,
+        finish_after=settings.finish_after_rounds if can_go_on(state, settings) else None,
     )
     if settings.only_draws:
         return run
@@ -193,6 +196,8 @@ def _add_document_reader(
                 node_name, run.max_tool_rounds, needed, total_pages,
             )
             run.max_tool_rounds = needed
+        if run.finish_after:
+            run.finish_after = max(run.finish_after, needed)
     logger.info(
         "Agent '%s': injected document tools for %d document(s)",
         node_name, len(run.document_ids),
@@ -237,6 +242,7 @@ def _add_long_documents(run: RunTools, state: WorkflowState, node_name: str) -> 
         return
     run.add(tools_for_attached_documents(documents, state))
     run.prompt = append_attached_documents(run.prompt, documents)
+    run.finish_after = None  # how many rounds their pages take is not known here
     logger.info("Agent '%s': can open %d long document(s)", node_name, len(documents))
 
 

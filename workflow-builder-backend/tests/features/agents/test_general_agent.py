@@ -8,6 +8,7 @@ from app.features.agents.deep_agent_orchestrator import _build_agents_catalogue
 from app.features.agents.general_agent import seed_general_agent
 from app.features.tools.tool_manager import get_tools_and_instructions_for_node
 from app.features.tools.tool_seeder import seed_builtin_tools
+from app.graph.nodes.agent_node.settings import read_settings
 from tests.features.agents.plan_story import waits
 from tests.features.auth.test_conversation_owners import AGENT, CONV, ON_PLAN, PLAN, began  # noqa: F401
 from tests.features.queue.test_redis_comes_later import server  # noqa: F401
@@ -45,6 +46,13 @@ async def test_its_tools_load_and_need_no_reviewer(fake_db):
     _, _, metadata, _, failed = await get_tools_and_instructions_for_node(config["skills"], user_id="")
     assert {m["source_tool"] for m in metadata} == set(SOURCES) and failed == []
     assert all(m["tool_names"] for m in metadata) and not config.get("skill_approval_configs")
+
+
+async def test_it_is_told_to_search_for_a_few_rounds_only(fake_db):
+    await seed_general_agent()
+    settings = read_settings(agents(fake_db)[0]["config"], {})
+    assert (settings.finish_after_rounds, settings.max_tool_rounds) == (5, 30)
+    assert "As soon as you can answer the question well, stop and answer." in settings.prompt_data["constraints"]
 
 
 async def test_the_builder_accepts_its_configuration(client, fake_db):

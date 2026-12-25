@@ -24,6 +24,7 @@ from app.utils.llm_compat import is_written_call
 from app.features.tracing.tracing_projects import (
     get_agent_testing_project_name,
     project_scope,
+    step_span,
 )
 from app.features.auth import ownership
 from app.features.guardrails.pii_guardrails import output_to_show, text_to_search_with, text_to_tell
@@ -795,6 +796,21 @@ async def _unless_stopped(events: AsyncIterator[dict[str, Any]], run_id: str) ->
             yield event
 
 
+async def _prepared(
+    agent_row: dict[str, Any], agent_name: str, project_name: str, thread_id: str, waits_for: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], Any]:
+    """The config of this agent for a chat, and its graph. A step of its own in the traces, found beside the run."""
+    with project_scope(project_name), step_span("prepare-agent", **{"session.id": thread_id}):
+        try:
+            step_config = await config_for_step(agent_row, waits_for or await _what_waits_on(thread_id))
+            config = {**step_config, "node_name": agent_name}
+            agent_callable = _counted(await create_agent_node(config), agent_name, thread_id)
+        except Exception as exc:
+            logger.error("Failed to build standalone agent callable: %s", type(exc).__name__)
+            raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
+        return config, await _compile_agent_graph(agent_callable)
+
+
 async def _run_agent_stream(
     agent_row: dict[str, Any],
     agent_id: str,
@@ -840,19 +856,11 @@ async def _run_agent_stream(
             return
 
     agent_name = agent_row.get("name", "standalone_agent")
-    try:
-        step_config = await config_for_step(agent_row, waits_for or await _what_waits_on(thread_id))
-        config = {**step_config, "node_name": agent_name}
-        agent_callable = _counted(await create_agent_node(config), agent_name, thread_id)
-    except Exception as exc:
-        logger.error("Failed to build standalone agent callable: %s", type(exc).__name__)
-        raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
-
+    project_name = project_name_override or get_agent_testing_project_name(agent_name, agent_id)
+    config, compiled = await _prepared(agent_row, agent_name, project_name, thread_id, waits_for)
     max_iterations: int = config.get("max_iterations", 10)
-    compiled = await _compile_agent_graph(agent_callable)
     has_checkpointer = getattr(compiled, "checkpointer", None) is not None
 
-    project_name = project_name_override or get_agent_testing_project_name(agent_name, agent_id)
     run_config = _build_agent_run_config(thread_id, max_iterations)
 
     # Determine the graph input:
@@ -870,38 +878,17 @@ async def _run_agent_stream(
     calls_of = {key: name for key, name in overrides.items() if name}
     if answer is not None:
         query: Any = answer.query
-    elif has_checkpointer:
-        own_ids = _extract_skill_ids_from_config(agent_row.get("config"))
-        memory_context, soul_summary = await asyncio.gather(
-            _retrieve_agent_memories_safe(
-                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=own_ids,
-            ),
-            _retrieve_soul_context_safe(agent_row),
-        )
-        query = _build_initial_state(
-            [],
-            message,
-            attachments,
-            agent_id=agent_id,
-            max_iterations=max_iterations,
-            requester_user_id=requester_user_id,
-            memory_context=memory_context,
-            soul_summary=soul_summary,
-            waits_for=waits_for,
-            channel_id=channel_id,
-            channel_type=channel_type,
-            app_note=app_note,
-            calls_of=calls_of,
-        )
     else:
-        history = await _load_chat_history(agent_id, thread_id, run_id)
+        history = [] if has_checkpointer else await _load_chat_history(agent_id, thread_id, run_id)
         own_ids = _extract_skill_ids_from_config(agent_row.get("config"))
-        memory_context, soul_summary = await asyncio.gather(
-            _retrieve_agent_memories_safe(
-                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=own_ids,
-            ),
-            _retrieve_soul_context_safe(agent_row),
-        )
+        # A step apart from the one above, as a note can be told in between, and no span may be open then.
+        with project_scope(project_name), step_span("prepare-context", **{"session.id": thread_id}):
+            memory_context, soul_summary = await asyncio.gather(
+                _retrieve_agent_memories_safe(
+                    agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=own_ids,
+                ),
+                _retrieve_soul_context_safe(agent_row),
+            )
         query = _build_initial_state(
             history,
             message,
@@ -992,21 +979,14 @@ async def _resume_agent_stream(
     idle_seconds: float | None,
 ) -> AsyncIterator[dict[str, Any]]:
     agent_name = agent_row.get("name", "standalone_agent")
-    try:
-        config = {**await config_for_step(agent_row, await _what_waits_on(thread_id)), "node_name": agent_name}
-        agent_callable = _counted(await create_agent_node(config), agent_name, thread_id)
-    except Exception as exc:
-        logger.error("Failed to build agent callable for resume: %s", type(exc).__name__)
-        raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
-
-    compiled = await _compile_agent_graph(agent_callable)
+    project_name = get_agent_testing_project_name(agent_name, agent_id)
+    config, compiled = await _prepared(agent_row, agent_name, project_name, thread_id)
     if not getattr(compiled, "checkpointer", None):
         raise WorkflowBuilderError(
             "Cannot resume agent: no checkpointer configured (set CHECKPOINT_DB_URI).",
             status_code=503,
         )
 
-    project_name = get_agent_testing_project_name(agent_name, agent_id)
     run_config = _build_agent_run_config(thread_id, config.get("max_iterations", 10))
 
     answer = await pause_gate.app_resume(compiled, run_config, human_input, app, requester_user_id)
@@ -1146,8 +1126,10 @@ async def _resume_agent_to_stream(
             logger.warning("Agent of an approval was deleted: agent=%s approval=%s", agent_id, approval_id)
             raise ApprovalOutOfDateError()
         agent_name = agent_row.get("name", "standalone_agent")
-        config = {**await config_for_step(agent_row, waits_for), "node_name": agent_name}
-        compiled = await _compile_agent_graph(_counted(await create_agent_node(config), agent_name, thread_id))
+        project_name = get_agent_testing_project_name(agent_name, agent_id)
+        with project_scope(project_name), step_span("prepare-agent", **{"session.id": thread_id}):
+            config = {**await config_for_step(agent_row, waits_for), "node_name": agent_name}
+            compiled = await _compile_agent_graph(_counted(await create_agent_node(config), agent_name, thread_id))
     except ApprovalOutOfDateError:
         raise
     except Exception as exc:
@@ -1165,7 +1147,7 @@ async def _resume_agent_to_stream(
     last: dict[str, Any] = {}
     try:
         async with _files_kept(agent_id, thread_id) as made, aclosing(_agent_events(
-            compiled, answer.query, run_config, get_agent_testing_project_name(agent_name, agent_id),
+            compiled, answer.query, run_config, project_name,
             agent_id=agent_id, agent_name=agent_name, thread_id=thread_id, config=config,
             requester_user_id=requester_user_id, user_message=human_input, idle_seconds=_idle_for(config, _idle_seconds()),
             made=made,
