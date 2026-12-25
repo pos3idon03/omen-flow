@@ -114,6 +114,12 @@ Run the tests of an app with `npm test` in its folder.
 | Where no model was chosen, or the saved one is empty, the form, the panel beside the canvas and the list of agents say that the system default is used | - | `systemDefaultModel` |
 | A person can go back from a chosen model to the system default, also when no configuration is saved; the save then has no `llm_config` | - | `systemDefaultModel` |
 | Only a SuperAdmin gets the controls for SuperAdmins; others read who may change them | - | `superAdmins` |
+| An admin adds an app from Composio's list: search, actions and rights, then "Turn on"; not before the question about the logs is answered | - | `addConnectedApp`, `ConnectedAppsPage` |
+| Whoever adds an app, or changes its actions, reads that nobody has checked it, and which actions always ask first | - | `addConnectedApp` |
+| An added app has 1 to 30 actions: with fewer or more it cannot be saved, and the window says why | - | `addConnectedApp` |
+| After the actions of an app that is on were changed, the page says that the schedules of workflows with it must be saved again; not at the first turning on, and for a checked app not when nothing changed | - | `ConnectedAppsPage`, `addConnectedApp` |
+| The rights of an app are changed only with the sentence that the provider can block the sign-in and that new connections count; unchanged rights are neither judged nor sent with the actions | - | `ConnectedAppsPage`, `addConnectedApp` |
+| A slow answer to an older search for apps never replaces a newer one; when Composio is away there is "Try again"; a refused save keeps the choice and reloads the list, because a part can be saved; "Back to the search" asks before a choice is lost | - | `addConnectedApp` |
 | There are only Telegram and Slack bots | `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
 
 ## Building a workflow

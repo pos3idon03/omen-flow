@@ -18,7 +18,7 @@ from app.features.templates.catalogue import name_problem as artifact_problem
 from app.features.tools.loaders import google_maps
 from app.features.tools.sandbox_tool import SandboxBusyError
 from app.features.workflow.workflow_compiler import check_workflow
-from app.features.workflow_planner.builder import build_bundle, find_tool, last_speakers, outside_tools
+from app.features.workflow_planner.builder import apps_in, build_bundle, find_tool, last_speakers, outside_tools, unknown_tools
 from app.features.workflow_planner.media import Maker, all_options, find_maker, maker_of, price_of, read_options
 from app.features.workflow_planner.plan import (
     END, Agent, Approval, Code, Makes, ModelDecision, Plan, RuleDecision, Step, Ways, after, key_of, name_problem, way_problems, ways_of,
@@ -104,9 +104,10 @@ def notes_for_user(
                 if step.needs_knowledge:
                     notes.append(f"Choose a knowledge store in the Knowledge tab of '{step.name}'. Without one it has no documents to answer from.")
                 for name in outside_tools(step, tools):
-                    if (step.name, name) in quiet and not step.only_reads:
+                    is_app = bool(apps_in([name], tools))
+                    if (step.name, name) in quiet and (is_app or not step.only_reads):
                         continue
-                    notes.append(
+                    notes.append(_on_an_app(step, name) if is_app else
                         f"Check the tool '{name}' in '{step.name}': it may act on real accounts. "
                         "The plan says that it only reads there, but nothing makes sure of that."
                         if step.only_reads else
@@ -117,6 +118,32 @@ def notes_for_user(
     if (deciding := _of(plan, ModelDecision)) and not has_decision_model:
         notes.append(f"A decision model must be chosen in Settings. Without one, {_names_of(deciding)} always takes the way for unsure answers.")
     return notes
+
+
+def _on_an_app(step: Agent, name: str) -> str:
+    if step.only_reads:
+        return (
+            f"'{step.name}' should only read with '{name}'. Whatever would change something there asks a person first anyway. "
+            "In a schedule nobody is in the chat, so there it is refused."
+        )
+    return (
+        f"'{name}' reads freely in '{step.name}'. What changes something waits for an approval that shows what it will do. Choose a role "
+        "there. Without one, any Builder may answer, and sees the content, for example a draft from somebody's own mailbox."
+    )
+
+
+def connect_first(names: Iterable[str]) -> list[str]:
+    """What people do before a workflow can use these connected apps. Said once, for all of them."""
+    if not (apps := " and ".join(f"'{name}'" for name in names)):
+        return []
+    return [
+        f"Everybody who uses this workflow first connects their own account of {apps}, in the chat app under Settings > Connected accounts. "
+        "A schedule uses the account of whoever last saved the schedule, and a shared bot has none."
+    ]
+
+
+def apps_of(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
+    return [app["name"] for app in apps_in((said for step in _of(plan, Agent) for said in step.tools), tools)]
 
 
 def _ways_out(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
@@ -141,7 +168,7 @@ def claims(plan: Plan, tools: list[CatalogueEntry]) -> list[dict[str, Any]]:
     free = without_approval(plan)
     return [
         {"step": step.name, "tools": outside}
-        for step in _of(plan, Agent) if step.only_reads and (outside := outside_tools(step, tools))
+        for step in _of(plan, Agent) if step.only_reads and (outside := unknown_tools(step, tools))
     ] + [
         {"step": step.name, "tools": [], "text": paid_without_approval(step)}
         for step in _of(plan, Agent) if step.makes and key_of(step.name) in free

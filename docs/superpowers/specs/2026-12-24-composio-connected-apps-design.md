@@ -366,7 +366,7 @@ Where this differs from the sections above, this counts.
 - **Personal accounts only**, so `tools` has no `account_kind` and no `allow_shared_bots` yet. Every app is one tool
   with a fixed id. The version, the rights and the kind of each action are in `connected_apps/catalogue.py`, not in the
   database: `composio_actions` holds only the names that an admin chose. An admin chooses among the actions of the
-  catalogue and cannot add others.
+  catalogue. Apps that an admin adds are different, see [Added apps](#added-apps-2026-12-25).
 - **Definitions of the actions are files**, made by `scripts/refresh_connected_apps.py` from the live API. So nothing is loaded
   from Composio when an agent starts, and a change of a definition is seen in a review. An argument that could name another
   mailbox or a file of the server is not in them, and is refused when a model sends it all the same.
@@ -389,7 +389,39 @@ Where this differs from the sections above, this counts.
 - **Changes in a calendar always ask**, as they can send invitations.
 - Slack sends as the person, so sending there always asks too.
 
+- **Gmail asks for the whole mailbox** (`https://mail.google.com/`) and the address, as Composio does by default. With the
+  narrower `gmail.modify` Google blocks Composio's app: seen live on 2026-12-25.
+
 Not in phase 1: a Connect button inside a chat, approval by the owner of the account only in schedules, attachments.
+
+## Added apps, 2026-12-25
+
+An admin adds any other app with a sign-in of Composio's own on the page Connected apps, without a deployment. The five
+checked apps stay in the code.
+
+- **Read once, then stored.** When the admin saves, the backend reads the chosen actions from Composio and keeps them with
+  their version in `composio_added_apps`. Running an agent asks Composio for no definition. Saving again reads the
+  newest version; an action that is gone is named and refused.
+- **The kind comes from Composio's hints, and the server reads it.** `readOnlyHint` without a hint of creating, updating or
+  deleting reads, unless the name of the action begins with a word such as SEND or DELETE. Everything else always asks,
+  and no builder can turn that off. There is no `writes`.
+- **Not offered**: deprecated actions, and those that need a file, an argument that says whose account is used, or one that
+  LangChain takes for itself (`config`, `run_manager`, `self`). At most 30 actions and 300,000 characters per app.
+- **Known by its id.** The id of the tool begins with 8 fixed bytes and goes on with a hash of the app. So `is_connected_app` needs
+  no database and no cache, and everything that protects a checked app protects an added one: traces, notes, judge,
+  approvals, imports, test areas.
+- **Who may agree** stands in the question itself (`own_account`), set by the server from the tool. The list of the names of the
+  checked apps stays for questions that waited before.
+- **Two rows are saved one after the other.** An action exists only when it is stored and also chosen in `tools`, so a failure in
+  between can only leave fewer actions. An agent that holds an action which has become another kind is refused.
+- An action that asks, but whose name looks like reading, is called `..._execute` for agents, as what a run has done is judged by names.
+  Two actions of an app never have the same name for agents.
+- Lists that people read take `listed`, the same actions without their definitions. Agents use `actions` only.
+- **The rights are changed last**, after the database: when only they fail, the admin reads that the actions are saved.
+- **The planners know every app**, checked or added, from the next planning on: which of its chosen actions run freely and which
+  ask first, by their labels, and not its description. `listed` is read once for each planning, and only when there is an
+  added app. The steps of a deep agent's plan are offered none.
+- The app does not know which action says whose account it is, so an added app shows no name of the account.
 
 ## Tests
 

@@ -1,8 +1,10 @@
-"""The connected apps that an admin can turn on, and what agents may do in each.
+"""The connected apps that we have checked, and what agents may do in each. An admin can add others: see ``added``.
 
 What an action does is said here, not by Composio: ``reads`` needs no approval, everything else asks a person first,
 and ``ALWAYS`` does so whatever a builder has chosen. ``definitions`` holds the description and the arguments of each
 action, as ``scripts/refresh_connected_apps.py`` has read them. The version is fixed, so nothing changes by itself.
+
+``is_connected_app`` is what everything else asks that protects what is read in an app, or done there.
 """
 
 import functools
@@ -14,9 +16,12 @@ from typing import Any, Literal
 
 Kind = Literal["reads", "writes", "always_asks"]
 READS, WRITES, ALWAYS = "reads", "writes", "always_asks"
+CONNECTED_APP = "connected_app"  # in the metadata of a tool of an agent: which of these kinds it is
+OWN_ACCOUNT = "own_account"  # in a question about such a tool: only the owner of the account may say yes
 
 _DEFINITIONS = Path(__file__).parent / "definitions"
 _IDS = uuid.UUID("6f0f2a3e-5d0b-4f0e-9d1c-2b1f7a4c9e10")
+_ADDED = bytes.fromhex("6f0f2a3ec0a98a1d")  # so begins the id of every added app, and of nothing else. Never change it
 
 
 @dataclass(frozen=True)
@@ -25,11 +30,12 @@ class Action:
     label: str  # for people
     kind: Kind
     only: tuple[str, ...] = ()  # the arguments that agents get, when the app has too many
+    called: str = ""  # by agents, where the slug cannot be used
 
     @property
     def name(self) -> str:
         """What agents call it."""
-        return self.slug.lower()
+        return self.called or self.slug.lower()
 
 
 @dataclass(frozen=True)
@@ -42,11 +48,17 @@ class App:
     profile: str  # the action that says whose account it is
     profile_keys: tuple[str, ...]  # where its answer says so, the best first
     actions: tuple[Action, ...]
+    stored: dict[str, dict[str, Any]] | None = None  # the definitions of an added app. None: they are in a file
 
     @property
     def tool_id(self) -> str:
         """Always the same: workflows find the app again when it was turned off and on."""
-        return str(uuid.uuid5(_IDS, self.toolkit))
+        return str(uuid.uuid5(_IDS, self.toolkit)) if self.stored is None else added_tool_id(self.toolkit)
+
+    @property
+    def definitions(self) -> dict[str, dict[str, Any]]:
+        """``description`` and ``input_schema`` of each action, by slug."""
+        return definitions(self.toolkit) if self.stored is None else self.stored
 
     def action(self, slug: str) -> Action | None:
         return next((action for action in self.actions if action.slug == slug), None)
@@ -62,11 +74,14 @@ _DEAL = (
     "hubspot_owner_id", "deal_currency_code", "associations", "custom_properties",
 )
 
+# An app that comes in here can have been added by an admin before, and then has another id there: such a change needs a
+# migration of the rows of tools, of the connections, and of the workflows that hold the id.
 # No action that sends a draft: who approves it would see its id, and neither the recipient nor the text.
 _APPS = (
     App(
         toolkit="gmail", name="Gmail", description="Find, read, draft and send e-mail in the person's own Gmail.",
-        version="20261216_01", scopes=(f"{_GOOGLE}gmail.modify", f"{_GOOGLE}userinfo.email"),
+        # The whole mailbox, as Composio asks by default: Google blocks its app with gmail.modify (seen on 2026-12-25).
+        version="20261216_01", scopes=("https://mail.google.com/", f"{_GOOGLE}userinfo.email"),
         profile="GMAIL_GET_PROFILE", profile_keys=("emailAddress",),
         actions=(
             Action("GMAIL_FETCH_EMAILS", "Find e-mails", READS),
@@ -168,12 +183,34 @@ _APPS = (
 )
 APPS = {app.toolkit: app for app in _APPS}
 _BY_TOOL_ID = {app.tool_id: app for app in _APPS}
+# For questions that were asked before they had ``OWN_ACCOUNT``.
 ACTION_NAMES = frozenset(action.name for app in _APPS for action in app.actions)
 
 
 def app_of(tool_id: str) -> App | None:
-    """The app whose tool this is. None for every other tool."""
+    """The checked app whose tool this is. None for every other tool, also for that of an added app."""
     return _BY_TOOL_ID.get(tool_id)
+
+
+def added_tool_id(toolkit: str) -> str:
+    return str(uuid.UUID(bytes=_ADDED + uuid.uuid5(_IDS, toolkit).bytes[8:]))
+
+
+def is_connected_app(tool_id: Any) -> bool:
+    """Whether this is the tool of a connected app, checked or added, on or off.
+
+    By its id alone, so the answer is the same in every process and is there when the database is not.
+    """
+    try:
+        known = uuid.UUID(str(tool_id))  # a workflow can hold the id in another spelling, and the database finds it all the same
+    except ValueError:
+        return False
+    return str(known) in _BY_TOOL_ID or known.bytes.startswith(_ADDED)
+
+
+def own_account(tool: Any) -> dict[str, bool]:
+    """What a question about this tool says of it besides its call. The tool decides, not the settings of an agent."""
+    return {OWN_ACCOUNT: True} if (getattr(tool, "metadata", None) or {}).get(CONNECTED_APP) else {}
 
 
 @functools.cache

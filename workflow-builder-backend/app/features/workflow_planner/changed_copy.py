@@ -67,7 +67,7 @@ async def make_copy(conversation_id: str, message_id: str, name: str | None) -> 
 
 async def _made_again(wanted: list[dict[str, Any]], saved: Graph, tools: list[CatalogueEntry]) -> tuple[Made, list[str]]:
     """The same checks as when they were proposed: a tool or a model may be gone since."""
-    known = await saved_workflow.known_here(await makers_here())
+    known = await saved_workflow.known_here(await makers_here(), tools)
     try:
         made = apply_changes(check_changes(wanted), saved, known, tools, saved_workflow.view_of(saved, known)[1])
     except PlanRefusedError:

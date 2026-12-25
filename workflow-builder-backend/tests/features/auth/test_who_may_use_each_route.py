@@ -283,6 +283,10 @@ TABLE = {
     "admin": """
         GET /connected-apps
         PUT /connected-apps/logs
+        GET /connected-apps/available
+        GET /connected-apps/{toolkit}/actions
+        GET /connected-apps/{toolkit}/scopes
+        PUT /connected-apps/{toolkit}/scopes
         PUT /connected-apps/{toolkit}
         DELETE /connected-apps/{toolkit}
         POST /operational-roles

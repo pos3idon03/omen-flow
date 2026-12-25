@@ -6,7 +6,7 @@ from typing import Any, Optional
 from cryptography.fernet import InvalidToken
 
 from app.dal.database import db_manager
-from app.models.enums import TransportType
+from app.models.enums import AuthMethod, TransportType
 from app.utils.encryption import decrypt_value, encrypt_value
 from app.utils.logger import get_logger
 
@@ -110,6 +110,12 @@ async def list_tools() -> list[dict[str, Any]]:
     return [_readable(r) for r in result.data]
 
 
+async def connected_apps() -> list[dict[str, Any]]:
+    """The tools of the apps that are on, by name."""
+    rows = db_manager.table(TABLE).select("*").eq("auth_method", AuthMethod.COMPOSIO.value).order("name").execute().data
+    return [_readable(row) for row in rows]
+
+
 async def update_tool(
     tool_id: str,
     data: dict[str, Any],
@@ -132,6 +138,11 @@ async def delete_tool(tool_id: str) -> bool:
         .execute()
     )
     return len(result.data) > 0
+
+
+async def delete_app(tool_id: str, auth_config_id: str) -> None:
+    """The tool of a connected app, only with these sign-in settings: not one that somebody else has just turned on."""
+    db_manager.table(TABLE).delete().eq("id", tool_id).eq("composio_auth_config_id", auth_config_id).execute()
 
 
 async def find_by_source_tool(source_tool: str) -> Optional[dict[str, Any]]:

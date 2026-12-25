@@ -6,16 +6,21 @@ only when the address of the chat app is entered in Composio's settings, so an a
 the address the browser comes back with no ``session_uri``, and then nothing is connected here.
 """
 
+import asyncio
+import json
+import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 from postgrest.exceptions import APIError
 
 from app.dal import connected_apps_dal as dal
 from app.dal import settings_dal, tool_dal
 from app.dal.tool_oauth_dal import is_account_id
-from app.features.tools.connected_apps import composio
-from app.features.tools.connected_apps.catalogue import APPS, App, app_of
+from app.features.tools.connected_apps import added, composio
+from app.features.tools.connected_apps.catalogue import APPS, READS, App, added_tool_id, app_of
 from app.features.tools.oauth.flow import redirect_uris
 from app.models.enums import AuthMethod
 from app.utils.encryption import decrypt_value
@@ -33,6 +38,10 @@ NO_CHECK = (
 _SIGN_IN_TIME = timedelta(hours=1)  # Composio's link ends long before
 _REMOVALS_AT_ONCE = 20
 _LONGEST_WAIT = timedelta(hours=6)
+_MOST_APPS = 50  # in one answer of a search
+_PROPOSED = 12  # actions of a new app
+_MOST_SCOPES = 60
+_SCOPE = re.compile(r"[!-+\--~]{1,300}")  # what can be seen, but no comma: it stands between two of them
 
 
 def _refusal(message: str, status: int) -> WorkflowBuilderError:
@@ -56,10 +65,13 @@ def verifier_address() -> str:
     return redirect_uris()["chat"]
 
 
-def _app(toolkit: str) -> App:
-    if not (app := APPS.get(toolkit)):
+async def _app(toolkit: str) -> App:
+    """A checked app, also when it is off, or an added one that is on."""
+    if app := APPS.get(toolkit):
+        return app
+    if not (row := await tool_dal.get_tool(added_tool_id(toolkit))):
         raise _refusal("There is no such app.", 404)
-    return app
+    return await added.app_of_row(row)
 
 
 async def _settings() -> dict[str, Any]:
@@ -77,13 +89,15 @@ async def _row(app: App) -> dict[str, Any]:
 
 async def overview() -> dict[str, Any]:
     settings = await _settings()
-    rows = {str(row["id"]): row for row in await tool_dal.get_tools_by_ids([app.tool_id for app in APPS.values()])}
+    rows, stored = {str(row["id"]): row for row in await tool_dal.connected_apps()}, await dal.listed_apps()
+    others = [added.shown(row, stored.get(tool_id)) for tool_id, row in rows.items() if not app_of(tool_id)]
     apps = []
-    for app in APPS.values():
+    for app in [*APPS.values(), *others]:
         row = rows.get(app.tool_id)
         chosen = row["composio_actions"] if row else [action.slug for action in app.actions]
         apps.append({
             "toolkit": app.toolkit, "name": app.name, "description": app.description, "enabled": row is not None,
+            "added": app.stored is not None,
             "connected_people": await dal.count_people(app.tool_id) if row else 0,
             "actions": [
                 {"slug": action.slug, "label": action.label, "kind": action.kind, "chosen": action.slug in chosen}
@@ -102,31 +116,214 @@ async def say_logs(logs: str, who: str) -> None:
     await settings_dal.upsert_settings({"composio_logs": logs, "composio_logs_by": who, "composio_logs_at": _now()})
 
 
-async def turn_on(toolkit: str, slugs: list[str]) -> None:
-    """Turn an app on with these actions, or change the actions of one that is on."""
-    app = _app(toolkit)
-    if not (await _settings()).get("composio_logs"):
-        raise _refusal("Say first whether Composio keeps logs.", 409)
-    if not slugs or any(app.action(slug) is None for slug in slugs):
-        raise _refusal(f"Choose at least one of the actions of {app.name}.", 422)
-    actions = [action.slug for action in app.actions if action.slug in slugs]
-    if await tool_dal.update_tool(app.tool_id, {"composio_actions": actions}):
-        return
+async def available(search: str) -> dict[str, Any]:
+    """What an admin can add, at most 50. Without those that are on."""
     try:
-        auth_config_id = await composio.create_sign_in(toolkit, app.scopes)
+        offered = await added.offered()
     except composio.ComposioError as exc:
         raise _unavailable(exc) from None
-    await tool_dal.create_tool({
-        "id": app.tool_id, "name": app.name, "description": app.description, "instructions": "", "source_tool": None,
-        "url": None, "api_key": "", "transport": "http", "tool_type": "mcp", "auth_method": AuthMethod.COMPOSIO.value,
-        "deep_agents": False, "composio_toolkit": toolkit, "composio_auth_config_id": auth_config_id,
-        "composio_actions": actions,
-    })
+    on, wanted = {row["composio_toolkit"] for row in await tool_dal.connected_apps()}, search.strip().lower()
+    found = [
+        app for toolkit, app in offered.items()
+        if toolkit not in on and wanted in f"{toolkit}\n{app['name']}\n{app['description']}".lower()
+    ]
+    return {"apps": found[:_MOST_APPS]}
+
+
+async def actions_of(toolkit: str) -> dict[str, Any]:
+    """What an admin can choose for an app that is added, or can be, and the rights that its sign-in asks for."""
+    if toolkit in APPS:
+        raise _refusal(f"The actions of {APPS[toolkit].name} are in the list of the apps.", 409)
+    row = await tool_dal.get_tool(added_tool_id(toolkit))
+    try:
+        about = row or await _offered(toolkit)
+        (version, actions), scopes = await asyncio.gather(
+            added.read_actions(toolkit),
+            _rights(row) if row else composio.default_scopes(toolkit),
+        )
+    except composio.ComposioError as exc:
+        raise _unavailable(exc) from None
+    if row:
+        chosen = {action.slug for action in (await added.app_of_row(row)).actions}
+    else:
+        chosen = set([slug for slug, action in actions.items() if action["important"] and action["kind"] == READS][:_PROPOSED])
+    return {
+        "toolkit": toolkit, "name": about["name"], "description": about["description"], "version": version, "scopes": scopes,
+        "actions": [{**action, "chosen": slug in chosen} for slug, action in actions.items()],
+    }
+
+
+async def scopes_of(toolkit: str) -> dict[str, Any]:
+    return {"scopes": await _rights(await _row(await _app(toolkit)))}
+
+
+async def _rights(row: dict[str, Any]) -> list[str]:
+    try:
+        return await composio.scopes_of(row["composio_auth_config_id"])
+    except composio.ComposioError as exc:
+        raise _no_rights(exc, row) from None
+
+
+async def _set_rights(row: dict[str, Any], scopes: list[str]) -> None:
+    try:
+        await composio.set_scopes(row["composio_auth_config_id"], scopes)
+    except composio.ComposioError as exc:
+        raise _no_rights(exc, row) from None
+
+
+def _no_rights(exc: composio.ComposioError, row: dict[str, Any]) -> WorkflowBuilderError:
+    """Why the rights of an app that is on were not read or changed."""
+    return _refusal(f"{_gone(row)} Turn it off and {_again(row)}.", 409) if exc.status == 404 else _unavailable(exc)
+
+
+def _gone(row: dict[str, Any]) -> str:
+    return f"The sign-in settings of {row['name']} are gone at Composio."
+
+
+def _again(row: dict[str, Any]) -> str:
+    return "turn it on again" if app_of(str(row["id"])) else "add it again"
+
+
+async def change_scopes(toolkit: str, scopes: list[str]) -> None:
+    """For who connects from now on. An account that is connected keeps the rights that it was given."""
+    app = await _app(toolkit)
+    row = await _row(app)
+    try:
+        scopes = await _checked(scopes, app.scopes, toolkit)
+    except composio.ComposioError as exc:
+        raise _unavailable(exc) from None
+    await _set_rights(row, scopes)
+
+
+async def turn_on(toolkit: str, slugs: list[str], scopes: list[str] | None = None) -> None:
+    """Turn an app on with these actions, or change the actions of one that is on. An app that we have not checked is added.
+
+    ``scopes``: what the sign-in asks for. None leaves it as it is, and for a new app as Composio or the catalogue has it.
+    """
+    if not (await _settings()).get("composio_logs"):
+        raise _refusal("Say first whether Composio keeps logs.", 409)
+    try:
+        if app := APPS.get(toolkit):
+            await _turn_on_checked(app, slugs, scopes)
+        else:
+            await _add(toolkit, slugs, scopes)
+    except composio.ComposioError as exc:
+        raise _unavailable(exc) from None
+
+
+async def _turn_on_checked(app: App, slugs: list[str], scopes: list[str] | None) -> None:
+    if not slugs or any(app.action(slug) is None for slug in slugs):
+        raise _refusal(f"Choose at least one of the actions of {app.name}.", 422)
+    if scopes is not None:
+        scopes = await _checked(scopes, app.scopes, app.toolkit)
+    chosen = [action.slug for action in app.actions if action.slug in slugs]
+    if row := await tool_dal.get_tool(app.tool_id):
+        await _save(row, chosen, scopes)
+    else:
+        await _create(app.tool_id, app.toolkit, app.name, app.description, chosen, app.scopes if scopes is None else scopes)
+
+
+async def _add(toolkit: str, slugs: list[str], scopes: list[str] | None) -> None:
+    """The actions are read from Composio now, and what each of them does is taken from there and not from the browser."""
+    tool_id = added_tool_id(toolkit)
+    row = await tool_dal.get_tool(tool_id)
+    about = row or await _offered(toolkit)
+    slugs = list(dict.fromkeys(slugs))
+    if not 1 <= len(slugs) <= added.MOST_ACTIONS:
+        raise _refusal(f"Choose 1 to {added.MOST_ACTIONS} actions of {about['name']}.", 422)
+    version, actions = await added.read_actions(toolkit)
+    if gone := [slug for slug in slugs if slug not in actions]:
+        raise _refusal(
+            f"{about['name']} has no such action for agents, or not any more: {', '.join(gone)[:500]}. Choose again without it.", 422,
+        )
+    stored = [{key: value for key, value in actions[slug].items() if key != "important"} for slug in slugs]
+    if len(json.dumps(stored, ensure_ascii=False)) > added.MOST_CHARACTERS:
+        raise _refusal(f"The descriptions of these actions of {about['name']} are too long together: choose fewer actions.", 422)
+    if scopes is not None:
+        scopes = await _checked(scopes, (), toolkit)
+
+    if not row:
+        scopes = await composio.default_scopes(toolkit) if scopes is None else scopes
+        await _create(tool_id, toolkit, about["name"], about["description"], slugs, scopes, (version, stored))
+    else:
+        await _save(row, slugs, scopes, (version, stored))
+
+
+async def _save(
+    row: dict[str, Any], actions: list[str], scopes: list[str] | None, definitions: tuple[str, list[dict[str, Any]]] | None = None,
+) -> None:
+    """Change an app that is on. The rights come last, as Composio does not take them back when the database fails."""
+    try:
+        if definitions:  # first: when the next step fails, agents have only what is both stored and was chosen before
+            await dal.save_added_app(str(row["id"]), *definitions)
+        saved = await tool_dal.update_tool(str(row["id"]), {"composio_actions": actions})
+    except (APIError, httpx.HTTPError) as exc:
+        logger.warning("The actions of an app were not saved: toolkit=%s error=%s", row["composio_toolkit"], _code(exc))
+        saved = None
+    if not saved:
+        raise _refusal(f"{row['name']} was not saved, or only in part, perhaps because it was just turned off. Please try again.", 409)
+    if scopes is not None:
+        try:
+            await _set_rights(row, scopes)
+        except WorkflowBuilderError as exc:
+            raise _refusal(f"The actions of {row['name']} are saved, but its rights are not. {exc.message}", exc.status_code) from None
+
+
+def _code(exc: Exception) -> str:
+    """For the log. The text of a database error can repeat what was to be saved."""
+    return f"{type(exc).__name__} {getattr(exc, 'code', None) or ''}".strip()
+
+
+async def _create(
+    tool_id: str, toolkit: str, name: str, description: str, actions: list[str], scopes: Iterable[str],
+    definitions: tuple[str, list[dict[str, Any]]] | None = None,
+) -> None:
+    """Turn it on. ``definitions``: the version and the actions of an added app. When it is not saved, nothing is left."""
+    auth_config_id = await composio.create_sign_in(toolkit, scopes)
+    try:
+        await tool_dal.create_tool({
+            "id": tool_id, "name": name, "description": description, "instructions": "", "source_tool": None,
+            "url": None, "api_key": "", "transport": "http", "tool_type": "mcp", "auth_method": AuthMethod.COMPOSIO.value,
+            "deep_agents": False, "composio_toolkit": toolkit, "composio_auth_config_id": auth_config_id,
+            "composio_actions": actions,
+        })
+        if definitions:  # until they are there the app has no action
+            await dal.save_added_app(tool_id, *definitions)
+    except Exception as exc:
+        logger.error("An app was not saved: toolkit=%s error=%s", toolkit, _code(exc))
+        try:  # also when nobody knows whether the row was made, as after a lost connection
+            await tool_dal.delete_app(tool_id, auth_config_id)
+        except Exception as again:
+            logger.error("An app that was not saved may be left in the list: toolkit=%s error=%s", toolkit, _code(again))
+        await _forget_sign_in(auth_config_id)
+        raise _refusal(f"{name} was not saved, perhaps because somebody else has just saved it. Please try again.", 409) from None
+
+
+async def _forget_sign_in(auth_config_id: str) -> None:
+    try:
+        await composio.remove_sign_in(auth_config_id)
+    except composio.ComposioError as exc:  # nobody can use it: no app here has it
+        logger.warning("Sign-in settings without an app are left at Composio: status=%s", exc.status)
+
+
+async def _offered(toolkit: str) -> dict[str, Any]:
+    if not (about := (await added.offered()).get(toolkit)):
+        raise _refusal("There is no such app.", 404)
+    return about
+
+
+async def _checked(scopes: list[str], usual: Iterable[str], toolkit: str) -> list[str]:
+    """The rights without doubles. ``usual``: those of a checked app. For an added one Composio knows them."""
+    if len(scopes) > _MOST_SCOPES or not all(_SCOPE.fullmatch(scope) for scope in scopes):
+        raise _refusal(f"Enter at most {_MOST_SCOPES} rights, each up to 300 characters without spaces and commas.", 422)
+    if not scopes and (usual or await composio.default_scopes(toolkit)):
+        raise _refusal("Enter at least one right: this app has no sign-in without any.", 422)
+    return list(dict.fromkeys(scopes))
 
 
 async def turn_off(toolkit: str) -> None:
     """Also ends the access to every account that people have connected to it."""
-    app = _app(toolkit)
+    app = await _app(toolkit)
     await dal.delete_connections(app.tool_id)
     await tool_dal.delete_tool(app.tool_id)
 
@@ -139,8 +336,10 @@ async def accounts_of(user_id: str, *, is_admin: bool) -> dict[str, Any]:
     settings = await _settings()
     mine = {str(c["tool_id"]): c for c in await dal.connections_of(user_id)}
     accounts = []
-    for row in await tool_dal.get_tools_by_ids([app.tool_id for app in APPS.values()]):
-        app, connection = app_of(str(row["id"])), mine.get(str(row["id"])) or {}
+    stored = await dal.listed_apps()
+    for row in await tool_dal.connected_apps():
+        tool_id = str(row["id"])
+        app, connection = app_of(tool_id) or added.shown(row, stored.get(tool_id)), mine.get(tool_id) or {}
         status = connection.get("status")
         accounts.append({
             "toolkit": app.toolkit, "name": app.name, "description": app.description,
@@ -156,7 +355,7 @@ async def accounts_of(user_id: str, *, is_admin: bool) -> dict[str, Any]:
 
 async def start(toolkit: str, user_id: str, *, is_admin: bool) -> str:
     """The address where the browser signs in."""
-    app = _app(toolkit)
+    app = await _app(toolkit)
     if not is_account_id(user_id):
         raise _refusal("Only a signed-in account of this app can connect an account to an app.", 400)
     row = await _row(app)
@@ -170,6 +369,8 @@ async def start(toolkit: str, user_id: str, *, is_admin: bool) -> str:
     try:
         address, account_id = await composio.create_link(row["composio_auth_config_id"], user_id, verifier_address())
     except composio.ComposioError as exc:
+        if exc.status == 404:  # waiting does not help
+            raise _refusal(f"{_gone(row)} An admin must turn it off and {_again(row)}.", 409) from None
         raise _unavailable(exc) from None
     try:
         await dal.add_pending(app.tool_id, user_id, account_id)
@@ -199,7 +400,9 @@ async def finish(session_uri: str, user_id: str, *, failed: bool) -> dict[str, s
     if not connection:
         await dal.add_removal(account_id)
         raise _refusal(SIGN_IN_GONE, 400)
-    app = app_of(str(connection["tool_id"]))
+    if not (row := await tool_dal.get_tool(str(connection["tool_id"]))):
+        raise _refusal(SIGN_IN_GONE, 400)  # turned off meanwhile
+    app = await added.app_of_row(row)
     label = await _label(app, user_id, account_id)
     if not await dal.set_status(connection["id"], "active", account_label=label):
         raise _refusal(SIGN_IN_GONE, 400)  # deleted meanwhile, and so it is being removed
@@ -209,7 +412,12 @@ async def finish(session_uri: str, user_id: str, *, failed: bool) -> dict[str, s
 
 
 async def _label(app: App, user_id: str, account_id: str) -> str:
-    """Whose account it is, as the app says. Only shown: without it the account works all the same."""
+    """Whose account it is, as the app says. Only shown: without it the account works all the same.
+
+    Of an added app nobody knows which action says so.
+    """
+    if not app.profile:
+        return ""
     try:
         answer = await composio.execute(app.profile, app.version, user_id, account_id, {}, seconds=15)
         data = answer.get("data") or {}
@@ -220,7 +428,7 @@ async def _label(app: App, user_id: str, account_id: str) -> str:
 
 
 async def disconnect(toolkit: str, user_id: str) -> None:
-    if connection := await dal.connection_of(_app(toolkit).tool_id, user_id):
+    if connection := await dal.connection_of((await _app(toolkit)).tool_id, user_id):
         await dal.delete_connection(connection["id"])
 
 

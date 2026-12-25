@@ -19,7 +19,7 @@ from app.features.claims.corrections import made_whole
 from app.features.tracing.tracing_projects import get_playground_project_name, private_scope, project_scope
 from app.features.shared_files import names
 from app.features.settings.settings_manager import get_fallback_llm_configs, get_system_llm_config
-from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.connected_apps.catalogue import is_connected_app
 from app.features.tools.loaders.composio import approval_marks
 from app.features.tools.tool_instructions import _get_tool_config
 from app.features.tools.tool_manager import (
@@ -372,7 +372,7 @@ async def run_playground(
     nudge_attempts = 0
     _MAX_CONTINUATION_NUDGES = 3
 
-    with project_scope(get_playground_project_name()), private_scope(bool(app_of(tool_id))), calls_of(caller):
+    with project_scope(get_playground_project_name()), private_scope(is_connected_app(tool_id)), calls_of(caller):
         for _iteration in range(MAX_REACT_ITERATIONS):
             try:
                 response: AIMessage = made_whole(await invoke_model(
@@ -508,7 +508,7 @@ async def run_playground(
 
     # What agents would learn from a refusal is that the tool does not work. With them it does: a reviewer is asked.
     # And what it learns is read in the runs of everybody, so nothing of somebody's own account may be in it.
-    if steps and not app_of(tool_id) and not any(refused(s["tool_name"]) for s in steps):
+    if steps and not is_connected_app(tool_id) and not any(refused(s["tool_name"]) for s in steps):
         await _dispatch_playground_memory_extraction(
             tool_id=tool_id,
             tool_name=tool_name,

@@ -9,8 +9,8 @@ from langchain_core.tools import StructuredTool, ToolException
 
 from app.dal import connected_apps_dal, tool_dal
 from app.features.governance.audit_logger import record_app_action
-from app.features.tools.connected_apps import composio
-from app.features.tools.connected_apps.catalogue import ALWAYS, READS, Action, App, app_of, definitions
+from app.features.tools.connected_apps import added, composio
+from app.features.tools.connected_apps.catalogue import ALWAYS, CONNECTED_APP, READS, WRITES, Action, App, app_of, is_connected_app
 from app.utils.config import get_tool_timeout
 from app.utils.errors import ToolNotConfiguredError
 from app.utils.logger import get_logger
@@ -18,7 +18,6 @@ from app.utils.tool_outcome import MAY_BE_DONE, NOTHING_DONE
 
 logger = get_logger(__name__)
 
-CONNECTED_APP = "connected_app"  # in the metadata of a tool: what kind of action it is, see ``catalogue``
 NOT_CONNECTED = "Connect your account for {name} first: in the chat app, under Settings > Connected accounts."
 _NOBODY = (
     "{name} works only with the account of whoever a run acts for, and here that is nobody, as in the test of a single step "
@@ -60,11 +59,10 @@ async def load_connected_app(cfg: dict[str, Any], *, user_id: str) -> list[Any]:
 
 
 async def _saved(tool_id: str) -> tuple[dict[str, Any], App]:
-    app = app_of(tool_id)
-    row = await tool_dal.get_tool(tool_id) if app and composio.available() else None
+    row = await tool_dal.get_tool(tool_id) if is_connected_app(tool_id) and composio.available() else None
     if not row:
-        raise ToolNotConfiguredError(f"{app.name if app else 'This app'} is not turned on.")
-    return row, app
+        raise ToolNotConfiguredError(f"{app.name if (app := app_of(tool_id)) else 'This app'} is not turned on.")
+    return row, await added.app_of_row(row)
 
 
 async def _connection(app: App, user_id: str) -> dict[str, Any]:
@@ -79,7 +77,7 @@ async def _connection(app: App, user_id: str) -> dict[str, Any]:
 
 
 def _tool(app: App, action: Action, user_id: str) -> StructuredTool:
-    definition = definitions(app.toolkit)[action.slug]
+    definition = app.definitions[action.slug]
 
     async def run(**arguments: Any) -> str:  # no partial: LangGraph reads the types of a function
         return await _run(app, action, user_id, arguments)
@@ -111,16 +109,19 @@ async def _run(app: App, action: Action, user_id: str, arguments: dict[str, Any]
 
 
 async def _answer(app: App, action: Action, user_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    known = definitions(app.toolkit)[action.slug]["input_schema"]["properties"]
+    known = app.definitions[action.slug]["input_schema"]["properties"]
     if unknown := sorted(set(arguments) - set(known)):  # such as another mailbox, which a reviewer may not notice
         raise NothingDoneError(f"{action.name} has no argument {', '.join(unknown)}.")
     try:  # again for each call: an agent can hold its tools for longer than the person wants it to
-        row, _ = await _saved(app.tool_id)
+        row, now = await _saved(app.tool_id)
         connection = await _connection(app, user_id)
     except ToolNotConfiguredError as exc:
         raise NothingDoneError(str(exc)) from None
-    if action.slug not in row["composio_actions"]:
+    saved = now.action(action.slug)
+    if not saved or action.slug not in row["composio_actions"]:
         raise NothingDoneError(f"{action.name} was turned off.")
+    if saved.kind != action.kind:  # it may have to ask somebody now, and this agent does not know that yet
+        raise NothingDoneError(f"An admin has just changed what {action.name} is. Start again to use it.")
 
     waits = iter(_WAITS if action.kind == READS else ())
     while True:
@@ -166,7 +167,10 @@ async def _notice_end(app: App, user_id: str) -> bool:
 
 def approval_marks(tools: list[Any] | None) -> dict[str, list[str]]:
     """Which of these tools ask a person before they run, by what they are and not by what a workflow says of them."""
-    kinds = {tool.name: (tool.metadata or {}).get(CONNECTED_APP) for tool in tools or []}
+    strictest = (None, READS, WRITES, ALWAYS)
+    kinds: dict[str, str | None] = {}
+    for tool in tools or []:  # of two with one name nobody knows here which of them an agent gets
+        kinds[tool.name] = max(kinds.get(tool.name), (tool.metadata or {}).get(CONNECTED_APP), key=strictest.index)
     return {
         "asks_first": [name for name, kind in kinds.items() if kind and kind != READS],
         "always_asks": [name for name, kind in kinds.items() if kind == ALWAYS],

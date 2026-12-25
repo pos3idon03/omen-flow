@@ -71,7 +71,8 @@ async def test_only_an_admin_turns_apps_on_and_off(client, as_role, gmail, role)
 
 async def test_an_app_is_turned_on_with_its_rights_and_its_actions_can_change(client, as_role, gmail, fake_db):
     [made] = gmail.auth_configs.values()
-    assert made["toolkit"] == {"slug": "gmail"} and "gmail.modify" in made["auth_config"]["credentials"]["scopes"]
+    assert made["toolkit"] == {"slug": "gmail"} and made["auth_config"]["credentials"]["scopes"] == (
+        "https://mail.google.com/,https://www.googleapis.com/auth/userinfo.email")  # Google blocks gmail.modify
     as_role("Admin", ADMIN)
     assert (await client.put("/connected-apps/gmail", json={"actions": [SEARCH]})).status_code == 204
     assert len(gmail.auth_configs) == 1 and list(await tools_of(ADMIN)) == [SEARCH.lower()]

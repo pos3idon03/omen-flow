@@ -15,6 +15,7 @@ from app.features.claims.corrections import why_not_usable
 from app.features.governance.audit_logger import record_policy_decision, record_tool_invocation
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
+from app.features.tools.connected_apps.catalogue import own_account
 from app.features.tools.web_tools import limited_to
 from app.features.workflow.live_status import tell, tell_tool
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
@@ -441,7 +442,7 @@ async def execute_tool_calls(
                 ask = build_guard_data(
                     call["name"], call.get("args") or {}, node_name, guard_configs[call["name"]],
                     call.get("id") or "",
-                )
+                ) | own_account(tool_map[call["name"]])
                 waiting.append({"ask": ask, "call": call})
                 if activity_context:
                     await activity_manager.log_event(

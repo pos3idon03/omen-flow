@@ -1133,6 +1133,31 @@ ALTER TABLE public.composio_removals ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.composio_connections, public.composio_removals FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE public.composio_connections, public.composio_removals TO service_role;
 
+-- Connected apps that an admin has added: migrations/101_added_apps.sql
+-- listed is for showing only: what an agent may do is always read from actions.
+CREATE TABLE IF NOT EXISTS public.composio_added_apps (
+    tool_id    uuid PRIMARY KEY REFERENCES public.tools(id) ON DELETE CASCADE,
+    version    text NOT NULL CHECK (version <> ''),
+    actions    jsonb NOT NULL,
+    listed     jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT composio_added_apps_actions_check CHECK (jsonb_typeof(actions) = 'array'),
+    -- Also refuses an action without a kind.
+    CONSTRAINT composio_added_apps_kind_check CHECK (
+        NOT jsonb_path_exists(actions, '$[*] ? (!(@.kind == "reads" || @.kind == "always_asks"))')),
+    -- CASE, because jsonb_array_length fails with another error on what is not a list.
+    CONSTRAINT composio_added_apps_listed_check CHECK (
+        CASE WHEN jsonb_typeof(actions) = 'array' AND jsonb_typeof(listed) = 'array'
+             THEN jsonb_array_length(listed) = jsonb_array_length(actions) ELSE false END),
+    CONSTRAINT composio_added_apps_listed_kind_check CHECK (
+        NOT jsonb_path_exists(listed, '$[*] ? (!(@.kind == "reads" || @.kind == "always_asks"))'))
+);
+
+-- Only the backend reads and writes this, as service_role: see 100.
+ALTER TABLE public.composio_added_apps ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.composio_added_apps FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.composio_added_apps TO service_role;
+
 -- The workflow a conversation is about: migrations/098_workflow_planner_workflow_id.sql
 ALTER TABLE public.workflow_planner_conversations
     ADD COLUMN IF NOT EXISTS workflow_id uuid REFERENCES public.workflows(id) ON DELETE CASCADE;

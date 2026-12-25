@@ -6,7 +6,7 @@ import pytest
 
 from app.dal import tool_dal
 from app.features.exchange import export_service
-from app.features.tools.connected_apps.catalogue import APPS
+from app.features.tools.connected_apps.catalogue import APPS, added_tool_id
 from app.features.workflow import workflow_manager
 from app.graph.nodes import crew_agent
 
@@ -204,13 +204,13 @@ async def test_an_approval_is_never_lost_in_silence(client, fake_db) -> None:
     assert [w["field"] for w in warnings] == ["config.skill_approval_configs"] and "'Wrod'" in warnings[0]["message"]
 
 
-async def test_a_file_does_not_say_that_a_connected_app_asks_nobody(client, fake_db) -> None:
+@pytest.mark.parametrize("app", [APPS["gmail"].tool_id, added_tool_id("notion")], ids=["checked", "added"])
+async def test_a_file_does_not_say_that_a_connected_app_asks_nobody(client, fake_db, app) -> None:
     fake_db.tables.clear()
-    gmail = APPS["gmail"].tool_id
-    await add_tool(gmail, "Gmail", auth_method="composio")
-    for settings, kept in (({"enabled": False}, {}), (WITH_ROLE, {gmail: WITH_ROLE})):
-        config, _ = await take(client, fake_db, {"skills": [ref("Gmail")], "skill_approval_configs": {"Gmail": settings}})
-        assert config["skills"] == [gmail] and config["skill_approval_configs"] == kept
+    await add_tool(app, "App", auth_method="composio")
+    for settings, kept in (({"enabled": False}, {}), (WITH_ROLE, {app: WITH_ROLE})):
+        config, _ = await take(client, fake_db, {"skills": [ref("App")], "skill_approval_configs": {"App": settings}})
+        assert config["skills"] == [app] and config["skill_approval_configs"] == kept
 
 
 async def test_an_old_file_works_as_before(client, fake_db) -> None:

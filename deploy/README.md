@@ -121,7 +121,7 @@ This server can place orders. It trades on paper unless `ALPACA_PAPER_TRADE` is 
 
 Choose **OAuth** as the authentication of an HTTP or SSE server. Each person then connects their own
 account: in the builder under Tools, in the chat under Settings > Connected accounts. A run uses the
-account of the person it runs for; a schedule that of the workflow's creator. A shared bot acts for
+account of the person it runs for; a schedule that of whoever last saved the schedule. A shared bot acts for
 nobody, so it has no account. Without a connection the agent runs without the tool and says so.
 
 - Leave **Client ID** empty when the server registers clients itself. Otherwise create an app at the
@@ -151,8 +151,18 @@ answer passes through it. An account belongs to one person, and only runs that a
 4. Turn on an app under **Connected apps**, and connect the first account yourself in the chat, under
    Settings > Connected accounts. That proves step 3, and from then on everybody can connect.
 
+- **Add app** on the same page adds any other app that Composio can sign in to by itself, without a deployment.
+  Choose up to 30 of its actions. Nobody has checked such an app for you: try it with a test account first. What
+  Composio does not clearly mark as reading asks a person each time, and no builder can turn that off.
+- The actions of an added app stay as they were when you saved. Save them again to get the newest version.
+- After you change the actions of any app that is on, the schedule of each workflow with it must be saved again (not the
+  workflow), or it does not run.
+- **Rights** changes what the sign-in asks for, for new connections only. A provider can block a sign-in that asks
+  for other rights than Composio's own: Google does so for some rights of Gmail.
+- Was Gmail already on before the update that brought **Add app**? Open its **Rights** and enter `https://mail.google.com/` and
+  `https://www.googleapis.com/auth/userinfo.email`, or Google goes on blocking the sign-in.
 - Whatever changes something asks a person first. A builder can turn that off for an agent, but not for
-  sending from a personal account. In a schedule nobody is in the chat: choose the approvals page or
+  sending from a personal account, nor in an added app. In a schedule nobody is in the chat: choose the approvals page or
   Slack in the agent's approval settings, or the action is refused.
 - Disconnecting ends the access here at once, and at the app within minutes. When Composio cannot be
   reached it is tried again until it works, so keep the key until then.

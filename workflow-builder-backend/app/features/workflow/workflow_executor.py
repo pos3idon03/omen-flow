@@ -13,13 +13,13 @@ from langchain_core.messages import AIMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
 from langgraph.types import Overwrite
 
-from app.dal import llm_dal, settings_dal, tool_dal
+from app.dal import connected_apps_dal, llm_dal, settings_dal, tool_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.shared_files import names
 from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.templates.template_manager import begin_with_templates
-from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.connected_apps.catalogue import is_connected_app
 from app.features.tools.connection import signs_in_per_person
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, private_scope, project_scope
@@ -272,7 +272,7 @@ class _Run:
     @property
     def reads_accounts(self) -> bool:
         """Whether a step has a connected app, such as the mail of whom the run acts for."""
-        return any(map(app_of, self.tool_map))
+        return any(map(is_connected_app, self.tool_map))
 
     async def record(self, event_type: str, **more: Any) -> None:
         """Add to the activity log. All records of one run share their ``started_at``."""
@@ -536,7 +536,10 @@ async def _manifest_and_tools(workflow_id: str) -> tuple[dict[str, Any], list[di
     from app.features.workflow.workflow_manager import get_manifest
 
     manifest = await get_manifest(workflow_id)
-    return manifest, await tool_dal.get_tools_by_ids(sorted(_extract_tool_map_from_manifest(manifest)))
+    tools = await tool_dal.get_tools_by_ids(sorted(_extract_tool_map_from_manifest(manifest)))
+    # Its row of tools does not show it when the actions of an added app were read again.
+    saved = await connected_apps_dal.added_apps_saved_at([tool["id"] for tool in tools if is_connected_app(tool["id"])])
+    return manifest, [{**tool, "saved_at": saved.get(tool["id"])} if tool["id"] in saved else tool for tool in tools]
 
 
 async def workflow_fingerprint(workflow_id: str) -> tuple[str, bool]:

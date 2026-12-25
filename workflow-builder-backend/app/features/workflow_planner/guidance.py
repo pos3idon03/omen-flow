@@ -7,18 +7,20 @@ from dataclasses import replace
 from typing import Any
 
 from app.dtos.exchange_dto import CURRENT_SCHEMA_VERSION
-from app.features.agents.tool_catalogue import CatalogueEntry
+from app.features.agents.tool_catalogue import CatalogueEntry, asks_first, free_when_off
 from app.features.exchange.import_service import check_bundle
+from app.features.tools.connected_apps.catalogue import WRITES
 from app.features.workflow.arrows import has_supervisor
+from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.features.workflow.workflow_compiler import check_workflow
 from app.features.workflow_planner.builder import outside_tools
 from app.features.workflow_planner.changes import Made
 from app.features.workflow_planner.checks import (
-    code_problems, loop_problem, loops, notes_for_user, paid_without_approval, reached, step_problems, without_approval,
+    code_problems, connect_first, loop_problem, loops, notes_for_user, paid_without_approval, reached, step_problems, without_approval,
 )
 from app.features.workflow_planner.editor_fields import (
-    FIELDS, HIDDEN_BY_MODE, TARGETS, EditorField, Known, as_shown, field_of, guards_in, interrupts_of, kind_of, model_name, read,
-    rule_as_shown, saved_at, switched_on, tool_key, tool_name, tools_in,
+    FIELDS, HIDDEN_BY_MODE, IN_THE_CHAT, TARGETS, EditorField, Known, app_channels, apps_of_step, as_shown, field_of, guards_in, interrupts_of, kind_of,
+    model_name, read, rule_as_shown, saved_at, switched_on, tool_key, tool_name, tools_in,
 )
 from app.features.workflow_planner.plan import Agent, Code, Plan, key_of
 from app.features.workflow_planner.saved_workflow import Graph, as_plan, step_of
@@ -34,6 +36,7 @@ COMPARE = "The app cannot check here whether every step still waits for its appr
 _BEFORE = "This was already so before, and the changes leave it:"
 _MAX_BEFORE = 5
 _GUARD = "Guard Config: "  # and the tool, as the editor calls the approval of its actions
+ON_THE_PAGE = "On, Approvals Page"  # an app asks in the chat unless a person chooses this too
 _MAX_TOLD = 1_500  # characters of a value of the last changes that the model reads again
 
 
@@ -157,16 +160,46 @@ def notes_on_changes(saved: Graph, made: Made, known: Known, tools: list[Catalog
             steps += [added.model_copy(update={"name": name})] if added and kind_of(node) != "code" else []
         else:
             has, asks = tools_in(node, graph.with_steps(known)), guards_in(node, graph.with_steps(known))
+            in_chat = {app for app, channel in app_channels(node, graph.with_steps(known)).items() if channel == IN_THE_CHAT}
             if added:
+                only_reads = added.only_reads and not set(asks) - in_chat
                 has_store = bool(_value(graph, node_id, field_of("agent", "knowledge_store"), known))
                 steps.append(added.model_copy(update={
-                    "name": name, "tools": has, "only_reads": added.only_reads and not asks,
+                    "name": name, "tools": [tool for tool in has if only_reads or tool not in in_chat], "only_reads": only_reads,
                     "needs_knowledge": added.needs_knowledge and not has_store,
                 }))
                 quiet |= {(name, tool) for tool in has if tool not in asks}
-            elif new := set(asks) - set(guards_in(saved.nodes[node_id], saved.with_steps(known))):
+            elif new := set(asks) - in_chat - set(guards_in(saved.nodes[node_id], saved.with_steps(known))):
                 steps.append(Agent.model_construct(name=name, tools=sorted(new), next="End"))
-    return notes_for_user(Plan.model_construct(steps=steps), tools, has_decision_model=has_decision_model, quiet=quiet)
+    had = _apps_in(saved, known)
+    return [
+        *notes_for_user(Plan.model_construct(steps=steps), _without_namesakes(tools, graph, known), has_decision_model=has_decision_model, quiet=quiet),
+        *who_is_asked(made), *connect_first(app for app in _apps_in(graph, known) if app not in had),
+    ]
+
+
+def _without_namesakes(tools: list[CatalogueEntry], graph: Graph, known: Known) -> list[CatalogueEntry]:
+    """A step can hold an older tool with the name of an app. The notes go by names, so then nobody knows what that name does."""
+    known = graph.with_steps(known)
+    others = {
+        name for node in graph.nodes.values() if kind_of(node) == "agent" for name in set(tools_in(node, known)) - set(apps_of_step(node, known))
+    }
+    return [{**tool, "category": "custom"} if tool["name"] in known.apps and tool["name"] in others else tool for tool in tools]
+
+
+def who_is_asked(made: Made) -> list[str]:
+    """How to choose reviewers for an app that asks in the chat. Only a person can: nobody else moves its questions."""
+    return [
+        f"'{app}' in '{made.graph.names[node_id]}' goes on asking the person in the chat. If a reviewer should decide, or a schedule runs this, "
+        f"open {_GUARD}{app} in the Skills tab of the step and choose Approvals Page or Slack as the Notification Channel."
+        for node_id, app in made.asked_in_chat if node_id in made.graph.nodes
+    ]
+
+
+def _apps_in(graph: Graph, known: Known) -> list[str]:
+    """The connected apps that the agents of this workflow have, each once."""
+    known = graph.with_steps(known)
+    return list(dict.fromkeys(app for node in graph.nodes.values() if kind_of(node) == "agent" for app in apps_of_step(node, known)))
 
 
 def claims_on_changes(saved: Graph, made: Made, known: Known, tools: list[CatalogueEntry]) -> list[dict[str, Any]]:
@@ -232,16 +265,35 @@ def _claims_on_tools(saved: Graph, made: Made, known: Known, tools: list[Catalog
         has, asks = tools_in(node, graph.with_steps(known)), guards_in(node, graph.with_steps(known))
         had = tools_in(saved.nodes[node_id], saved.with_steps(known)) if not added else []
         asked = guards_in(saved.nodes[node_id], saved.with_steps(known)) if not added else []
-        if quiet := [tool for tool in asked if tool in has and tool not in asks]:
+        quiet = [tool for tool in asked if tool in has and tool not in asks]
+        new = _outside([tool for tool in has if tool not in had and tool not in asks], tools)
+        apps = {tool: app for tool, (_, app) in apps_of_step(node, graph.with_steps(known)).items()}
+        found += [(name, [tool], _less_asked(apps[tool], name)) for tool in dict.fromkeys([*quiet, *new]) if tool in apps]
+        if quiet := [tool for tool in quiet if tool not in apps]:
             found.append((name, quiet, f"Actions of {_quoted(quiet)} in '{name}' no longer wait for an approval."))
         if not added and not interrupts_of(node) and _others_listed(saved.nodes[node_id], asked, known) - switched_on(node):
             found.append((name, [], f"Some actions in '{name}' waited for an approval only as a deep agent. They no longer wait for an approval."))
-        if new := _outside([tool for tool in has if tool not in had and tool not in asks], tools):
+        if new := [tool for tool in new if tool not in apps]:
             found.append((name, new, (
                 f"The plan says that {_quoted(new)} only reads in '{name}'. Nothing makes sure of that." if added and added.only_reads else
                 f"{_quoted(new)}, new in '{name}', may act on real accounts and does not wait for an approval."
             )))
     return found
+
+
+def _less_asked(app: CatalogueEntry, step: str) -> str:
+    """A connected app whose approval is turned off. Some of its actions ask all the same, and an admin can allow others later."""
+    name, can_run_freely = app["name"], app.get("can_run_freely", True)
+    if free_when_off(app):
+        free = ", ".join(app["actions"][WRITES])
+        return f"'{name}' does this in '{step}' without an approval: {free}. Whatever else it changes asks the person in the chat."
+    later = f"some of them will run in '{step}' without an approval." if can_run_freely else (
+        f"they will ask only the person in the chat in '{step}', and no reviewer. In a schedule they will be refused."
+    )
+    if not asks_first(app):
+        return f"'{name}' only reads now. If an admin later allows changes there, {later}"
+    now = f"What '{name}' changes in '{step}' asks only the person in the chat, and no reviewer. In a schedule it is refused."
+    return f"{now} If an admin later allows other changes there, {later}" if can_run_freely else now
 
 
 def _others_listed(node: dict[str, Any], asked: list[str], known: Known) -> set[str]:
@@ -319,8 +371,14 @@ def _shown(graph: Graph, node_id: str, own: EditorField, known: Known) -> list[t
     if own.key == "rules":
         return [(f"{own.label} {number}", rule_as_shown(rule)) for number, rule in enumerate(value or [], 1)]
     if own.key == "tools_that_ask":
-        tools = tools_in(graph.nodes[node_id], graph.with_steps(known)) if node_id in graph.nodes else []
-        return [(f"{_GUARD}{tool}, {own.label}", "On" if tool in value else "Off") for tool in tools]
+        if node_id not in graph.nodes:
+            return []
+        node, known = graph.nodes[node_id], graph.with_steps(known)
+        by_reviewers = {app for app, channel in app_channels(node, known).items() if channel == DEFAULT_CHANNEL}
+        return [
+            (f"{_GUARD}{tool}, {own.label}", ON_THE_PAGE if tool in by_reviewers else "On" if tool in value else "Off")
+            for tool in tools_in(node, known)
+        ]
     if own.key == "makes" and not value and node_id in graph.nodes:  # the editor shows any model that somebody has chosen
         return [(own.label, model_name(graph.nodes[node_id], graph.with_steps(known)))]
     return [(own.label, as_shown(own, value))]
@@ -342,8 +400,8 @@ def _differences(
         before, after = dict(_shown(then, node_id, own, known)), dict(_shown(now, node_id, own, known))
         for label in dict.fromkeys([*before, *after]):
             old, new = before.get(label), after.get(label)
-            if own.key == "tools_that_ask" and (new is None or (old is None and new == "Off" and not _outside([_tool_of(label)], tools))):
-                continue  # it goes with its tool, or is one that need not ask
+            if own.key == "tools_that_ask" and (new is None or (old is None and _is_so_already(now, node_id, label, new, known, tools))):
+                continue  # it goes with its tool, or the editor has it so
             if old != new:
                 found.append((own, label, old, new))
     return found
@@ -356,8 +414,15 @@ def _to_fill_in(graph: Graph, node_id: str, known: Known, tools: list[CatalogueE
         {"tab": own.tab, "key": own.key, "field": label, "value": value}
         for own in FIELDS[graph.kind(node_id)] if own.key not in TARGETS | hidden for label, value in _shown(graph, node_id, own, known)
         if value != as_shown(own, own.prefilled if own.prefilled is not None else own.default)
-        and (own.key != "tools_that_ask" or value == "On" or _outside([_tool_of(label)], tools))
+        and (own.key != "tools_that_ask" or not _is_so_already(graph, node_id, label, value, known, tools))
     ]
+
+
+def _is_so_already(graph: Graph, node_id: str, label: str, value: str | None, known: Known, tools: list[CatalogueEntry]) -> bool:
+    """Whether a tool that a step has just got needs no hand: one that need not ask, or an app that asks in the chat by itself."""
+    tool = _tool_of(label)
+    in_chat = app_channels(graph.nodes[node_id], graph.with_steps(known)).get(tool) == IN_THE_CHAT
+    return in_chat or (value == "Off" and not _outside([tool], tools))
 
 
 def _hidden(node: dict[str, Any]) -> frozenset[str]:

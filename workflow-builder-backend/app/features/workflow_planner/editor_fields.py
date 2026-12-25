@@ -7,16 +7,19 @@ in it. What is not in here reaches no model and no proposal: keys, addresses, ch
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 from pydantic import Field as Limit
 from pydantic import TypeAdapter
 
+from app.features.agents.tool_catalogue import CatalogueEntry, asks_first
 from app.features.approvals.approval_expiry import MAX_MINUTES, PERIOD_KEY
 from app.features.templates.catalogue import Artifact
 from app.features.templates.placement import placement_in
+from app.features.tools.connected_apps.catalogue import is_connected_app
+from app.features.workflow.pause_gate import guard_channel
 from app.features.workflow_planner.media import Maker
 from app.features.workflow_planner.plan import CodeText, Logo, LongOrEmpty, LongText, Makes, Name, Rule, Sample, ToolName
 
@@ -51,6 +54,7 @@ class Known:
     models: dict[str, str]
     makers: Sequence[Maker] = ()
     artifacts: Sequence[Artifact] = ()
+    apps: Mapping[str, CatalogueEntry] = field(default_factory=dict)  # the connected apps, by their names, if no other tool has the same
 
 
 def _config(*path: str) -> tuple[str, ...]:
@@ -210,7 +214,10 @@ def tool_key(entry: Any) -> str:
 def guards_in(node: dict[str, Any], known: Known) -> list[str]:
     """The tools whose actions wait for an approval, by the switch in the editor or by the own list of a deep agent."""
     listed = set(interrupts_of(node))
-    return _where_all(node, known, lambda entry: tool_key(entry) in switched_on(node) | listed or tool_name(entry, known) in listed)
+    apps = app_channels(node, known)
+    return _where_all(node, known, lambda entry: (
+        tool_key(entry) in switched_on(node) | listed or tool_name(entry, known) in listed or bool(apps.get(tool_name(entry, known)))
+    ))
 
 
 def interrupts_of(node: dict[str, Any]) -> list[str]:
@@ -224,6 +231,41 @@ def interrupts_of(node: dict[str, Any]) -> list[str]:
 def switched_on(node: dict[str, Any]) -> set[str]:
     guards = saved_at(node, _config("skill_approval_configs"))
     return {key for key, own in guards.items() if isinstance(own, dict) and own.get("enabled")} if isinstance(guards, dict) else set()
+
+
+IN_THE_CHAT = "chat"
+
+
+def apps_of_step(node: dict[str, Any], known: Known) -> dict[str, tuple[str, CatalogueEntry]]:
+    """The connected apps of a step by their names, each with the key of its settings.
+
+    An older workflow can hold a whole tool with an address of its own under the name of an app. That one is no app.
+    """
+    entries, found = saved_at(node, _config("skills")), {}
+    for entry in entries if isinstance(entries, list) else []:
+        name, key = tool_name(entry, known), tool_key(entry)
+        of_a_plan = isinstance(entry, dict) and entry.get("tool") == {"name": name, "source_tool": None}
+        if (app := known.apps.get(name)) and (is_connected_app(key) or of_a_plan):
+            found[name] = (key, app)
+    return found
+
+
+def app_channels(node: dict[str, Any], known: Known) -> dict[str, str]:
+    """Where each connected app of a step asks before it changes something, by its name. Empty: a person has turned that off.
+
+    An app asks in the chat until somebody chooses something else, as ``build_guard_lookup`` and guardOf.ts have it.
+    Not in here: an app that only reads, as it never asks.
+    """
+    saved, channels = saved_at(node, _config("skill_approval_configs")), {}
+    for name, (key, app) in apps_of_step(node, known).items():
+        if not asks_first(app):
+            continue
+        own = saved.get(key) if isinstance(saved, dict) else None
+        own = own if isinstance(own, dict) else {}
+        channels[name] = (
+            "" if own.get("enabled") is False else guard_channel(own.get("notification_channel")) if own.get("enabled") else IN_THE_CHAT
+        )
+    return channels
 
 
 def _where_all(node: dict[str, Any], known: Known, asks: Callable[[Any], bool]) -> list[str]:
@@ -261,7 +303,8 @@ def read(node: dict[str, Any], own: EditorField, known: Known) -> Any:
         case "tools":
             return tools_in(node, known)
         case "tools_that_ask":
-            return _where_all(node, known, lambda entry: tool_key(entry) in switched_on(node))
+            apps = app_channels(node, known)
+            return _where_all(node, known, lambda entry: tool_key(entry) in switched_on(node) or bool(apps.get(tool_name(entry, known))))
         case "makes":
             return makes_in(node, known)
         case "templates":

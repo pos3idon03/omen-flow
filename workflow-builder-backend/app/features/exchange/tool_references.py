@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from app.dtos.exchange_dto import ImportWarning
 from app.features.exchange.sanitizer import plain_address
 from app.features.skills.for_agents import CONFIG_KEY as LIBRARY_SKILLS, as_uuid
-from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.connected_apps.catalogue import is_connected_app
 from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL, REVIEWER_CHANNELS
 from app.utils.errors import WorkflowBuilderError
@@ -204,7 +204,7 @@ def _approvals_here(settings_of: dict[str, Any], here: list[_Meant], tools: Tool
     for key, settings in settings_of.items():
         ids = _ids_of_key(key, here, tools)
         for tool_id in filter(None, ids):
-            if app_of(tool_id) and (settings or {}).get("enabled") is False:
+            if is_connected_app(tool_id) and (settings or {}).get("enabled") is False:
                 continue  # whoever wrote the file does not decide here that a connected app asks nobody
             if not (approvals.get(tool_id) or {}).get("enabled"):  # one that is switched off hides no other one
                 approvals[tool_id] = settings

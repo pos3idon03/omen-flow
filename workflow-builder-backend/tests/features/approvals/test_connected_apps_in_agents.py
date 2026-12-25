@@ -14,7 +14,7 @@ from app.graph.nodes.agent_node.llm_setup import load_tools_and_instructions
 from app.graph.nodes.agent_node.tool_execution import build_guard_lookup
 from app.graph.state import IN_APP
 from tests.features.approvals.agent_kit import agent_config, asks, call, in_agent_node, one_agent
-from tests.features.tools.connected_gmail import ADMIN, ANN, BOB, GMAIL, connect, gmail, server  # noqa: F401  fixtures
+from tests.features.tools.connected_gmail import ADMIN, ANN, BOB, GMAIL, NOTION, connect, gmail, server  # noqa: F401  fixtures
 
 SEARCH, LABEL, SEND = "gmail_fetch_emails", "gmail_add_label_to_email", "gmail_send_email"
 MAIL = {"recipient_email": "x@example.com", "subject": "Hi", "body": "Hello"}
@@ -183,7 +183,7 @@ async def test_a_workflow_cannot_say_that_its_copy_of_an_app_asks_nobody(gmail):
 # -- What stays afterwards ------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("skills, notes", [([GMAIL], 0), ([], 2)])
+@pytest.mark.parametrize("skills, notes", [([GMAIL], 0), ([NOTION], 0), ([NOTION.upper()], 0), ([], 2)])
 async def test_neither_the_shared_notes_nor_the_judge_of_a_workflow_learn_from_a_mailbox(run, monkeypatch, skills, notes):
     learned = []
 

@@ -166,7 +166,7 @@ async def test_each_item_can_be_done_and_a_person_may_stop_after_each(panel, sav
     conversation_id, said = await panel.turn("Change it", *[says("So.", *CASES[case])] * 3, workflow_id=WF)
     assert said["message_type"] == "changes", said["content"]
     items = said["metadata"]["changes"]["items"]
-    known = await saved_workflow.known_here([])
+    known = await saved_workflow.known_here([], [])
     first = Editor((await saved_workflow.read_saved(WF))[0], known)
     answer = await panel.client.post(f"{URL}/conversations/{conversation_id}/messages/{said['id']}/copy", json={"name": "End"})
     assert answer.status_code == 201, answer.text

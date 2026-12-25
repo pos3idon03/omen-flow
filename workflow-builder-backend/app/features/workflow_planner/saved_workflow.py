@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.dal import llm_dal, rag_dal, tool_dal
+from app.features.agents.tool_catalogue import CONNECTED_APPS, CatalogueEntry
 from app.features.templates.catalogue import artifacts_here
 from app.features.workflow.arrows import APPROVED, REJECTED, has_supervisor
 from app.features.workflow.workflow_manager import get_manifest
+from app.features.workflow_planner.builder import key_of_tool
 from app.features.workflow_planner.editor_fields import (
-    FIELDS, GONE, OTHER, Known, kind_of, model_name, read, saved_at,
+    FIELDS, GONE, OTHER, Known, app_channels, kind_of, model_name, read, saved_at,
 )
 from app.features.workflow_planner.media import Maker
 from app.features.workflow_planner.plan import (
@@ -71,7 +74,9 @@ class Graph:
         }, default=str))
 
 
-async def known_here(makers: Sequence[Maker]) -> Known:
+async def known_here(makers: Sequence[Maker], tools: Sequence[CatalogueEntry]) -> Known:
+    """``tools`` is the catalogue, for what the connected apps in it may do."""
+    times = Counter(key_of_tool(tool["name"]) for tool in tools)
     return Known(
         steps={},
         tools={str(row["id"]): row["name"] for row in await tool_dal.list_tools()},
@@ -79,6 +84,7 @@ async def known_here(makers: Sequence[Maker]) -> Known:
         models={str(row["id"]): f"{row['vendor_name']}/{row['name']}" for row in await llm_dal.list_llm_configs()},
         makers=makers,
         artifacts=await artifacts_here(),
+        apps={tool["name"]: tool for tool in tools if tool["category"] == CONNECTED_APPS and times[key_of_tool(tool["name"])] == 1},
     )
 
 
@@ -169,6 +175,8 @@ def _step(node: dict[str, Any], known: Known) -> dict[str, Any]:
         said["model"] = model
     if kind == "approval":
         said["has_a_role"] = bool(saved_at(node, ("config", "operational_role_id")))
+    if apps := {app: channel for app, channel in app_channels(node, known).items() if channel}:
+        said["where_apps_ask"] = apps
     if kind == "code":
         said["code_is_approved"] = bool(saved_at(node, ("config", "approved_code_hash")))
     return said | _older(node, known)

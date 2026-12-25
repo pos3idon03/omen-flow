@@ -18,6 +18,7 @@ from langgraph.errors import GraphInterrupt
 from langgraph.types import interrupt
 
 from app.features.claims.corrections import why_not_usable
+from app.features.tools.connected_apps.catalogue import own_account
 from app.features.workflow.live_status import tell_tool
 
 from .reviewed_calls import answer_call, ask_key, call_key, is_approval, is_rejected, not_run, refuse
@@ -76,7 +77,7 @@ class ReviewedTool(BaseTool):
         asked = self.reviews.asked.get(call_key(call))
         ask = asked or build_guard_data(
             self.name, call.get("args") or {}, self.node_name, self.guard, call.get("id") or "",
-        )
+        ) | own_account(self.inner)
         try:
             answer = interrupt({**ask, _REJECTED_BEFORE: self.reviews.rejected})
         except GraphInterrupt:  # there is no answer yet

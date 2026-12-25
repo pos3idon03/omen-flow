@@ -7,7 +7,7 @@ from typing import Any, Callable
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.skills.for_agents import load_skills
 from app.features.skills.package import SkillPackage
-from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.connected_apps.catalogue import is_connected_app
 from app.features.tools.loaders.composio import refusing
 from app.features.workflow.pause_gate import guard_channel
 from app.utils.llm_compat import VendorAdapter
@@ -48,7 +48,7 @@ class AgentTools:
     @property
     def reads_accounts(self) -> bool:
         """Whether it has a connected app, such as the mail of whom it works for."""
-        return any(app_of(m.get("tool_id") or "") for m in self.metadata)
+        return any(is_connected_app(m.get("tool_id")) for m in self.metadata)
 
     def usable(self, tools: list[Any], source: str = "") -> list[Any]:
         """These tools, or in a run of the simulator their mocks. No tool may reach the model another way."""

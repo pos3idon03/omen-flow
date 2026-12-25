@@ -27,7 +27,9 @@ from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow_planner import guidance, saved_workflow, turns
 from app.features.workflow_planner.builder import build_bundle
 from app.features.workflow_planner.changes import Change, Made, apply_changes, check_changes
-from app.features.workflow_planner.checks import claims, find_problems, go_by_images, models_of, notes_for_user, notes_on_costs, try_code
+from app.features.workflow_planner.checks import (
+    apps_of, claims, connect_first, find_problems, go_by_images, models_of, notes_for_user, notes_on_costs, try_code,
+)
 from app.features.workflow_planner.editor_fields import Known
 from app.features.workflow_planner.media import Maker, makers_here
 from app.features.workflow_planner.plan import Code, Plan, PlanRefusedError, check_plan
@@ -132,7 +134,7 @@ async def plan_changes(
     try:
         here = await _here()
         saved, base = await saved_workflow.read_saved(workflow_id)
-        known = await saved_workflow.known_here(here.makers)
+        known = await saved_workflow.known_here(here.makers, here.tools)
         view, cut = saved_workflow.view_of(saved, known)
 
         async def judge(answer: Answer) -> Judged:
@@ -236,7 +238,10 @@ async def _proposal(say: str, plan: Plan, here: _Here, notes: list[str]) -> dict
     return _answer(say or _HERE_IT_IS, turns.PROPOSAL, proposal={
         "plan": plan.model_dump(mode="json"),
         "bundle": build_bundle(plan, here.tools, here.makers, here.artifacts),
-        "notes": [*notes, *notes_for_user(plan, here.tools, has_decision_model=here.has_decision_model), *notes_on_costs(models, go_by_images(plan, here.artifacts))],
+        "notes": [
+            *notes, *notes_for_user(plan, here.tools, has_decision_model=here.has_decision_model),
+            *connect_first(apps_of(plan, here.tools)), *notes_on_costs(models, go_by_images(plan, here.artifacts)),
+        ],
         "claims": claims(plan, here.tools),
         "models": models,
     })
@@ -248,7 +253,7 @@ async def _changes(
     """What the person has to do in the editor. Only a sentence when all of it is so already."""
     items = guidance.items_of(saved, made, known, here.tools)
     if not items:
-        return _answer(ALREADY_SO)
+        return _answer("\n".join(guidance.who_is_asked(made)) or ALREADY_SO)
     makers = guidance.new_makers(saved, made, known)
     models = await models_of(makers, here.makers)
     left_to_do = guidance.notes_on_changes(saved, made, known, here.tools, has_decision_model=here.has_decision_model)
