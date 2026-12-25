@@ -430,3 +430,9 @@ async def test_another_tool_with_the_name_of_an_app_is_not_taken_for_it(panel, s
     save(with_apps("id-gmail"), ARROWS)
     made = await changes_of(panel, set_("Publisher", "tools_that_ask", ["Gmail"]))
     assert "Each action of the tool 'Gmail'" in made["notes"][0] and len(made["notes"]) == 1
+
+
+async def test_a_new_plan_never_asks_the_person_to_choose_the_approvals_page(panel, turn_on):
+    """The step has it already. A model that does not know this sends people to a setting that is right."""
+    await turn_on("gmail", FIND, SEND)
+    assert "has the Approvals Page for it already" in await workflow_prompt(panel)

@@ -58,8 +58,10 @@ EXAMPLE: dict[str, Any] = {
 # After ``how_to_use_apps``. Of a tool under Custom the rules of good workflows speak.
 _APPS_IN_A_WORKFLOW = """\
 - This holds also in a step that only reads. So put no approval before a step only because an app in it asks.
-- A step that gets an app from you has the Approvals Page for it, unless it only reads. In a saved workflow where_apps_ask says \
-where an app asks. Only a person can change that, in the Guard Config of the app in the Skills tab of the step. Say so when it is asked for."""
+- A step that gets an app from you has the Approvals Page for it already, unless it only reads. So it also works in a schedule, and \
+nobody has to choose that page: never ask for it.
+- In a saved workflow where_apps_ask says where an app asks. Only a person can change that, in the Guard Config of the app in the \
+Skills tab of the step. Say so when it is asked for."""
 
 
 def _short(data: Any) -> str:
