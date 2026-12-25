@@ -37,7 +37,7 @@ import OAuthFields, { type OAuthValues } from '../components/tools/OAuthFields';
 import OAuthConnection from '../components/tools/OAuthConnection';
 import BrandIcon from '../components/shared/BrandIcon';
 import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse } from '../types/tool';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isGoogleMaps, isToolAuthorized } from '../types/tool';
+import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isConnectedApp, isGoogleMaps, isToolAuthorized } from '../types/tool';
 import { askFirst } from '../components/shared/askFirst';
 
 type TestStatus = 'idle' | 'testing' | 'success' | 'error';
@@ -107,7 +107,8 @@ const REMOVE_KEY = {
 
 export default function ToolsPage() {
   const navigate = useNavigate();
-  const tools = useToolStore((s) => s.tools);
+  const allTools = useToolStore((s) => s.tools);
+  const tools = useMemo(() => allTools.filter((t) => !isConnectedApp(t)), [allTools]);  // they have a page of their own
   const loading = useToolStore((s) => s.loading);
   const fetchTools = useToolStore((s) => s.fetchTools);
   const createTool = useToolStore((s) => s.createTool);

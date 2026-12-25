@@ -48,12 +48,14 @@ from app.features.skills.for_agents import CONFIG_KEY as LIBRARY_SKILLS, as_uuid
 from app.features.agents.tool_catalogue import format_catalogue_for_prompt
 from app.features.tracing.tracing_projects import (
     get_main_agentic_input_project_name,
+    private_scope,
     project_scope,
 )
 from app.features.settings.settings_manager import get_system_llm_config
 from app.features.templates.template_manager import begin_with_templates
 from app.features.agents.plan_attachments import add_attachments, attachments_of, with_fresh_links
 from app.features.guardrails.pii_guardrails import strictest_guard, text_to_search_with
+from app.features.tools.connected_apps.catalogue import app_of
 from app.features.tools.web_tools import SAID_BEFORE as _SAID_BEFORE, framed
 from app.features.workflow.agent_text import ASKED_NOW, IF_NOT_GIVEN, NO_ANSWER, NO_ORDERS, is_no_answer, quoted
 from app.features.workflow.llm_provider import init_chat_llm_from_db
@@ -506,6 +508,11 @@ async def _detect_step_clarification(
 _SPAN_KIND_ATTR = "openinference.span.kind"
 
 
+def _has_apps(tools: list[dict[str, Any]]) -> bool:
+    """Whether an app such as Gmail is turned on. Then an earlier step or answer may hold something of an account."""
+    return any(app_of(str(tool["id"])) for tool in tools)
+
+
 def _get_tracer():
     """Return an OTel tracer for the deep-agent orchestrator."""
     try:
@@ -724,7 +731,7 @@ async def make_plan(
                     else:
                         yield event
         tools = await allowed_tools(saved_tools)
-        with project_scope(get_main_agentic_input_project_name()):
+        with project_scope(get_main_agentic_input_project_name()), private_scope(_has_apps(saved_tools)):
             span_ctx = (
                 tracer.start_as_current_span(
                     "deep-agent-plan",
@@ -1229,7 +1236,12 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
         logger.warning("Could not init LLM for step summarization: %s", type(exc).__name__)
 
     try:
-        with project_scope(get_main_agentic_input_project_name()):
+        try:
+            has_apps = _has_apps(await tool_dal.list_tools())
+        except Exception as exc:
+            logger.warning("The apps were not read, so the traces get no texts: %s", type(exc).__name__)
+            has_apps = True
+        with project_scope(get_main_agentic_input_project_name()), private_scope(has_apps):
             exec_span_ctx = (
                 run.tracer.start_as_current_span(
                     "deep-agent-execute",

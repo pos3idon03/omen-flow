@@ -8,9 +8,11 @@ import { useRolesStore } from '../../stores/rolesStore';
 interface ApprovalChannelConfigProps {
   value: Partial<SkillApprovalConfig>;
   onChange: (updates: Partial<SkillApprovalConfig>) => void;
+  /** Whether the person in the chat may answer. */
+  offersChat?: boolean;
 }
 
-export default function ApprovalChannelConfig({ value, onChange }: ApprovalChannelConfigProps) {
+export default function ApprovalChannelConfig({ value, onChange, offersChat }: ApprovalChannelConfigProps) {
   const channels = useChannelStore((s) => s.channels);
   const channelsLoading = useChannelStore((s) => s.loading);
   const channelsError = useChannelStore((s) => s.error);
@@ -77,15 +79,19 @@ export default function ApprovalChannelConfig({ value, onChange }: ApprovalChann
           onChange(
             next === 'slack'
               ? { notification_channel: next }
-              : { notification_channel: next, slack_bot_id: undefined, slack_channel_id: undefined },
+              : {
+                  notification_channel: next, slack_bot_id: undefined, slack_channel_id: undefined,
+                  ...(next === 'chat' ? { operational_role_id: undefined } : {}),
+                },
           );
         }}
         options={[
-          { value: 'approvals_page', label: 'Approvals Page (default)' },
+          ...(offersChat ? [{ value: 'chat', label: 'The person in the chat (default)' }] : []),
+          { value: 'approvals_page', label: offersChat ? 'Approvals Page' : 'Approvals Page (default)' },
           { value: 'slack', label: 'Slack' },
         ]}
       />
-      <div className="space-y-3 pl-2 border-l-2 border-accent/40">
+      {channel !== 'chat' && <div className="space-y-3 pl-2 border-l-2 border-accent/40">
         {channel === 'slack' && (
           <>
             <p className="text-sm text-ink-muted">Anyone in this Slack channel can approve.</p>
@@ -110,7 +116,7 @@ export default function ApprovalChannelConfig({ value, onChange }: ApprovalChann
         {channel === 'slack' && (
           <p className="text-xs text-ink-muted">They can also approve in the app.</p>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

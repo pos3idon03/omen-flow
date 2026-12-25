@@ -53,7 +53,7 @@ class CreateToolRequest(BaseModel):
     )
     auth_method: AuthMethod = Field(
         AuthMethod.BEARER,
-        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account)",
+        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account). 'composio' is only read: a connected app",
     )
     deep_agents: bool = Field(
         False,
@@ -122,7 +122,7 @@ class UpdateToolRequest(BaseModel):
     )
     auth_method: Optional[AuthMethod] = Field(
         None,
-        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account)",
+        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account). 'composio' is only read: a connected app",
     )
     deep_agents: Optional[bool] = Field(
         None,
@@ -191,7 +191,7 @@ class ToolResponse(BaseModel):
     )
     auth_method: AuthMethod = Field(
         ...,
-        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account)",
+        description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query', 'oauth' (each person connects an account). 'composio' is only read: a connected app",
     )
     deep_agents: bool = Field(
         ...,

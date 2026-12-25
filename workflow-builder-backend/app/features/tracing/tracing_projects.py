@@ -15,6 +15,7 @@ AGENT_PLANNER_PROJECT = "agent-planner"
 WORKFLOW_PLANNER_PROJECT = "workflow-planner"
 MAIN_AGENTIC_INPUT_PROJECT = "main-agentic-input"
 SIMULATOR_PROJECT = "simulator"
+PRIVATE = "private"  # the tag of ``private_scope``
 _WORKFLOW_PREFIX = "wf"
 _AGENT_PREFIX = "ag"
 _MAX_NAME_LENGTH = 50
@@ -102,6 +103,23 @@ def project_scope(project_name: str):
             "openinference.instrumentation not available; "
             "traces will land in the default project"
         )
+        yield
+
+
+@contextmanager
+def private_scope(is_private: bool):
+    """What happens here leaves only its shape and its costs in the traces: no text of a person's own accounts.
+
+    The exporter takes the texts out, see ``graph_interrupt_span_sanitizer``.
+    """
+    from app.features.tracing.tracing_integration import is_tracing_enabled
+
+    if not is_private or not is_tracing_enabled():
+        yield
+        return
+    from openinference.instrumentation import using_tags
+
+    with using_tags([PRIVATE]):
         yield
 
 

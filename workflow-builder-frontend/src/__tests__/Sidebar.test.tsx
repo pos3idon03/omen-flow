@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import { useUIStore } from '../stores/uiStore';
 import { useAuthStore } from '../stores/authStore';
+import { asRole } from './asRole';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
 
 vi.mock('../components/channels/ChannelsSidebar', () => ({
@@ -53,6 +54,16 @@ describe('Sidebar', () => {
       expect(useAuthStore.getState().user).toBeNull();
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows the connected apps to admins only', async () => {
+    for (const [role, shown] of [['Builder', 0], ['Admin', 1]] as const) {
+      asRole(role);
+      const { unmount } = renderSidebar();
+      await userEvent.click(screen.getByRole('button', { name: 'AI Automation' }));
+      expect(screen.queryAllByRole('link', { name: 'Connected apps' })).toHaveLength(shown);
+      unmount();
     }
   });
 

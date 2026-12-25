@@ -31,6 +31,7 @@ from app.features.claims.check import add_to_material, material_of_run
 from app.features.guardrails.pii_guardrails import holds_back_images
 from app.features.skills.for_agents import READ_SKILL
 from app.features.templates import for_media
+from app.features.tracing.tracing_projects import private_scope
 from app.features.workflow import video_jobs
 from app.features.workflow.agent_text import is_failed_text, is_incomplete, links_left_out, not_made, said_by_agent
 from app.features.workflow.live_status import agent_at_work, tell
@@ -111,7 +112,7 @@ class _Agent:
 async def create_agent_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that executes an agent within the graph."""
     built = await _build(config)
-    equipped: dict[tuple[str, str], _Agent] = {}  # by person and conversation: a loop visits the agent again
+    equipped: dict[tuple[str, str, bool], _Agent] = {}  # by person, conversation and whether they are there: a loop visits the agent again
 
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
         agent = await _for_run(built, state, equipped) if built.tools.per_user else built
@@ -142,7 +143,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         with (
             once_it_has_acted(), memories_for(state.get("agent_id"), config.get("extra_skills") or ()),
             agent_at_work(settings.node_name, settings.pii_guard_config), written_down, video_jobs.works_for(state),
-            for_media.at_work(artifacts),
+            for_media.at_work(artifacts), private_scope(agent.tools.reads_accounts),
         ):
             try:
                 return await run_in_steps(
@@ -157,15 +158,20 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     return agent_node
 
 
-async def _for_run(built: _Agent, state: WorkflowState, equipped: dict[tuple[str, str], _Agent]) -> _Agent:
+async def _for_run(built: _Agent, state: WorkflowState, equipped: dict[tuple[str, str, bool], _Agent]) -> _Agent:
     """``built`` with the tools of whom this run acts for. A compiled workflow serves everybody, and a tool that signs in
     per person must use the account of this run. The model and the other tools stay those of ``built``."""
-    key = (state.get("requester_user_id") or "", state.get("thread_id") or "")
+    key = (state.get("requester_user_id") or "", state.get("thread_id") or "", bool(state.get("channel_type")))
     if key not in equipped:
+        tools = await load_agent_tools(
+            built.settings, user_id=key[0], somebody_there=key[2], reuse=built.tools.reuse,
+        )
+        agent = replace(built, **_made_of(built.settings, built.model, tools))
+        if any(m.get("not_configured") for m in tools.metadata):  # they may connect it and go on in this conversation
+            return agent
         if len(equipped) >= _EQUIPPED_KEPT:
             equipped.pop(next(iter(equipped)))
-        tools = await load_agent_tools(built.settings, user_id=key[0], reuse=built.tools.reuse)
-        equipped[key] = replace(built, **_made_of(built.settings, built.model, tools))
+        equipped[key] = agent
     return equipped[key]
 
 

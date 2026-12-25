@@ -17,6 +17,8 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from app.dal import llm_dal, prompt_dal
 from app.features.approvals.without_reviewer import why_not_run
 from app.features.claims.corrections import made_whole
+from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tracing.tracing_projects import private_scope
 from app.features.workflow.human_message import image_block
 from app.features.llm_vendor.model_info import media_kind
 from app.features.workflow.llm_provider import init_chat_llm_from_db
@@ -236,9 +238,10 @@ async def stream_llm_compare(
         else:
             rounds = 0
             thread_id = f"compare-{uuid.uuid4().hex}"
+            private = any(map(app_of, tool_ids or []))
             while rounds < MAX_TOOL_ROUNDS:
                 rounds += 1
-                with calls_outside_runs("model_comparison"):
+                with calls_outside_runs("model_comparison"), private_scope(private):
                     response: AIMessage = made_whole(await llm.ainvoke(messages), messages)
 
                 text = response.content
@@ -264,9 +267,10 @@ async def stream_llm_compare(
                     })
 
                 messages.append(response)
-                tool_results = await _execute_tool_calls_simple(
-                    response.tool_calls, tool_map, thread_id, refused,
-                )
+                with private_scope(private):
+                    tool_results = await _execute_tool_calls_simple(
+                        response.tool_calls, tool_map, thread_id, refused,
+                    )
                 for tr in tool_results:
                     yield _sse_event({
                         "type": "tool_result",

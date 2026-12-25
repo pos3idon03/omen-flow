@@ -22,7 +22,7 @@ from app.dtos.tool_dto import (
 )
 from app.features.auth import AuthContext
 from app.features.auth.dependencies import get_auth_context, require_builder_dep
-from app.features.tools.connection import NO_AUTH_METHOD, address, connection_fields, leads_elsewhere
+from app.features.tools.connection import NO_AUTH_METHOD, address, connection_fields, leads_elsewhere, refuse_connected_app
 from app.features.tools.oauth import flow as oauth_flow
 from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.tools.tool_tester import test_tool_connection
@@ -57,6 +57,7 @@ async def create_tool(
 ):
     """Register a new MCP or external tool integration."""
     try:
+        refuse_connected_app(request.auth_method)
         if request.url and request.source_tool in BUILTIN_BY_SOURCE:
             raise WorkflowBuilderError("A built-in tool cannot have an address of its own.", status_code=422)
         data = {
@@ -171,6 +172,7 @@ async def update_tool(
         existing = await tool_dal.get_tool(tool_id)
         if not existing:
             raise ToolNotFoundError(tool_id)
+        refuse_connected_app(existing.get("auth_method"), updates.get("auth_method"))
         _ensure_server_stays(existing, updates)
         sources = {existing.get("source_tool"), updates.get("source_tool")}
         updates |= connection_fields(existing, updates, builtin=not sources.isdisjoint(BUILTIN_BY_SOURCE))
@@ -216,6 +218,7 @@ async def delete_tool(
         tool = await tool_dal.get_tool(tool_id)
         if not tool:
             raise ToolNotFoundError(tool_id)
+        refuse_connected_app(tool.get("auth_method"))
         if tool.get("source_tool"):
             raise HTTPException(
                 status_code=400,

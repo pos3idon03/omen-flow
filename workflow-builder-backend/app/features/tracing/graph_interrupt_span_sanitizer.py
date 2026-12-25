@@ -5,6 +5,9 @@ approval). OpenTelemetry instrumentation records that as a span error even
 though the application handles it as an expected pause. This module wraps the
 configured ``SpanExporter`` so spans that only failed due to ``GraphInterrupt``
 are exported with OK status and without the misleading exception event.
+
+It also takes every text out of the spans of a ``private_scope``, and of what
+ends later in the same trace: the spans around them repeat the messages.
 """
 
 from __future__ import annotations
@@ -24,16 +27,36 @@ from opentelemetry.semconv.attributes.exception_attributes import (
 )
 from opentelemetry.trace.status import Status, StatusCode
 
+from app.features.tracing.tracing_projects import PRIVATE
+
+_TAGS = "tag.tags"
+_MOST_TRACES = 10_000
+# Whatever is not here may be a text, or a part of one.
+_WITHOUT_TEXT = frozenset({
+    _TAGS, "openinference.span.kind", "openinference.project.name", "llm.model_name", "llm.provider", "llm.system",
+    "tool.name", "session.id",
+})
+_NUMBERS = ("llm.token_count.", "llm.cost.")
+
 
 class GraphInterruptSanitizingExporter(SpanExporter):
     """Delegates to ``inner`` after rewriting GraphInterrupt-only error spans."""
 
     def __init__(self, inner: SpanExporter) -> None:
         self._inner = inner
+        self._private: dict[int, None] = {}  # traces, the oldest first
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        sanitized = tuple(_maybe_sanitize_span(s) for s in spans)
+        sanitized = tuple(_without_texts(s) if self._is_private(s) else _maybe_sanitize_span(s) for s in spans)
         return self._inner.export(sanitized)
+
+    def _is_private(self, span: ReadableSpan) -> bool:
+        trace = span.context.trace_id
+        if PRIVATE in ((span.attributes or {}).get(_TAGS) or ()):
+            self._private[trace] = None
+            while len(self._private) > _MOST_TRACES:
+                del self._private[next(iter(self._private))]
+        return trace in self._private
 
     def shutdown(self) -> None:
         self._inner.shutdown()
@@ -93,6 +116,16 @@ def _resolve_status_after_filter(
     return prev
 
 
+def _without_texts(span: ReadableSpan) -> ReadableSpan:
+    return _copy(
+        span, events=(), status=Status(_maybe_sanitize_span(span).status.status_code),
+        attributes={
+            key: value for key, value in (span.attributes or {}).items()
+            if key in _WITHOUT_TEXT or key.startswith(_NUMBERS)
+        },
+    )
+
+
 def _maybe_sanitize_span(span: ReadableSpan) -> ReadableSpan:
     filtered_events = tuple(
         e for e in span.events if not _is_graph_interrupt_exception_event(e)
@@ -104,23 +137,21 @@ def _maybe_sanitize_span(span: ReadableSpan) -> ReadableSpan:
     ):
         return span
 
-    attrs = span.attributes
-    attr_copy: dict[str, Any] | None
-    if attrs:
-        attr_copy = dict(attrs)
-    else:
-        attr_copy = None
+    attributes = dict(span.attributes) if span.attributes else None
+    return _copy(span, attributes=attributes, events=filtered_events, status=new_status)
 
+
+def _copy(span: ReadableSpan, *, attributes: dict[str, Any] | None, events: tuple[Any, ...], status: Status) -> ReadableSpan:
     return ReadableSpan(
         name=span.name,
         context=span.context,
         parent=span.parent,
         resource=span.resource,
-        attributes=attr_copy,
-        events=filtered_events,
+        attributes=attributes,
+        events=events,
         links=tuple(span.links),
         kind=span.kind,
-        status=new_status,
+        status=status,
         start_time=span.start_time,
         end_time=span.end_time,
         instrumentation_scope=span.instrumentation_scope,

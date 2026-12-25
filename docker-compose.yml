@@ -57,6 +57,9 @@ x-backend-env: &backend-env
   DOCUMENTS_READER_URL: ${DOCUMENTS_READER_URL:-http://documents-reader:8030}
   # Private hosts where models and MCP servers may run. By default this computer.
   ALLOWED_PRIVATE_HOSTS: ${ALLOWED_PRIVATE_HOSTS-host.docker.internal}
+  # Connected apps such as Gmail. Without a key there are none. See deploy/README.md.
+  COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-}
+  COMPOSIO_REGION: ${COMPOSIO_REGION:-us}
 
 services:
   # ===========================================================================

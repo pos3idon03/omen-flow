@@ -5,6 +5,7 @@ import SettingsSidebar, { MobileSettingsTabs, type SettingsSection } from '../co
 import ThemeToggle from '../components/shared/ThemeToggle';
 import ProfileSection from '../components/settings/ProfileSection';
 import ConnectedAccounts from '../components/settings/ConnectedAccounts';
+import AppAccounts from '../components/settings/AppAccounts';
 import ToolAccounts from '../components/settings/ToolAccounts';
 import ChangePasswordForm from '../components/settings/ChangePasswordForm';
 import TwoFactorSection from '../components/settings/TwoFactorSection';
@@ -34,6 +35,7 @@ function SectionContent({ section }: { section: SettingsSection }) {
     case 'accounts':
       return (
         <div className="space-y-8">
+          <AppAccounts />
           <ToolAccounts />
           <ConnectedAccounts />
         </div>

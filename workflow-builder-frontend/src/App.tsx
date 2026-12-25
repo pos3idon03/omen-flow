@@ -10,6 +10,7 @@ import WorkflowEditorPage from './pages/WorkflowEditorPage';
 import LLMConfigsPage from './pages/LLMConfigsPage';
 import LLMVendorsPage from './pages/LLMVendorsPage';
 import ToolsPage from './pages/ToolsPage';
+import ConnectedAppsPage from './pages/ConnectedAppsPage';
 import PromptsPage from './pages/PromptsPage';
 import SkillsPage from './pages/SkillsPage';
 import ObservabilityPage from './pages/ObservabilityPage';
@@ -59,6 +60,7 @@ export default function App() {
             <Route path="/llm-configs" element={<LLMConfigsPage />} />
             <Route path="/llm-vendors" element={<LLMVendorsPage />} />
             <Route path="/tools" element={<ToolsPage />} />
+            <Route path="/connected-apps" element={<ConnectedAppsPage />} />
             <Route path="/tools/:id/instructions" element={<ToolInstructionsPage />} />
             <Route path="/oauth/callback" element={<OAuthCallbackPage />} />
             <Route path="/approvals" element={<ApprovalsPage />} />

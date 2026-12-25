@@ -1,0 +1,1849 @@
+{
+ "HUBSPOT_CREATE_COMPANY": {
+  "description": "Creates a new HubSpot company.",
+  "input_schema": {
+   "properties": {
+    "about_us": {
+     "description": "Company description or about us information.",
+     "examples": [
+      "We are a leading technology company."
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "address": {
+     "description": "Company street address.",
+     "examples": [
+      "123 Business St"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "address2": {
+     "description": "Additional address information (suite, floor, etc.).",
+     "examples": [
+      "Suite 100"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "annualrevenue": {
+     "description": "Company's annual revenue.",
+     "examples": [
+      "5000000"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "associations": {
+     "description": "List of associations to create with other existing HubSpot objects.",
+     "items": {
+      "description": "Request schema for `Associations`",
+      "properties": {
+       "to__id": {
+        "description": "Id",
+        "type": "string"
+       },
+       "types": {
+        "description": "Types",
+        "items": {
+         "description": "Request schema for `Types`",
+         "properties": {
+          "associationCategory": {
+           "description": "Associationcategory",
+           "enum": [
+            "HUBSPOT_DEFINED",
+            "USER_DEFINED",
+            "INTEGRATOR_DEFINED"
+           ],
+           "type": "string"
+          },
+          "associationTypeId": {
+           "description": "Associationtypeid",
+           "type": "integer"
+          }
+         },
+         "required": [
+          "associationCategory",
+          "associationTypeId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "types"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "city": {
+     "description": "City where the company is located.",
+     "examples": [
+      "San Francisco"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "country": {
+     "description": "Country where the company is located.",
+     "examples": [
+      "United States"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "custom_properties": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Custom properties for the company.",
+     "type": "object"
+    },
+    "description": {
+     "description": "Brief description of the company.",
+     "examples": [
+      "Technology startup focused on AI solutions"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "domain": {
+     "description": "Company's primary domain name.",
+     "examples": [
+      "example.com"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "founded_year": {
+     "description": "Year the company was founded.",
+     "examples": [
+      "2020"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "industry": {
+     "description": "The type of business the company performs. Must be one of HubSpot's predefined industry enum values in SCREAMING_SNAKE_CASE (e.g., COMPUTER_SOFTWARE, FINANCIAL_SERVICES, HOSPITAL_HEALTH_CARE, RETAIL, BIOTECHNOLOGY). See HubSpot's company properties documentation for the full list of ~120 valid values.",
+     "examples": [
+      "COMPUTER_SOFTWARE",
+      "HOSPITAL_HEALTH_CARE",
+      "FINANCIAL_SERVICES"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "is_public": {
+     "description": "Whether the company is publicly traded.",
+     "examples": [
+      "true",
+      "false"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "lifecyclestage": {
+     "description": "Current lifecycle stage of the company.",
+     "examples": [
+      "lead",
+      "customer"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "name": {
+     "description": "Company name.",
+     "examples": [
+      "Acme Corporation"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "numberofemployees": {
+     "description": "Number of employees in the company.",
+     "examples": [
+      "50"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "phone": {
+     "description": "Company's primary phone number.",
+     "examples": [
+      "+1-555-123-4567"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "state": {
+     "description": "State or region where the company is located.",
+     "examples": [
+      "California"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "timezone": {
+     "description": "Company's timezone.",
+     "examples": [
+      "America/Los_Angeles"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "type": {
+     "description": "Type of company.",
+     "examples": [
+      "PROSPECT",
+      "CUSTOMER"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "website": {
+     "description": "Company's website URL.",
+     "examples": [
+      "https://www.example.com"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "zip": {
+     "description": "Company's postal code.",
+     "examples": [
+      "94105"
+     ],
+     "is_property": true,
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_CREATE_CONTACT": {
+  "description": "Creates a new HubSpot contact.",
+  "input_schema": {
+   "properties": {
+    "address": {
+     "description": "The contact's street address, including apartment or unit number.",
+     "examples": [
+      "123 Main St, Apt 4B"
+     ],
+     "type": "string"
+    },
+    "city": {
+     "description": "The city where the contact resides.",
+     "examples": [
+      "Cambridge"
+     ],
+     "type": "string"
+    },
+    "company": {
+     "description": "The name of the company the contact works for. If `associatedcompanyid` is set, this field might be auto-populated.",
+     "examples": [
+      "HubSpot"
+     ],
+     "type": "string"
+    },
+    "country": {
+     "description": "The country where the contact resides.",
+     "examples": [
+      "USA"
+     ],
+     "type": "string"
+    },
+    "custom_properties": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "A dictionary of custom properties to set for the contact. Keys are the internal names of your custom contact properties, and values are the data to set. Example: `{'custom_property_internal_name': 'value_for_custom_property'}`. Note: For common properties with enum values like hs_legal_basis, use the dedicated field instead of custom_properties to ensure proper validation.",
+     "type": "object"
+    },
+    "email": {
+     "description": "The primary email address of the contact. This is a unique identifier for contacts in HubSpot.",
+     "examples": [
+      "testing@hubspot.com"
+     ],
+     "type": "string"
+    },
+    "firstname": {
+     "description": "The contact's first name.",
+     "examples": [
+      "John"
+     ],
+     "type": "string"
+    },
+    "hubspot_owner_id": {
+     "description": "The ID of the HubSpot user who is the current owner of this contact.",
+     "examples": [
+      "5001"
+     ],
+     "type": "string"
+    },
+    "industry": {
+     "description": "The primary industry of the company the contact works for.",
+     "examples": [
+      "Computer Software"
+     ],
+     "type": "string"
+    },
+    "jobtitle": {
+     "description": "The contact's job title.",
+     "examples": [
+      "Marketing Manager"
+     ],
+     "type": "string"
+    },
+    "lastname": {
+     "description": "The contact's last name.",
+     "examples": [
+      "Doe"
+     ],
+     "type": "string"
+    },
+    "lifecyclestage": {
+     "description": "The contact's current stage in your sales and marketing funnel (e.g., 'Lead', 'Marketing Qualified Lead', 'Customer'). These stages are customizable in HubSpot.",
+     "examples": [
+      "lead",
+      "marketingqualifiedlead",
+      "salesqualifiedlead",
+      "opportunity",
+      "customer",
+      "evangelist",
+      "other"
+     ],
+     "type": "string"
+    },
+    "message": {
+     "description": "A free-text message or note often captured from a form submission's message field.",
+     "examples": [
+      "Interested in learning more about your enterprise solutions."
+     ],
+     "type": "string"
+    },
+    "phone": {
+     "description": "The contact's primary phone number (often a business phone).",
+     "examples": [
+      "+1-555-123-4567"
+     ],
+     "type": "string"
+    },
+    "state": {
+     "description": "The state or region where the contact resides.",
+     "examples": [
+      "Massachusetts"
+     ],
+     "type": "string"
+    },
+    "website": {
+     "description": "The URL of the contact's personal or company website.",
+     "examples": [
+      "https://www.example.com"
+     ],
+     "type": "string"
+    },
+    "zip": {
+     "description": "The contact's postal code or ZIP code.",
+     "examples": [
+      "02139"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_CREATE_DEAL": {
+  "description": "Creates a new HubSpot deal.",
+  "input_schema": {
+   "properties": {
+    "amount": {
+     "description": "Total monetary value of the deal.",
+     "examples": [
+      "1000.00",
+      "2500.50"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "associations": {
+     "description": "Associations to create between the new deal and other CRM objects (e.g., contact, company).",
+     "items": {
+      "description": "Specifies associations with other CRM objects.",
+      "properties": {
+       "to": {
+        "additionalProperties": false,
+        "description": "Represents the target object ID for an association.",
+        "properties": {
+         "id": {
+          "description": "Numeric ID of the CRM object to associate with (e.g., '12345').",
+          "type": "string"
+         }
+        },
+        "required": [
+         "id"
+        ],
+        "type": "object"
+       },
+       "to__id": {
+        "description": "Numeric ID of the CRM object (e.g., contact, company) to associate with. Must be a numeric string (e.g., '12345'). Alternative to 'to' field - use either 'to_id' OR 'to', not both.",
+        "examples": [
+         "12345",
+         "67890123"
+        ],
+        "type": "string"
+       },
+       "types": {
+        "description": "List of association types to be created, each defining category and type ID.",
+        "items": {
+         "description": "Defines the type of association between CRM objects.",
+         "properties": {
+          "associationCategory": {
+           "description": "A categorization of the association type. The available categories are `HUBSPOT_DEFINED`, `USER_DEFINED`, and `INTEGRATOR_DEFINED`.",
+           "enum": [
+            "HUBSPOT_DEFINED",
+            "USER_DEFINED",
+            "INTEGRATOR_DEFINED"
+           ],
+           "type": "string"
+          },
+          "associationTypeId": {
+           "description": "Unique ID of the association type, specifying the relationship nature (e.g., deal-contact).",
+           "type": "integer"
+          }
+         },
+         "required": [
+          "associationCategory",
+          "associationTypeId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "types"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "closedate": {
+     "description": "Date (YYYY-MM-DD) or datetime (ISO 8601) when the deal closed or is expected to close.",
+     "examples": [
+      "2023-12-31",
+      "2024-01-15T14:30:00Z"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "custom_properties": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Custom properties for the deal. Keys are internal property names (as defined in your HubSpot account), values are the property values to set. CRITICAL: Enum/dropdown properties have STRICT validation - you MUST use exact values from your HubSpot configuration or the API will reject with INVALID_OPTION error. To find valid values: go to HubSpot Settings > Properties > Deals > [Property Name] > Edit > Field Type Options. Requirements by type: (1) Enum/dropdown: case-sensitive exact match required (check your HubSpot property settings for valid options); (2) Number: numeric strings only, no units (e.g., '12' not '12 months'); (3) Date: ISO 8601 format (e.g., '2024-01-15'); (4) Checkbox: 'true' or 'false'. Properties are account-specific and may not exist in all HubSpot portals. Example: `{'project_type': 'migration', 'priority_level': 'high'}`.",
+     "type": "object"
+    },
+    "deal_currency_code": {
+     "description": "Currency code for deal amount. IMPORTANT: Only currency codes enabled in your HubSpot portal settings are valid. If omitted, defaults to your portal's home currency. To find valid currency codes: go to Settings > Account defaults > Currencies to see your enabled currencies. Common codes include 'USD' and 'EUR', but availability depends on your portal configuration.",
+     "examples": [
+      "USD",
+      "EUR"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "dealname": {
+     "description": "Descriptive name or title of the deal.",
+     "examples": [
+      "New Website Project for Acme Corp",
+      "Q4 Enterprise Software Sale"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "dealstage": {
+     "description": "Valid pipeline stage ID for the deal. IMPORTANT: Stage IDs must be actual values from your HubSpot pipeline configuration - random values, phone numbers, or placeholder text will be rejected by the API with INVALID_OPTION errors. Stage IDs can be either string-based (e.g., 'closedwon', 'closedlost') or numeric strings (e.g., '2317386479') depending on your pipeline setup. You MUST retrieve valid stage IDs using the Pipelines API (GET /crm/v3/pipelines/deals) or from HubSpot Settings > Objects > Deals > Pipelines before setting this field.",
+     "examples": [
+      "closedwon",
+      "closedlost",
+      "2317386479"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "dealtype": {
+     "description": "Type of deal (e.g., 'newbusiness', 'existingbusiness').",
+     "examples": [
+      "newbusiness",
+      "existingbusiness"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "description": {
+     "description": "Detailed text description of the deal.",
+     "examples": [
+      "Initial discussion with client about their needs for a new CRM system.",
+      "Follow-up meeting scheduled to discuss proposal details."
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "hs_next_step": {
+     "description": "Next planned step for this deal.",
+     "examples": [
+      "Send proposal by EOD Friday",
+      "Schedule follow-up call for next week"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "hs_priority": {
+     "description": "Priority level (e.g., 'high', 'medium', 'low').",
+     "examples": [
+      "high",
+      "medium",
+      "low"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "hubspot_owner_id": {
+     "description": "ID of the HubSpot user owning the deal; may be auto-assigned if unspecified.",
+     "examples": [
+      "123456",
+      "789012"
+     ],
+     "is_property": true,
+     "type": "string"
+    },
+    "pipeline": {
+     "description": "ID of the sales pipeline for this deal (required).",
+     "examples": [
+      "default",
+      "sales_pipeline_2"
+     ],
+     "is_property": true,
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_CREATE_NOTE": {
+  "description": "Creates a new HubSpot CRM note. Use when you need to add a timestamped note with optional attachments and associations to contacts, companies, deals, or tickets.",
+  "input_schema": {
+   "properties": {
+    "associations": {
+     "description": "List of associations to link with the note (e.g., contacts, deals, companies).",
+     "items": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "properties": {},
+        "type": "object"
+       }
+      ]
+     },
+     "type": "array"
+    },
+    "custom_properties": {
+     "additionalProperties": true,
+     "description": "A dictionary of custom properties. Boolean-type fields accept 'Yes'/'No', 'true'/'false', 'on'/'off', 'y'/'n' and Python booleans, which are auto-converted to string values ('true'/'false') for HubSpot API compatibility. Numeric strings ('0', '1', '2', etc.) are preserved as-is for number fields.",
+     "type": "object"
+    },
+    "hs_note_body": {
+     "description": "Text content of the note (up to 65,536 characters).",
+     "examples": [
+      "Discussed contract details and next steps."
+     ],
+     "type": "string"
+    },
+    "hs_timestamp": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "integer"
+      }
+     ],
+     "description": "Creation time of the note. Either an ISO-8601 UTC timestamp (e.g., '2021-11-12T15:48:22Z') or Unix milliseconds since epoch.",
+     "examples": [
+      "2021-11-12T15:48:22Z",
+      1636730902000
+     ]
+    },
+    "hubspot_owner_id": {
+     "description": "HubSpot user ID to assign as the creator/owner of this note.",
+     "examples": [
+      "14240720"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "hs_timestamp"
+   ],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_CREATE_TASK": {
+  "description": "Creates a new CRM task record. Use when adding a task with properties and optional associations.",
+  "input_schema": {
+   "properties": {
+    "associations": {
+     "description": "Optional list of associations to link this task with existing CRM records.",
+     "items": {
+      "description": "Defines an association between the new task and another CRM record.",
+      "properties": {
+       "to__id": {
+        "description": "ID of the existing CRM record to associate with this task. Must be a numeric string (e.g., '12345'). Can also be provided via 'to' object with 'id' field (e.g., {\"to\": {\"id\": \"12345\"}}).",
+        "type": "string"
+       },
+       "types": {
+        "description": "List of association type descriptors defining how the task links to the target record.",
+        "items": {
+         "description": "Association type descriptor for linking task with another record.",
+         "properties": {
+          "associationCategory": {
+           "description": "Category of the association (HUBSPOT_DEFINED, USER_DEFINED, or INTEGRATOR_DEFINED).",
+           "enum": [
+            "HUBSPOT_DEFINED",
+            "USER_DEFINED",
+            "INTEGRATOR_DEFINED"
+           ],
+           "type": "string"
+          },
+          "associationTypeId": {
+           "description": "Numeric ID representing the specific type of association.",
+           "type": "integer"
+          }
+         },
+         "required": [
+          "associationCategory",
+          "associationTypeId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "types",
+       "to__id"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "custom_properties": {
+     "additionalProperties": true,
+     "description": "A dictionary of custom properties. Boolean-type fields accept 'Yes'/'No', 'true'/'false', 'on'/'off', 'y'/'n' and Python booleans, which are auto-converted to string values ('true'/'false') for HubSpot API compatibility. Numeric strings ('0', '1', '2', etc.) are preserved as-is for number fields.",
+     "type": "object"
+    },
+    "hs_task_body": {
+     "description": "Notes or body text of the task.",
+     "type": "string"
+    },
+    "hs_task_priority": {
+     "description": "Priority level of the task. Defaults to NONE if not specified.",
+     "enum": [
+      "LOW",
+      "MEDIUM",
+      "HIGH",
+      "NONE"
+     ],
+     "type": "string"
+    },
+    "hs_task_reminders": {
+     "description": "Reminder time for the task in Unix milliseconds.",
+     "type": "integer"
+    },
+    "hs_task_status": {
+     "description": "Current status of the task. Defaults to NOT_STARTED if not specified.",
+     "enum": [
+      "NOT_STARTED",
+      "COMPLETED"
+     ],
+     "type": "string"
+    },
+    "hs_task_subject": {
+     "description": "Title or subject line of the task.",
+     "type": "string"
+    },
+    "hs_task_type": {
+     "description": "Type of the task. Defaults to TODO if not specified.",
+     "enum": [
+      "CALL",
+      "EMAIL",
+      "TODO"
+     ],
+     "type": "string"
+    },
+    "hs_timestamp": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "integer"
+      }
+     ],
+     "description": "Task due date in ISO 8601 format or Unix milliseconds; required."
+    },
+    "hubspot_owner_id": {
+     "description": "ID of the HubSpot owner to assign this task to. This is a numeric string (typically 6-9 digits, e.g., '85424051') that uniquely identifies a user in your HubSpot account. To obtain valid owner IDs, use the HUBSPOT_RETRIEVE_OWNERS action. If omitted, the task will be unassigned.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "hs_timestamp"
+   ],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_GET_COMPANY": {
+  "description": "Retrieves a HubSpot company by its ID.",
+  "input_schema": {
+   "properties": {
+    "archived": {
+     "default": false,
+     "description": "Set to true to include only archived companies; defaults to false (active companies).",
+     "examples": [
+      "true",
+      "false"
+     ],
+     "type": "boolean"
+    },
+    "associations": {
+     "description": "Object types (e.g., 'contacts', 'deals') to include associated object IDs in the response. Accepts a list of strings or a JSON-stringified array (e.g., '[\"contacts\", \"deals\"]').",
+     "examples": [
+      "contacts",
+      "deals",
+      "tickets"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "companyId": {
+     "description": "Unique HubSpot identifier for the company to retrieve.",
+     "examples": [
+      "12345",
+      "67890"
+     ],
+     "type": "string"
+    },
+    "properties": {
+     "description": "Company property names to include in the response; if omitted, only default properties (name, domain, createdate, etc.) are returned. Use \"all\" to retrieve all properties, or specify individual property names. Accepts a list of strings or a JSON-stringified array (e.g., '[\"name\", \"domain\"]').",
+     "examples": [
+      "name",
+      "domain",
+      "industry",
+      "phone",
+      "all"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "propertiesWithHistory": {
+     "description": "Property names for which to include current and historical values in the response. Accepts a list of strings or a JSON-stringified array.",
+     "examples": [
+      "industry",
+      "annual_revenue"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "companyId"
+   ],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_GET_DEAL": {
+  "description": "Retrieves a HubSpot deal by its ID.",
+  "input_schema": {
+   "properties": {
+    "archived": {
+     "default": false,
+     "description": "Set to true to include only archived deals; defaults to false (active deals).",
+     "examples": [
+      "true",
+      "false"
+     ],
+     "type": "boolean"
+    },
+    "associations": {
+     "description": "Object types (e.g., 'contacts', 'companies') for which to retrieve associated IDs.",
+     "examples": [
+      "contacts",
+      "companies",
+      "tickets"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "dealId": {
+     "description": "Unique HubSpot identifier for the deal to retrieve.",
+     "examples": [
+      "12345",
+      "67890"
+     ],
+     "type": "string"
+    },
+    "properties": {
+     "description": "Deal property names to include in the response; if omitted, all available properties are returned.",
+     "examples": [
+      "dealname",
+      "amount",
+      "dealstage",
+      "pipeline"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "propertiesWithHistory": {
+     "description": "Property names for which to include current and historical values in the response.",
+     "examples": [
+      "dealstage",
+      "amount"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "dealId"
+   ],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_READ_CONTACT": {
+  "description": "Retrieves a HubSpot contact by its ID.",
+  "input_schema": {
+   "properties": {
+    "archived": {
+     "description": "Set to true to include only archived contacts; defaults to false (active contacts).",
+     "examples": [
+      "true",
+      "false"
+     ],
+     "type": "boolean"
+    },
+    "associations": {
+     "description": "Object types (e.g., 'companies', 'deals') to include associated object IDs in the response.",
+     "examples": [
+      "companies",
+      "deals",
+      "tickets"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "contactId": {
+     "description": "Unique internal HubSpot CRM object ID for the contact, which must be valid and existing.",
+     "examples": [
+      "12345",
+      "56789"
+     ],
+     "type": "string"
+    },
+    "properties": {
+     "description": "Contact property names to include in the response; if omitted, all available properties are returned.",
+     "examples": [
+      "firstname",
+      "lastname",
+      "email",
+      "phone"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "propertiesWithHistory": {
+     "description": "Property names for which to include current and historical values in the response.",
+     "examples": [
+      "email",
+      "job_title",
+      "lifecyclestage"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "contactId"
+   ],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_RETRIEVE_ALL_PIPELINES_FOR_SPECIFIED_OBJECT_TYPE": {
+  "description": "Retrieves all pipelines in HubSpot for a specified CRM object type, such as deals or tickets.",
+  "input_schema": {
+   "properties": {
+    "objectType": {
+     "description": "The case-sensitive CRM object type (e.g., 'deals', 'tickets') for which to retrieve pipelines; must support pipelines.",
+     "examples": [
+      "deals",
+      "tickets"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "objectType"
+   ],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_RETRIEVE_OWNERS": {
+  "description": "Retrieves a page of HubSpot CRM owners, including their ID, name, email, and user ID. The response may include paging information, but this action does not accept a cursor to retrieve further pages.",
+  "input_schema": {
+   "properties": {},
+   "required": [],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_SEARCH_COMPANIES": {
+  "description": "Searches for HubSpot companies using flexible criteria and filters.",
+  "input_schema": {
+   "properties": {
+    "after": {
+     "description": "Pagination cursor; use `paging.next.after` from a previous response to fetch the next page.",
+     "examples": [
+      "1234567890",
+      "nextTokenMarker"
+     ],
+     "type": "string"
+    },
+    "custom_properties": {
+     "default": [],
+     "description": "Custom company property internal names to include in the response.",
+     "examples": [
+      "['custom_region', 'internal_score']",
+      "['my_company_segment']"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "filterGroups": {
+     "default": [],
+     "description": "Groups of filters to apply to the ticket search.",
+     "items": {
+      "properties": {
+       "filters": {
+        "default": [],
+        "description": "List of filters within this filter group.",
+        "items": {
+         "properties": {
+          "highValue": {
+           "description": "The upper bound value for range filters.",
+           "type": "string"
+          },
+          "operator": {
+           "description": "The filter operator (e.g., EQ, GT, LT, CONTAINS).",
+           "enum": [
+            "EQ",
+            "NEQ",
+            "LT",
+            "LTE",
+            "GT",
+            "GTE",
+            "BETWEEN",
+            "IN",
+            "NOT_IN",
+            "HAS_PROPERTY",
+            "NOT_HAS_PROPERTY",
+            "CONTAINS_TOKEN",
+            "NOT_CONTAINS_TOKEN"
+           ],
+           "type": "string"
+          },
+          "propertyName": {
+           "description": "The name of the property to filter on.",
+           "type": "string"
+          },
+          "value": {
+           "description": "The value to filter on.",
+           "type": "string"
+          },
+          "values": {
+           "description": "List of values to match against for multi-value filters.",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          }
+         },
+         "required": [
+          "propertyName",
+          "operator"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "filter_groups": {
+     "default": [],
+     "description": "List of filter groups; filters within a group are ANDed, and multiple groups are ORed.",
+     "items": {
+      "description": "Defines a group of filters. Filters within a group are ANDed together.",
+      "properties": {
+       "filters": {
+        "description": "List of filter criteria; filters within this list are combined using an AND operator.",
+        "items": {
+         "description": "Defines a single filter criterion to apply when searching for company objects.",
+         "properties": {
+          "highValue": {
+           "description": "Upper bound for a range filter; required and used only when `operator` is `BETWEEN`.",
+           "examples": [
+            "2000000",
+            "ZZZ"
+           ],
+           "type": "string"
+          },
+          "operator": {
+           "description": "Operator defining the filter's logic; determines which other fields (`value`, `values`, `highValue`) are required.",
+           "enum": [
+            "EQ",
+            "NEQ",
+            "LT",
+            "LTE",
+            "GT",
+            "GTE",
+            "BETWEEN",
+            "IN",
+            "NOT_IN",
+            "HAS_PROPERTY",
+            "NOT_HAS_PROPERTY",
+            "CONTAINS_TOKEN",
+            "NOT_CONTAINS_TOKEN"
+           ],
+           "examples": [
+            "EQ",
+            "BETWEEN",
+            "IN"
+           ],
+           "type": "string"
+          },
+          "propertyName": {
+           "description": "The HubSpot company property internal name to filter on. Supports both standard properties (name, domain, annualrevenue, etc.) and custom properties.",
+           "examples": [
+            "annualrevenue",
+            "name",
+            "active_customer"
+           ],
+           "type": "string"
+          },
+          "value": {
+           "description": "Comparison value for `propertyName`; serves as the lower bound when `operator` is `BETWEEN`.",
+           "examples": [
+            "Active",
+            "100000",
+            "example.com"
+           ],
+           "type": "string"
+          },
+          "values": {
+           "default": [],
+           "description": "Values for `IN` or `NOT_IN` operators; required and used only when `operator` is `IN` or `NOT_IN`.",
+           "examples": [
+            "['Prospect', 'Lead']",
+            "['USA', 'Canada']"
+           ],
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          }
+         },
+         "required": [
+          "propertyName",
+          "operator"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "filters"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "limit": {
+     "default": 5,
+     "description": "Maximum number of company records to return.",
+     "examples": [
+      "10",
+      "25",
+      "100"
+     ],
+     "maximum": 200,
+     "type": "integer"
+    },
+    "properties": {
+     "default": [],
+     "description": "HubSpot company property internal names to include in the response. Supports both standard properties and custom properties; a default set is returned if unspecified.",
+     "examples": [
+      "['name', 'domain', 'website']",
+      "['industry', 'city', 'annualrevenue', 'active_customer']"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "query": {
+     "description": "String to search across default text properties of company records.",
+     "examples": [
+      "Global Tech",
+      "Innovations Inc"
+     ],
+     "type": "string"
+    },
+    "sorts": {
+     "default": [],
+     "description": "List of sort objects to define the order of results. Maximum 1 sort allowed.",
+     "examples": [
+      "[{\"propertyName\": \"name\", \"direction\": \"ASCENDING\"}]",
+      "[{\"propertyName\": \"annualrevenue\", \"direction\": \"DESCENDING\"}]"
+     ],
+     "items": {
+      "description": "Defines a sorting rule by specifying a property and direction.",
+      "properties": {
+       "direction": {
+        "description": "The direction of sorting.",
+        "enum": [
+         "ASCENDING",
+         "DESCENDING"
+        ],
+        "examples": [
+         "ASCENDING",
+         "DESCENDING"
+        ],
+        "type": "string"
+       },
+       "propertyName": {
+        "description": "The HubSpot company property internal name to sort the results by. Supports both standard and custom properties.",
+        "examples": [
+         "name",
+         "annualrevenue",
+         "createdate",
+         "active_customer"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "propertyName",
+       "direction"
+      ],
+      "type": "object"
+     },
+     "maxItems": 1,
+     "type": "array"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_SEARCH_CONTACTS_BY_CRITERIA": {
+  "description": "Searches for HubSpot contacts using a text query, specific filter criteria (filters in a group are ANDed, groups are ORed), sorting, and pagination to retrieve selected properties.",
+  "input_schema": {
+   "properties": {
+    "after": {
+     "description": "The cursor token for pagination. Use the `after` value from the `paging.next` object of a previous response to fetch the next set of results. If `None` or an empty string, it fetches the first page.",
+     "type": "string"
+    },
+    "custom_properties": {
+     "default": [],
+     "description": "A list of internal names for custom contact properties to retrieve (e.g., `custom_lead_score`). This is a convenience alias that gets merged into `properties` before the API call - you can also include custom properties directly in the `properties` field instead.",
+     "examples": [
+      "custom_region",
+      "my_internal_score_field"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "filterGroups": {
+     "default": [],
+     "description": "A list of filter groups. HubSpot enforces strict limits: maximum 5 filterGroups and maximum 18 total filters across all groups combined. Filters within a group are ANDed. Multiple groups are ORed. Use filterGroups to search/filter by ANY property (including custom properties) with precise operators. At least one of 'query' or 'filterGroups' must be provided. For custom property filtering (e.g., icp_segment='Construction'), use filterGroups instead of query. Example: `[{'filters': [{'propertyName': 'icp_segment', 'operator': 'EQ', 'value': 'Construction'}]}]`. If you need more filter groups or filters, split your search into multiple requests.",
+     "examples": [
+      "{'filters': [{'propertyName': 'email', 'operator': 'EQ', 'value': 'test@example.com'}]}",
+      "{'filters': [{'propertyName': 'lifecyclestage', 'operator': 'IN', 'values': ['lead', 'marketingqualifiedlead']}]}",
+      "{'filters': [{'propertyName': 'icp_segment', 'operator': 'EQ', 'value': 'Construction'}]}"
+     ],
+     "items": {
+      "description": "Defines a group of filters. Filters within a group are ANDed. Multiple filter groups in a search request are ORed.",
+      "properties": {
+       "filters": {
+        "description": "A list of at most 6 filter criteria objects. All filters within this list are combined using AND logic.",
+        "items": {
+         "description": "Represents a single filter criterion for searching contacts, specifying a property, operator, and value(s).",
+         "properties": {
+          "highValue": {
+           "description": "The higher bound value for a `BETWEEN` operation. Required and only used when `operator` is `BETWEEN`.",
+           "examples": [
+            "1000.00",
+            "2023-12-31"
+           ],
+           "type": "string"
+          },
+          "operator": {
+           "description": "The operator to use for filtering (e.g., `EQ`, `NEQ`, `LT`, `BETWEEN`, `IN`). Determines how the `propertyName` is compared with `value`, `values`, or `highValue`. See `OperatorEnm` for all options.",
+           "enum": [
+            "EQ",
+            "NEQ",
+            "LT",
+            "LTE",
+            "GT",
+            "GTE",
+            "BETWEEN",
+            "IN",
+            "NOT_IN",
+            "HAS_PROPERTY",
+            "NOT_HAS_PROPERTY",
+            "CONTAINS_TOKEN",
+            "NOT_CONTAINS_TOKEN"
+           ],
+           "examples": [
+            "EQ",
+            "NEQ",
+            "CONTAINS_TOKEN"
+           ],
+           "type": "string"
+          },
+          "propertyName": {
+           "description": "The HubSpot contact property to filter on. Supports both standard properties (email, lifecyclestage, etc.) and custom properties. IMPORTANT: To filter by contact ID, use 'hs_object_id' (not 'id').",
+           "examples": [
+            "email",
+            "lifecyclestage",
+            "annualrevenue",
+            "hs_object_id",
+            "custom_field"
+           ],
+           "type": "string"
+          },
+          "value": {
+           "description": "The value to compare the property against. Required for most operators (e.g., `EQ`, `LT`). Must NOT be set with `IN`, `NOT_IN`, `HAS_PROPERTY`, `NOT_HAS_PROPERTY` operators. For datetime properties (createdate, lastmodifieddate, etc.), use epoch milliseconds (e.g., '1609459200000'). Relative time strings like '24h', '7d', '24 hours ago' are automatically converted to epoch milliseconds.",
+           "examples": [
+            "john.doe@example.com",
+            "New York",
+            "123",
+            "1609459200000",
+            "24h",
+            "7d"
+           ],
+           "type": "string"
+          },
+          "values": {
+           "description": "A list of values for `IN` or `NOT_IN` operations. Required and only used when `operator` is `IN` or `NOT_IN`. Maximum 100 values allowed per filter (HubSpot API constraint). If you need more than 100 values, split into multiple filter groups (groups are ORed, preserving the logic).",
+           "examples": [
+            "customer",
+            "lead",
+            "subscriber"
+           ],
+           "items": {
+            "type": "string"
+           },
+           "maxItems": 100,
+           "type": "array"
+          }
+         },
+         "required": [
+          "propertyName",
+          "operator"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "filters"
+      ],
+      "type": "object"
+     },
+     "maxItems": 5,
+     "type": "array"
+    },
+    "limit": {
+     "default": 5,
+     "description": "The maximum number of contacts to return.",
+     "examples": [
+      10,
+      25,
+      100
+     ],
+     "maximum": 200,
+     "type": "integer"
+    },
+    "properties": {
+     "default": [],
+     "description": "A list of contact property internal names to include in the response. Supports both standard properties (firstname, email, etc.) and custom properties. If omitted, a default set is returned.",
+     "examples": [
+      "firstname",
+      "lastname",
+      "email",
+      "hs_object_id",
+      "custom_field"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "query": {
+     "description": "A string to search across HubSpot's default searchable contact properties ONLY: firstname, lastname, email, phone, hs_additional_emails, hs_object_id, hs_searchable_calculated_phone_number, company. IMPORTANT: This does NOT search custom properties. To search/filter by custom properties (e.g., 'icp_segment', 'lead_source'), use filterGroups with specific property filters instead. At least one of 'query' or 'filterGroups' must be provided.",
+     "examples": [
+      "John Doe",
+      "Acme Corp",
+      "support@example.com"
+     ],
+     "type": "string"
+    },
+    "sorts": {
+     "default": [],
+     "description": "A list containing at most one sort criterion. The criterion specifies a contact `propertyName` and a sort `direction`. Example: `[{'propertyName': 'lastname', 'direction': 'ASCENDING'}]` sorts contacts by last name.",
+     "examples": [
+      "{'propertyName': 'lastmodifieddate', 'direction': 'DESCENDING'}",
+      "{'propertyName': 'email', 'direction': 'ASCENDING'}"
+     ],
+     "items": {
+      "description": "Defines a sorting criterion for search results, including the property name and sort direction.",
+      "properties": {
+       "direction": {
+        "description": "The direction for sorting (`ASCENDING` or `DESCENDING`). See `DirectionEnm` for options.",
+        "enum": [
+         "ASCENDING",
+         "DESCENDING"
+        ],
+        "type": "string"
+       },
+       "propertyName": {
+        "description": "The HubSpot contact property to sort by. Supports both standard and custom property internal names.",
+        "type": "string"
+       }
+      },
+      "required": [
+       "propertyName",
+       "direction"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_SEARCH_DEALS": {
+  "description": "Searches for HubSpot deals using flexible criteria and filters.",
+  "input_schema": {
+   "properties": {
+    "after": {
+     "description": "Pagination token from a previous response's `paging.next.after` to fetch the next page; omit for the first page. Note: HubSpot's search API has a hard limit of 10,000 total results - the 'after' value must be less than 10000.",
+     "examples": [
+      "1234567890"
+     ],
+     "type": "string"
+    },
+    "custom_properties": {
+     "default": [],
+     "description": "User-defined custom property internal names (not standard HubSpot properties) to include in the response.",
+     "examples": [
+      [
+       "custom_property_1",
+       "custom_property_2"
+      ],
+      [
+       "region_code",
+       "lead_source_detail"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "filterGroups": {
+     "default": [],
+     "description": "Filter groups to apply to the search. Filters within a group are ANDed; groups are ORed.",
+     "examples": [
+      "[{\"filters\": [{\"propertyName\": \"dealstage\", \"operator\": \"EQ\", \"value\": \"appointmentscheduled\"}]}]",
+      "[{\"filters\": [{\"propertyName\": \"amount\", \"operator\": \"GT\", \"value\": \"5000\"}, {\"propertyName\": \"pipeline\", \"operator\": \"EQ\", \"value\": \"default\"}]}]"
+     ],
+     "items": {
+      "description": "A group of filters where individual filters are combined using AND logic; multiple filter groups are combined using OR logic.",
+      "properties": {
+       "filters": {
+        "description": "Filter criteria to apply within this group.",
+        "items": {
+         "description": "Defines a single filter criterion used within a filter group.",
+         "properties": {
+          "highValue": {
+           "description": "Higher bound value for a property, used only when operator is `BETWEEN`.",
+           "examples": [
+            "2023-12-31"
+           ],
+           "type": "string"
+          },
+          "operator": {
+           "description": "Comparison operator defining how the property's value is compared against `value`, `values`, or `highValue`.",
+           "enum": [
+            "EQ",
+            "NEQ",
+            "LT",
+            "LTE",
+            "GT",
+            "GTE",
+            "BETWEEN",
+            "IN",
+            "NOT_IN",
+            "HAS_PROPERTY",
+            "NOT_HAS_PROPERTY",
+            "CONTAINS_TOKEN",
+            "NOT_CONTAINS_TOKEN"
+           ],
+           "examples": [
+            "EQ",
+            "NEQ",
+            "LT",
+            "LTE",
+            "GT",
+            "GTE",
+            "BETWEEN",
+            "IN",
+            "NOT_IN",
+            "HAS_PROPERTY",
+            "NOT_HAS_PROPERTY",
+            "CONTAINS_TOKEN",
+            "NOT_CONTAINS_TOKEN"
+           ],
+           "type": "string"
+          },
+          "propertyName": {
+           "description": "Internal name of the HubSpot deal property to filter on. Supports both standard properties and custom properties.",
+           "examples": [
+            "dealname",
+            "amount",
+            "closedate",
+            "custom_field"
+           ],
+           "type": "string"
+          },
+          "value": {
+           "description": "Value to compare the property against; used for operators other than `BETWEEN`, `IN`, `NOT_IN`, `HAS_PROPERTY`, and `NOT_HAS_PROPERTY`.",
+           "examples": [
+            "New Deal",
+            "1000",
+            "2023-01-01"
+           ],
+           "type": "string"
+          },
+          "values": {
+           "description": "Values to match for the property, used only when operator is `IN` or `NOT_IN`.",
+           "examples": [
+            [
+             "Value1",
+             "Value2"
+            ],
+            [
+             "Pending",
+             "Closed Won"
+            ]
+           ],
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          }
+         },
+         "required": [
+          "propertyName",
+          "operator"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "filters"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "limit": {
+     "default": 5,
+     "description": "Maximum number of deal records to return.",
+     "examples": [
+      10,
+      25,
+      100
+     ],
+     "maximum": 200,
+     "type": "integer"
+    },
+    "properties": {
+     "default": [],
+     "description": "HubSpot deal property internal names to include in the response. Supports both standard and custom properties; a default set is returned if omitted.",
+     "examples": [
+      [
+       "dealname",
+       "amount",
+       "closedate"
+      ],
+      [
+       "pipeline",
+       "dealstage",
+       "hubspot_owner_id",
+       "custom_field"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "query": {
+     "description": "String to search across default text properties in deals for records containing this string.",
+     "examples": [
+      "Urgent deal",
+      "Q4 Renewal"
+     ],
+     "type": "string"
+    },
+    "sorts": {
+     "default": [],
+     "description": "Sort order for results. If multiple sort objects are provided, they are applied in the given order.",
+     "examples": [
+      "[{\"propertyName\": \"closedate\", \"direction\": \"DESCENDING\"}]",
+      "[{\"propertyName\": \"amount\", \"direction\": \"ASCENDING\"}, {\"propertyName\": \"dealname\", \"direction\": \"ASCENDING\"}]"
+     ],
+     "items": {
+      "description": "Defines a sorting rule by a specific property and direction.",
+      "properties": {
+       "direction": {
+        "description": "Direction of sorting.",
+        "enum": [
+         "ASCENDING",
+         "DESCENDING"
+        ],
+        "examples": [
+         "ASCENDING",
+         "DESCENDING"
+        ],
+        "type": "string"
+       },
+       "propertyName": {
+        "description": "Internal name of the HubSpot deal property to sort by. Supports both standard and custom properties.",
+        "examples": [
+         "dealname",
+         "closedate",
+         "amount",
+         "custom_field"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "propertyName",
+       "direction"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_UPDATE_COMPANY": {
+  "description": "Updates properties for an existing HubSpot company.",
+  "input_schema": {
+   "properties": {
+    "companyId": {
+     "description": "Unique HubSpot identifier for the company to be updated. Can be provided as a string or number.",
+     "examples": [
+      "12345",
+      "67890"
+     ],
+     "type": "string"
+    },
+    "properties": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Company properties to update. Keys are internal HubSpot property names; use an empty string to clear a property. Common properties and their expected formats: 'name' (string), 'domain' (string, e.g., 'example.com'), 'phone' (string), 'website' (URL string), 'industry' (enum - must use HubSpot's predefined SCREAMING_SNAKE_CASE values, e.g., COMPUTER_SOFTWARE, FINANCIAL_SERVICES, HOSPITAL_HEALTH_CARE, RETAIL, BIOTECHNOLOGY; see HubSpot docs for the full list), 'annualrevenue' (numeric string only, e.g., '150000000' - do NOT include currency symbols, words, or text), 'numberofemployees' (numeric string, e.g., '500'), 'description' (string), 'city' (string), 'state' (string), 'country' (string), 'zip' (string). Read-only properties cannot be updated and will result in an error.",
+     "examples": [
+      "{\"name\": \"Updated Company Name\", \"industry\": \"COMPUTER_SOFTWARE\"}",
+      "{\"domain\": \"newdomain.com\", \"annualrevenue\": \"5000000\"}"
+     ],
+     "type": "object"
+    }
+   },
+   "required": [
+    "companyId",
+    "properties"
+   ],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_UPDATE_CONTACT": {
+  "description": "Updates properties for an existing HubSpot contact. Known read-only properties are filtered out; if no properties remain, the current contact is returned without an update.",
+  "input_schema": {
+   "properties": {
+    "contactId": {
+     "description": "Unique HubSpot identifier for the contact to be partially updated. Can also be provided as 'contact_id' (snake_case).",
+     "examples": [
+      "12345",
+      "50021"
+     ],
+     "type": "string"
+    },
+    "custom_properties": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Custom HubSpot properties to update. Use this for any custom properties you've created in your HubSpot account. Keys must be the internal property names (e.g., 'my_custom_field'). Values must be strings. Use HUBSPOT_LIST_CONTACT_PROPERTIES with custom_only=true to discover available custom property names. These are merged with standard properties before sending to the API.",
+     "type": "object"
+    },
+    "properties": {
+     "additionalProperties": false,
+     "description": "Standard HubSpot contact properties. Use these for common contact fields.",
+     "properties": {
+      "address": {
+       "description": "Full street address.",
+       "type": "string"
+      },
+      "annualrevenue": {
+       "description": "Annual revenue (numeric value stored as string).",
+       "type": "string"
+      },
+      "city": {
+       "description": "City of residence.",
+       "type": "string"
+      },
+      "company": {
+       "description": "Company name.",
+       "type": "string"
+      },
+      "company_size": {
+       "description": "Company size (e.g., '1-10 employees', '500+ employees').",
+       "type": "string"
+      },
+      "country": {
+       "description": "Country of residence.",
+       "type": "string"
+      },
+      "date_of_birth": {
+       "description": "Date of birth (e.g., 'YYYY-MM-DD').",
+       "type": "string"
+      },
+      "degree": {
+       "description": "Highest educational degree.",
+       "type": "string"
+      },
+      "email": {
+       "description": "Primary email address (HubSpot unique identifier by default).",
+       "type": "string"
+      },
+      "fax": {
+       "description": "Fax number.",
+       "type": "string"
+      },
+      "field_of_study": {
+       "description": "Primary field of academic study.",
+       "type": "string"
+      },
+      "firstname": {
+       "description": "First name.",
+       "type": "string"
+      },
+      "gender": {
+       "description": "Gender (e.g., 'Male', 'Female', 'Other').",
+       "type": "string"
+      },
+      "graduation_date": {
+       "description": "Graduation date (e.g., 'YYYY-MM-DD').",
+       "type": "string"
+      },
+      "hs_additional_emails": {
+       "description": "Semicolon-separated additional email addresses.",
+       "type": "string"
+      },
+      "hs_lead_status": {
+       "description": "Lead status. Valid values: NEW, OPEN, IN_PROGRESS, OPEN_DEAL, UNQUALIFIED, ATTEMPTED_TO_CONTACT, CONNECTED, BAD_TIMING.",
+       "type": "string"
+      },
+      "hubspot_owner_id": {
+       "description": "ID of the HubSpot user owning this contact.",
+       "type": "string"
+      },
+      "industry": {
+       "description": "Industry of contact or company.",
+       "type": "string"
+      },
+      "job_function": {
+       "description": "Job function or department (e.g., 'Marketing', 'Sales', 'Engineering').",
+       "type": "string"
+      },
+      "jobtitle": {
+       "description": "Job title.",
+       "type": "string"
+      },
+      "lastname": {
+       "description": "Last name.",
+       "type": "string"
+      },
+      "lifecyclestage": {
+       "description": "Current lifecycle stage. Valid values: subscriber, lead, marketingqualifiedlead, salesqualifiedlead, opportunity, customer, evangelist, other.",
+       "examples": [
+        "subscriber",
+        "lead",
+        "marketingqualifiedlead",
+        "salesqualifiedlead",
+        "opportunity",
+        "customer",
+        "evangelist",
+        "other"
+       ],
+       "type": "string"
+      },
+      "marital_status": {
+       "description": "Marital status (e.g., 'Single', 'Married').",
+       "type": "string"
+      },
+      "message": {
+       "description": "General message/note, often from form submission.",
+       "type": "string"
+      },
+      "mobilephone": {
+       "description": "Mobile phone number.",
+       "type": "string"
+      },
+      "numemployees": {
+       "description": "Number of employees in company (numeric value as string).",
+       "type": "string"
+      },
+      "phone": {
+       "description": "Primary phone number.",
+       "type": "string"
+      },
+      "salutation": {
+       "description": "Salutation (e.g., 'Mr.', 'Ms.', 'Dr.').",
+       "type": "string"
+      },
+      "school": {
+       "description": "School name attended/attending.",
+       "type": "string"
+      },
+      "seniority": {
+       "description": "Seniority level (e.g., 'Entry-level', 'Manager', 'VP').",
+       "type": "string"
+      },
+      "state": {
+       "description": "State/region of residence.",
+       "type": "string"
+      },
+      "website": {
+       "description": "Personal or company website URL.",
+       "type": "string"
+      },
+      "work_email": {
+       "description": "Work email address.",
+       "type": "string"
+      },
+      "zip": {
+       "description": "Postal/ZIP code of residence.",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "contactId"
+   ],
+   "type": "object"
+  }
+ },
+ "HUBSPOT_UPDATE_DEAL": {
+  "description": "Updates properties for an existing HubSpot deal.",
+  "input_schema": {
+   "properties": {
+    "dealId": {
+     "description": "Unique HubSpot identifier for the deal to be updated.",
+     "examples": [
+      "12345",
+      "67890"
+     ],
+     "type": "string"
+    },
+    "properties": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Deal properties to update. Must contain at least one property. Keys are internal HubSpot property names; use empty string to clear a property. IMPORTANT - Some properties require specific internal HubSpot IDs: (1) 'dealstage' and 'pipeline' require internal IDs (not human-readable labels). (2) 'hubspot_owner_id' requires a valid HubSpot user/owner ID. Common text/numeric properties: dealname (string), amount (decimal string), closedate (YYYY-MM-DD or ISO 8601), description (string), deal_currency_code (3-letter currency code like 'USD'). Enum/select properties have case-sensitive values - use exact values as defined in HubSpot. Use HUBSPOT_READ_A_CRM_PROPERTY_BY_NAME to retrieve valid enum options for any property.",
+     "examples": [
+      "{\"dealname\": \"Updated Deal\", \"amount\": \"50000\"}",
+      "{\"dealstage\": \"closedwon\", \"closedate\": \"2024-12-31\"}",
+      "{\"dealstage\": \"12345678\", \"pipeline\": \"default\"}"
+     ],
+     "type": "object"
+    }
+   },
+   "required": [
+    "dealId",
+    "properties"
+   ],
+   "type": "object"
+  }
+ }
+}

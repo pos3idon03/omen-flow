@@ -39,6 +39,7 @@ from app.utils.errors import (
     ActionTooLongError,
     ApprovalOutOfDateError,
     NoQuestionError,
+    OnlyTheOwnerError,
     QuestionClosedError,
     QuestionNotShownError,
     QuestionUnknownError,
@@ -460,10 +461,13 @@ async def app_answer(
     needed to be. A message that names a question is never a new request:
     ``NoQuestionError`` when nothing is asked any more.
     """
+    chosen: list[WaitingPause] = []
+
     def choose(pauses: list[WaitingPause]) -> WaitingPause:
         pause = next((p for p in pauses if p.id == app.interrupt_id), pauses[0])
         if not needs_reviewer(pause) and _answers_unshown(pause, value, app):
             raise _NotShown(pause)
+        chosen.append(pause)
         return pause
 
     try:
@@ -472,7 +476,20 @@ async def app_answer(
         raise await _not_shown(config["configurable"]["thread_id"], exc.pause, app, user_id) from None
     if answer is None and app.interrupt_id:
         raise await _nothing_asked(config)
+    if chosen and app.is_admin:  # nobody else writes in the conversation of another person
+        await _ensure_own_account(config["configurable"]["thread_id"], chosen[0], value, user_id)
     return answer
+
+
+async def _ensure_own_account(thread_id: str, pause: WaitingPause, value: Any, user_id: str | None) -> None:
+    """Refuse a yes to what a connected app does with the account of somebody else."""
+    from app.features.tools.connected_apps.catalogue import ACTION_NAMES
+    from app.graph.nodes.agent_node.reviewed_calls import is_clear_rejection
+
+    if not isinstance(pause.value, dict) or pause.value.get("tool_name") not in ACTION_NAMES or is_clear_rejection(value):
+        return
+    if (await state_of(thread_id)).get("requester_user_id") != user_id:
+        raise OnlyTheOwnerError()
 
 
 async def app_resume(

@@ -3,8 +3,8 @@
 from typing import Any
 
 from app.dal import tool_dal
-from app.features.tools.connection import ONLY_OF_SAVED_TOOLS
-from app.features.tools.loaders import crawl4ai, files, google_maps, mcp, sandbox, searxng
+from app.features.tools.connection import ONLY_OF_SAVED_TOOLS, signs_in_per_person
+from app.features.tools.loaders import composio, crawl4ai, files, google_maps, mcp, sandbox, searxng
 from app.models.enums import AuthMethod
 from app.utils.errors import ToolNotConfiguredError
 from app.utils.logger import get_logger
@@ -66,7 +66,8 @@ async def get_tools_and_instructions_for_node(
     provide a name it is the first one, whose tool ``flatten_tools`` keeps.
     A tool that lacks what somebody has to enter first is in *tool_metadata*
     with the reason in ``not_configured``. ``per_user`` marks a tool that signs in with the account of each person.
-    One that names neither a source nor an address or a command can never be loaded: ``has_no_loader``.
+    One that names neither a source nor an address or a command can never be loaded: ``has_no_loader``. Those of a connected
+    app say in ``asks_first``, ``always_asks`` and ``only_reads`` which of their names need an approval.
     """
     from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 
@@ -82,7 +83,7 @@ async def get_tools_and_instructions_for_node(
     for cfg in configs:
         skill_id = str(cfg.get("id", ""))
         source = cfg.get("source_tool") or ""  # NULL for a server that somebody added by its address
-        per_user = {"per_user": True} if cfg.get("auth_method") == AuthMethod.OAUTH else {}
+        per_user = {"per_user": True} if signs_in_per_person(cfg) else {}
         try:
             if not per_user and reuse is not None and skill_id in reuse:
                 tool = reuse[skill_id]
@@ -130,8 +131,9 @@ async def get_tools_and_instructions_for_node(
             "reference": reference_text,
             "source_tool": source,
             "tool_names": tool_names,
-            "has_no_loader": not source and not mcp.has_server(cfg),
+            "has_no_loader": not source and not tool and not mcp.has_server(cfg),
             **per_user,
+            **(composio.approval_marks(tool) if cfg.get("auth_method") == AuthMethod.COMPOSIO else {}),
         })
 
     if failed_sources:
@@ -205,6 +207,8 @@ async def _load_tool_from_config(cfg: dict[str, Any], *, user_id: str) -> Any | 
     _register_builtin_loaders()
     if loader := BUILTIN_LOADERS.get(cfg.get("source_tool")):
         return await loader(cfg)
+    if cfg.get("auth_method") == AuthMethod.COMPOSIO:
+        return await composio.load_connected_app(cfg, user_id=user_id)
     return await mcp.load_mcp_tool(cfg, user_id=user_id)
 
 

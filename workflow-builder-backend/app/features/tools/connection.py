@@ -31,8 +31,19 @@ _REFUSED_HEADERS = frozenset({
 })
 
 
+def signs_in_per_person(tool: dict[str, Any]) -> bool:
+    """Whether a run uses the account of whom it acts for, so that nothing of it may serve another person."""
+    return tool.get("auth_method") in (AuthMethod.OAUTH, AuthMethod.COMPOSIO)
+
+
 def _refuse(message: str) -> None:
     raise WorkflowBuilderError(message, status_code=422)
+
+
+def refuse_connected_app(*auth_methods: str | None) -> None:
+    """Refuse to make, change or delete the tool of a connected app by hand."""
+    if AuthMethod.COMPOSIO in auth_methods:
+        _refuse("This is a connected app. An admin changes it on the page Connected apps.")
 
 
 def address(url: str | None) -> str:

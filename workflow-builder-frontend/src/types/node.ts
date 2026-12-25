@@ -154,7 +154,8 @@ export interface RouterConfig {
   low_confidence_route?: string;
 }
 
-export type NotificationChannel = 'approvals_page' | 'slack';
+/** `chat`: whoever speaks with the agent answers. Only for a connected app. */
+export type NotificationChannel = 'approvals_page' | 'slack' | 'chat';
 
 export type ApprovalMode = 'input';
 

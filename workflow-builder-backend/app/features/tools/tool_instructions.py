@@ -12,14 +12,17 @@ from app.dal import tool_dal
 from app.features.approvals.without_reviewer import why_not_run
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.shared_files import names
-from app.features.tools.loaders import google_maps
+from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.loaders import composio, google_maps
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
     WITHOUT_FILES,
     get_custom_tools,
     internal_mcp_headers,
 )
+from app.features.tracing.tracing_projects import private_scope
 from app.features.workflow.llm_provider import build_llm_from_config_row
+from app.models.enums import AuthMethod
 from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -61,6 +64,8 @@ async def _get_mcp_tools(cfg: dict[str, Any], *, user_id: str) -> list[Any]:
         if tools is None:
             raise WorkflowBuilderError(google_maps.UNREACHABLE, status_code=502)
         return tools
+    if cfg.get("auth_method") == AuthMethod.COMPOSIO:
+        return await composio.load_connected_app(cfg, user_id=user_id)
     if service := _bundled_service(cfg):
         from langchain_mcp_adapters.client import MultiServerMCPClient
 
@@ -126,15 +131,15 @@ async def notes_from_the_tools(tool_id: str, *, user_id: str) -> str:
     return "The tools of this MCP server, as the server describes them:\n\n" + "\n\n".join(parts)
 
 
-async def _refused(cfg: dict[str, Any], tool_name: str) -> str | None:
+async def _refused(cfg: dict[str, Any], tool: Any) -> str | None:
     """Why this tool is not run here, or None. Agents know a tool of a bundled service with the service in its name."""
-    source, service = cfg.get("source_tool") or "", _bundled_service(cfg)
+    tool_name, source, service = tool.name, cfg.get("source_tool") or "", _bundled_service(cfg)
     if not service and source != google_maps.SOURCE:
         source = ""  # ``_get_mcp_tools`` takes the address of the entry, whatever source it names
     elif service and not tool_name.startswith(f"{service}_"):
         tool_name = f"{service}_{tool_name}"
     return (await why_not_run([
-        {"tool_id": str(cfg["id"]), "source_tool": source, "tool_names": [tool_name]},
+        {"tool_id": str(cfg["id"]), "source_tool": source, "tool_names": [tool_name], **composio.approval_marks([tool])},
     ]))(tool_name)
 
 
@@ -151,12 +156,13 @@ async def invoke_mcp_tool(
 
     for t in tools:
         if t.name == tool_name:
-            if refused := await _refused(cfg, tool_name):
+            if refused := await _refused(cfg, t):
                 return {"success": False, "result": None, "error": refused}
             try:
                 # A conversation of its own, so it finds no file that another one has made.
                 run = {"configurable": {"thread_id": f"instructions-{uuid.uuid4().hex}"}}
-                result = await as_run(run, t.ainvoke(input_data))
+                with private_scope(bool(app_of(str(cfg["id"])))):
+                    result = await as_run(run, t.ainvoke(input_data))
                 return {"success": True, "result": result, "error": None}
             except Exception as exc:
                 logger.warning("MCP tool '%s' invocation failed: %s", tool_name, type(exc).__name__)

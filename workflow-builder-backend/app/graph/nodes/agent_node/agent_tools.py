@@ -7,12 +7,20 @@ from typing import Any, Callable
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.skills.for_agents import load_skills
 from app.features.skills.package import SkillPackage
+from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.loaders.composio import refusing
+from app.features.workflow.pause_gate import guard_channel
 from app.utils.llm_compat import VendorAdapter
 
 from .llm_setup import load_tools_and_instructions
 from .reviewed_tool import review_tool
 from .settings import AgentSettings
 from .tool_execution import build_guard_lookup
+
+_NOBODY_THERE = (
+    "This needs an approval, and nobody is in the conversation of a scheduled run to give it. "
+    "Say that it was not done, and that a reviewer can be chosen for this app in the approval settings of the agent."
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +44,11 @@ class AgentTools:
     def per_user(self) -> bool:
         """Whether a tool signs in with the account of each person, so each run needs its own of it."""
         return any(m.get("per_user") for m in self.metadata)
+
+    @property
+    def reads_accounts(self) -> bool:
+        """Whether it has a connected app, such as the mail of whom it works for."""
+        return any(app_of(m.get("tool_id") or "") for m in self.metadata)
 
     def usable(self, tools: list[Any], source: str = "") -> list[Any]:
         """These tools, or in a run of the simulator their mocks. No tool may reach the model another way."""
@@ -64,9 +77,12 @@ def _missing(metadata: list[dict[str, Any]], failed_sources: list[str]) -> list[
 
 
 async def load_agent_tools(
-    settings: AgentSettings, *, user_id: str, reuse: dict[str, Any] | None = None,
+    settings: AgentSettings, *, user_id: str, somebody_there: bool = True, reuse: dict[str, Any] | None = None,
 ) -> AgentTools:
     """``user_id``: whom the run acts for. Without one, a tool that signs in per person is not configured.
+
+    ``somebody_there``: whether a person is in the conversation. In a scheduled run nobody is, so an action of a connected
+    app that would ask them is refused, and says so.
 
     ``reuse``: the ``reuse`` of the tools of the same agent, whose shared tools are then not loaded again.
     """
@@ -76,7 +92,15 @@ async def load_agent_tools(
     )
     # A mock does nothing, so nobody has to approve it.
     approvals = {} if settings.dry_run else settings.skill_approval_configs
-    guard_configs = build_guard_lookup(approvals, skill_ids, metadata)
+    guard_configs = {} if settings.dry_run else build_guard_lookup(approvals, skill_ids, metadata)
+    refused = set() if somebody_there else {
+        name for m in metadata for name in m.get("asks_first") or []
+        if name in guard_configs and guard_channel(guard_configs[name].get("notification_channel")) == "chat"
+    }
+    tools = [refusing(tool, _NOBODY_THERE) if tool.name in refused else tool for tool in tools]
+
+    def asked(guards: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        return {name: guard for name, guard in guards.items() if name not in refused}
 
     # The deep agent's own list holds tool names or skill ids. A skill in it is guarded like any other.
     interrupt_tools = (not settings.dry_run and settings.deep_agent_config.get("interrupt_tools")) or []
@@ -87,13 +111,13 @@ async def load_agent_tools(
         metadata=metadata,
         skill_ids=skill_ids,
         missing=[] if settings.dry_run else _missing(metadata, failed_sources),
-        guard_configs=guard_configs,
+        guard_configs=asked(guard_configs),
         reviewed_sources={m.get("source_tool") for m in metadata if m.get("tool_id") in reviewed},
         deep_review=functools.partial(
             review_tool,
-            guard_configs=build_guard_lookup(
-                {skill_id: {"enabled": True} for skill_id in interrupt_tools}, skill_ids, metadata,
-            ) | guard_configs,
+            guard_configs={} if settings.dry_run else asked(build_guard_lookup(
+                {**approvals, **{skill_id: {"enabled": True} for skill_id in interrupt_tools}}, skill_ids, metadata,
+            ) | guard_configs),
             always=interrupt_tools,
             node_name=settings.node_name,
         ),

@@ -19,8 +19,10 @@ from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.shared_files import names
 from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.templates.template_manager import begin_with_templates
+from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.connection import signs_in_per_person
 from app.features.tracing.tracing_integration import flush_traces
-from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
+from app.features.tracing.tracing_projects import get_workflow_project_name, private_scope, project_scope
 from app.features.workflow import pause_gate, reviewer_questions, run_origin, thread_lock
 from app.features.workflow.agent_text import (
     AT_LIMIT,
@@ -49,7 +51,6 @@ from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.graph.nodes.node_utils import open_tasks
 from app.graph.state import IN_APP
-from app.models.enums import AuthMethod
 from app.utils.actions_begun import CHECK_FIRST, cut_off, cut_off_in_run
 from app.utils.errors import (
     ApprovalOutOfDateError,
@@ -267,6 +268,11 @@ class _Run:
     @property
     def tool_map(self) -> dict[str, str]:
         return _extract_tool_map_from_manifest(self.manifest)
+
+    @property
+    def reads_accounts(self) -> bool:
+        """Whether a step has a connected app, such as the mail of whom the run acts for."""
+        return any(map(app_of, self.tool_map))
 
     async def record(self, event_type: str, **more: Any) -> None:
         """Add to the activity log. All records of one run share their ``started_at``."""
@@ -542,7 +548,7 @@ async def workflow_fingerprint(workflow_id: str) -> tuple[str, bool]:
     manifest, tools = await _manifest_and_tools(workflow_id)
     # Where a step stands on the canvas changes nothing that runs.
     nodes = [{**n, "config": {k: v for k, v in (n.get("config") or {}).items() if k != "position"}} for n in manifest["nodes"]]
-    return _digest([{**manifest, "nodes": nodes}, tools]), any(tool.get("auth_method") == AuthMethod.OAUTH for tool in tools)
+    return _digest([{**manifest, "nodes": nodes}, tools]), any(map(signs_in_per_person, tools))
 
 
 async def _get_or_compile(workflow_id: str) -> tuple[Any, dict[str, Any]]:
@@ -1014,7 +1020,7 @@ async def _steps(run: _Run, way: _Way, query: Any) -> AsyncIterator[dict[str, An
     """The events of the graph until it is over, asks something or comes to its step limit."""
     held = thread_lock.current(run.thread_id)
     cut_off_actions: list[str] = []
-    with project_scope(run.project):
+    with project_scope(run.project), private_scope(run.reads_accounts):
         run.trace_id = run.trace_id or _get_current_trace_id()
         steps = held.steps(run.compiled.astream(query, config=run.config, stream_mode="updates"))
         if way.tells_live:
@@ -1081,11 +1087,12 @@ async def _end(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
         **({"attachments": run.files} if run.files else {}),
         **_results_above(run.outputs),
     }
-    if way.evaluates:
+    if way.evaluates and not run.reads_accounts:  # the judge would keep a copy of what was read there
         await _evaluate(run)
-    await _dispatch_memory_extraction(
-        run.workflow_id, run.thread_id, run.outputs, user_message=run.message, tool_map=run.tool_map,
-    )
+    if not run.reads_accounts:  # the notes of a workflow are read in the runs of everybody
+        await _dispatch_memory_extraction(
+            run.workflow_id, run.thread_id, run.outputs, user_message=run.message, tool_map=run.tool_map,
+        )
 
 
 async def _mark_end(run: _Run) -> None:

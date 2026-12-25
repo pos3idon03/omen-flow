@@ -54,6 +54,7 @@ class AuthMethod(str, Enum):
     BEARER = "bearer"
     API_KEY_QUERY = "api_key_query"
     OAUTH = "oauth"  # each person signs in with an account of their own
+    COMPOSIO = "composio"  # the same, through Composio: see ``connected_apps``
 
 
 class ToolType(str, Enum):

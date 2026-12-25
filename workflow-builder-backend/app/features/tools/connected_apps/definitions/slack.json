@@ -1,0 +1,503 @@
+{
+ "SLACK_FETCH_CONVERSATION_HISTORY": {
+  "description": "Fetches a chronological list of messages and events from a specified Slack conversation, accessible by the authenticated user/bot, with options for pagination and time range filtering. IMPORTANT LIMITATION: This action only returns messages from the main channel timeline. Threaded replies are NOT returned by this endpoint. To retrieve threaded replies, use the SLACK_FETCH_MESSAGE_THREAD_FROM_A_CONVERSATION action (conversations.replies API) instead. The oldest/latest timestamp filters work reliably for filtering the main channel timeline, but cannot be used to retrieve individual threaded replies - even if you know the exact reply timestamp, setting oldest=latest to that timestamp will return an empty messages array. To get threaded replies: 1. Use this action to get parent messages (which include thread_ts, reply_count, latest_reply fields) 2. Use SLACK_FETCH_MESSAGE_THREAD_FROM_A_CONVERSATION with the parent's thread_ts to fetch all replies in that thread",
+  "input_schema": {
+   "properties": {
+    "channel": {
+     "description": "The ID of the public channel, private channel, direct message, or multi-person direct message to fetch history from.",
+     "examples": [
+      "C1234567890",
+      "G0123456789",
+      "D0123456789"
+     ],
+     "type": "string"
+    },
+    "cursor": {
+     "description": "Pagination cursor from `response_metadata.next_cursor` of a previous response. Omit this for the first page; pass the returned cursor in a follow-up call to fetch the next page.",
+     "examples": [
+      "dXNlcjpVMDYxTkZUVDA="
+     ],
+     "type": "string"
+    },
+    "include_all_metadata": {
+     "description": "Return all metadata associated with messages in the conversation history. When true, includes additional metadata fields that may be present on messages.",
+     "examples": [
+      true
+     ],
+     "type": "boolean"
+    },
+    "inclusive": {
+     "description": "When true, includes messages at the exact 'oldest' or 'latest' boundary timestamps in results. When false (default), excludes boundary messages. Only applies when 'oldest' or 'latest' is specified.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "latest": {
+     "description": "End of the time range of messages to include in results. Accepts a Unix timestamp or a Slack timestamp (e.g., '1234567890.000000'). NOTE: This filter only applies to main channel messages, not threaded replies. Use SLACK_FETCH_MESSAGE_THREAD_FROM_A_CONVERSATION to retrieve replies.",
+     "examples": [
+      "1609459200.000000"
+     ],
+     "type": "string"
+    },
+    "limit": {
+     "default": 100,
+     "description": "Maximum number of messages to request in this single Slack API call (1-1000). Slack accepts at most 999 per call, so a value of 1000 is sent as 999. Defaults to 100. Slack may return fewer than requested, especially for non-Marketplace apps where Slack can cap each page at 15 messages. This action does not internally paginate; use response_metadata.next_cursor in the cursor parameter of a follow-up call to fetch more messages.",
+     "examples": [
+      "100",
+      "200"
+     ],
+     "maximum": 1000,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "oldest": {
+     "description": "Start of the time range of messages to include in results. Accepts a Unix timestamp or a Slack timestamp (e.g., '1234567890.000000'). NOTE: This filter only applies to main channel messages, not threaded replies. Use SLACK_FETCH_MESSAGE_THREAD_FROM_A_CONVERSATION to retrieve replies.",
+     "examples": [
+      "1609372800.000000"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "channel"
+   ],
+   "type": "object"
+  }
+ },
+ "SLACK_FETCH_MESSAGE_THREAD_FROM_A_CONVERSATION": {
+  "description": "Retrieves replies to a specific parent message in a Slack conversation, using the channel ID and the parent message's timestamp (`ts`). Note: The parent message in the response contains metadata (reply_count, reply_users, latest_reply) that indicates expected thread activity. If the returned messages array contains fewer replies than reply_count indicates, check: (1) has_more=true means pagination is needed, (2) recently posted replies may have timing delays, (3) some replies may be filtered by permissions or deleted. The composio_execution_message field will warn about any detected mismatches.",
+  "input_schema": {
+   "properties": {
+    "channel": {
+     "description": "ID of the conversation (channel, direct message, etc.) to fetch the thread from. Must be a channel ID, not a channel name. Token must have membership in private channels or DMs, otherwise returns empty results or `not_in_channel`/`channel_not_found`.",
+     "examples": [
+      "C0123456789"
+     ],
+     "type": "string"
+    },
+    "cursor": {
+     "description": "Pagination cursor from `response_metadata.next_cursor` of a previous response to get subsequent pages. If omitted, fetches the first page.",
+     "examples": [
+      "dXNlcjpVMEc5V0ZYTlo="
+     ],
+     "type": "string"
+    },
+    "include_all_metadata": {
+     "description": "Return all metadata associated with messages in the thread. When true, includes additional metadata fields that may be present on messages.",
+     "examples": [
+      true
+     ],
+     "type": "boolean"
+    },
+    "inclusive": {
+     "description": "Whether to include messages with `latest` or `oldest` timestamps in results. Effective only if `latest` or `oldest` is specified.",
+     "examples": [
+      true
+     ],
+     "type": "boolean"
+    },
+    "latest": {
+     "description": "Latest message timestamp in the time range to include results.",
+     "examples": [
+      "1678886400.000000"
+     ],
+     "type": "string"
+    },
+    "limit": {
+     "description": "Maximum number of messages to return. Fewer may be returned even if more are available.",
+     "examples": [
+      100
+     ],
+     "type": "integer"
+    },
+    "oldest": {
+     "description": "Oldest message timestamp in the time range to include results. Must be a UTC-based Slack ts string; incorrect timezone conversion or rounding can produce empty result windows.",
+     "examples": [
+      "1678836000.000000"
+     ],
+     "type": "string"
+    },
+    "ts": {
+     "description": "Timestamp of the parent message in the thread. Must be an existing message. If no replies, only the parent message itself is returned. Must be the exact full timestamp string of the root/parent message — not a reply's ts, a truncated value, a permalink, or an integer; these silently return wrong results.",
+     "examples": [
+      "1234567890.123456"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "channel",
+    "ts"
+   ],
+   "type": "object"
+  }
+ },
+ "SLACK_FIND_CHANNELS": {
+  "description": "Finds Slack channels and conversations visible to the authenticated user by name, topic or purpose, with partial or exact matching. Searches one page at a time; results depend on conversation type, membership, archive settings and access, with a cursor to continue.",
+  "input_schema": {
+   "properties": {
+    "cursor": {
+     "description": "Pagination cursor from response_metadata.next_cursor of a previous response. Omit for the first page.",
+     "examples": [
+      "example_cursor"
+     ],
+     "type": "string"
+    },
+    "exact_match": {
+     "default": false,
+     "description": "When true, only return channels whose name exactly matches the query (case-insensitive). Also matches against previous channel names and the 'general' flag. When false, returns partial matches across name, topic, and purpose. Defaults to false.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "exclude_archived": {
+     "default": true,
+     "description": "Exclude archived channels from search results. Defaults to true.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "limit": {
+     "default": 50,
+     "description": "Maximum number of conversations to request from Slack in this single API page before local search filtering (1 to 999). Defaults to 50. Fewer matching channels may be returned; use response_metadata.next_cursor to search subsequent pages.",
+     "examples": [
+      10,
+      50,
+      100,
+      200,
+      500
+     ],
+     "type": "integer"
+    },
+    "member_only": {
+     "default": false,
+     "description": "Only return channels the user is a member of. Defaults to false.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "query": {
+     "description": "Search query to find channels. Searches across channel name, topic, purpose, and description (case-insensitive partial matching). Leading '#' prefix is automatically stripped.",
+     "examples": [
+      "general",
+      "#general",
+      "marketing",
+      "dev",
+      "announcements",
+      "project"
+     ],
+     "type": "string"
+    },
+    "team_id": {
+     "description": "ID of the Slack workspace (team) to operate on, e.g. T0123456789. Use only with org-level Enterprise Grid tokens when you need to target a specific workspace; omit for single-workspace tokens.",
+     "examples": [
+      "T1234567890",
+      "T9876543210"
+     ],
+     "type": "string"
+    },
+    "types": {
+     "default": "public_channel,private_channel",
+     "description": "Comma-separated list of channel types to include: `public_channel`, `private_channel`, `mpim` (multi-person direct message), `im` (direct message). Defaults to public and private channels.",
+     "examples": [
+      "public_channel",
+      "private_channel",
+      "public_channel,private_channel"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  }
+ },
+ "SLACK_FIND_USERS": {
+  "description": "Find Slack users by ID, email, name, display name, or other text. General searches filter one page per call and return a cursor; direct ID and exact-email lookup failures may return empty results with a diagnostic message.",
+  "input_schema": {
+   "properties": {
+    "cursor": {
+     "description": "Pagination cursor from response_metadata.next_cursor of a previous users.list response. Used for general searches; omit for the first page.",
+     "examples": [
+      "example_cursor"
+     ],
+     "type": "string"
+    },
+    "email": {
+     "description": "Email address to search for. This is a convenience parameter that automatically performs an email-based search. Either email or search_query parameter is required.",
+     "examples": [
+      "john.doe@company.com",
+      "jane@example.com"
+     ],
+     "type": "string"
+    },
+    "exact_match": {
+     "default": false,
+     "description": "When true, only returns users with exact matches on name, display name, real name, first name, last name, or email fields (case-insensitive). For email queries, uses Slack's dedicated email lookup endpoint. When false, allows partial/substring matching. Defaults to false.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "include_bots": {
+     "default": false,
+     "description": "Include bot users in search results. Defaults to false.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "include_deleted": {
+     "default": false,
+     "description": "Include deleted/deactivated users in search results. Defaults to false.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "include_locale": {
+     "description": "Include the `locale` field for each user. Defaults to `false`.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "include_restricted": {
+     "default": true,
+     "description": "Include restricted (guest) users in search results. Defaults to true.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "limit": {
+     "default": 50,
+     "description": "Maximum number of users to request from Slack in this single API page before local search filtering (1 to 1000). Defaults to 50. Fewer matching users may be returned; use response_metadata.next_cursor to search subsequent pages.",
+     "examples": [
+      10,
+      25,
+      100,
+      200
+     ],
+     "type": "integer"
+    },
+    "search_query": {
+     "description": "Search query to find users. Can be a Slack user ID (e.g., 'U012ABCDEF'), email address, or name. For user IDs (starting with 'U' or 'W'), uses Slack's users.info API directly. For email addresses with exact_match=true, uses Slack's email lookup endpoint. For other queries, searches across name, display name, real name, email, first name, last name, and status text (case-insensitive partial matching). Either search_query (or 'query' as alias), or email parameter is required. Name-based queries can return multiple matches — verify exactly one user ID before passing to downstream tools like SLACK_OPEN_DM or SLACK_SEND_MESSAGE; disambiguate using email or real_name fields.",
+     "examples": [
+      "U012ABCDEF",
+      "john",
+      "john.doe@company.com",
+      "john doe",
+      "smith"
+     ],
+     "type": "string"
+    },
+    "team_id": {
+     "description": "ID of the Slack workspace (team) to operate on, e.g. T0123456789. Use only with org-level Enterprise Grid tokens when you need to target a specific workspace; omit for single-workspace tokens.",
+     "examples": [
+      "T123456789",
+      "T0984H91R2N"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "SLACK_SEARCH_MESSAGES": {
+  "description": "Workspace‑wide Slack message search with date ranges and filters. Use `query` modifiers (e.g., in:#channel, from:@user, before/after:YYYY-MM-DD), sorting (score/timestamp), and pagination.",
+  "input_schema": {
+   "properties": {
+    "auto_paginate": {
+     "default": false,
+     "description": "When enabled, 'count' becomes the total messages desired instead of per-page limit. System automatically handles pagination to collect the specified total. Cannot be used with 'page' parameter - choose either automatic collection or manual page control. Usage: If you fetched 100 messages but pagination shows 500 total available, set auto_paginate=true and count=500 to get all results at once.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "count": {
+     "default": 20,
+     "description": "Without auto_paginate: Number of messages per page (default 20, max 100). With auto_paginate: Total messages desired. Set count=500 to get 500 messages with automatic pagination handling.",
+     "examples": [
+      20,
+      50,
+      100,
+      500,
+      1000
+     ],
+     "type": "integer"
+    },
+    "cursor": {
+     "description": "Cursor for cursor-mark pagination. Use `*` for the first call, then use `next_cursor` from the previous response for subsequent calls. This is the modern pagination approach recommended by Slack. Cannot be used with `page` parameter - choose either cursor-based or page-based pagination.",
+     "examples": [
+      "*",
+      "dXNlcjpVMEc5V0ZYTlo="
+     ],
+     "type": "string"
+    },
+    "highlight": {
+     "description": "Enable highlighting of search terms in results.",
+     "examples": [
+      true,
+      false
+     ],
+     "type": "boolean"
+    },
+    "page": {
+     "description": "Page number for manual pagination control. Cannot be used with auto_paginate - choose either automatic collection OR manual page control, not both.",
+     "examples": [
+      1,
+      2,
+      3
+     ],
+     "type": "integer"
+    },
+    "query": {
+     "description": "Search query supporting various modifiers for precise filtering:\n\n        **Location Modifiers:**\n        - `in:#channel-name` - Messages in specific channel\n        - `in:@username` - Direct messages with user\n\n        **User Modifiers:**\n        - `from:@username` - Messages from specific user\n        - `from:botname` - Messages from bot\n\n        **Content Modifiers:**\n        - `has:link` - Messages with links\n        - `has:file` - Messages with files\n        - `has::star:` - Starred messages\n        - `has::pin:` - Pinned messages\n\n        **Special Characters:**\n        - `\"exact phrase\"` - Search exact phrase\n        - `*wildcard` - Wildcard matching\n        - `-exclude` - Exclude words\n\n        **Combinations:** Mix modifiers with date filters like `\"project update\" on:2025-09-25 in:#marketing from:@john`",
+     "examples": [
+      "on:2025-09-25",
+      "after:2025-01-01 before:2025-12-31",
+      "during:september",
+      "during:2025-09-25",
+      "product launch in:#marketing",
+      "bug report from:@jane has:file",
+      "\"meeting notes\" on:2024-07-20",
+      "urgent -resolved in:#support",
+      "\"project update\" on:2025-09-25 from:@john in:#team-updates",
+      "has:link during:august from:@bot",
+      "deployment after:2025-09-20 in:#engineering"
+     ],
+     "type": "string"
+    },
+    "sort": {
+     "description": "Sort results by `score` (relevance) or `timestamp` (chronological).",
+     "examples": [
+      "score",
+      "timestamp"
+     ],
+     "type": "string"
+    },
+    "sort_dir": {
+     "description": "Sort direction: `asc` (ascending) or `desc` (descending).",
+     "examples": [
+      "asc",
+      "desc"
+     ],
+     "type": "string"
+    },
+    "team_id": {
+     "description": "ID of the Slack workspace (team) to operate on, e.g. T0123456789. Use only with org-level Enterprise Grid tokens when you need to target a specific workspace; omit for single-workspace tokens.",
+     "examples": [
+      "T1234567890"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  }
+ },
+ "SLACK_SEND_MESSAGE": {
+  "description": "Posts a message to a Slack channel, DM, or private group. Provide exactly one visible content mode: `markdown_text` for normal Markdown content, or `blocks` for raw Slack Block Kit layouts. Use `fallback_text` only with `blocks`; it maps to Slack's top-level `text` fallback. Fails with `not_in_channel`, `channel_not_found`, or `channel_is_archived` if the bot lacks access. Rate-limited at ~1 req/sec (HTTP 429, honor `Retry-After`). Not idempotent — duplicate calls post duplicate messages.",
+  "input_schema": {
+   "properties": {
+    "blocks": {
+     "description": "Use this instead of `markdown_text` only when you need Slack Block Kit capabilities that Markdown cannot express: buttons, approval/reject actions, select menus, checkboxes, radio buttons, date/time pickers, overflow menus, interactive workflow payloads, section accessories, image/video blocks, context rows, two-column fields, multiple action buttons in one row, or rich card-like layouts. Provide raw Slack Block Kit JSON as an array. For normal prose generated by an LLM inside a blocks payload, prefer a Slack markdown block: {'type': 'markdown', 'text': '# Heading\\n\\nBody text'}. Do not use this together with `markdown_text`. If these blocks are the visible content, provide `fallback_text` when notification/accessibility fallback matters.",
+     "examples": [
+      [
+       {
+        "text": "# Deploy approval\n\nApprove or reject production.",
+        "type": "markdown"
+       },
+       {
+        "elements": [
+         {
+          "action_id": "approve_prod",
+          "text": {
+           "text": "Approve",
+           "type": "plain_text"
+          },
+          "type": "button",
+          "value": "approve_prod"
+         }
+        ],
+        "type": "actions"
+       }
+      ]
+     ],
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "channel": {
+     "description": "ID or name of the channel, private group, or IM channel to send the message to. Can be specified as either 'channel' or 'channel_id'. Do NOT include the '#' prefix (e.g., use 'general' not '#general') - any leading '#' will be automatically stripped. For DMs, use the channel ID returned by SLACK_OPEN_DM (starts with 'D'); usernames, emails, and user IDs are not valid DM targets. IMPORTANT: org-wide (Enterprise Grid) tokens cannot resolve channel names — Slack returns `team_not_found`. Pass the channel ID (e.g., 'C0ABC12345') instead; use SLACK_LIST_ALL_CHANNELS to find IDs.",
+     "examples": [
+      "C1234567890",
+      "general"
+     ],
+     "type": "string"
+    },
+    "fallback_text": {
+     "description": "Optional only when using `blocks`. Maps to Slack's top-level `text` field for notifications, accessibility, search previews, and clients that cannot render blocks. This should be a short plain-text summary of the block content, not another visible message body. Omit it if you want Slack to infer fallback text from supported blocks.",
+     "examples": [
+      "Deploy approval requested for production."
+     ],
+     "type": "string"
+    },
+    "markdown_text": {
+     "description": "Use this for normal LLM-written message content. Pass standard Markdown exactly as written; this tool sends it to Slack's native `markdown_text` argument without converting it to blocks. Do not use this together with `blocks`. Supports Slack's native markdown handling for headings, bold, italic, links, lists, code, quotes, dividers, tables, and task lists. Slack collapses literal empty Markdown lines; to force visible blank spacer rows, put a non-breaking space on each spacer line, e.g. `a\\n\\u00a0\\n\\u00a0\\n\\u00a0\\nb`. For Slack mentions, use explicit entity syntax such as <@USER_ID>, <#CHANNEL_ID>, or <!subteam^GROUP_ID>; do not rely on @name or #name auto-linking. Use `blocks` instead when you need buttons, selects, checkboxes, image blocks, context rows, fields, accessories, or other interactive/layout controls.",
+     "examples": [
+      "# Status Update\n\nSystem is **running smoothly** with *excellent* performance.\n\n```bash\nkubectl get pods\n```\n\n> All services operational ✅",
+      "| Metric | Status |\n|---|---|\n| p95 latency | improved |\n| error rate | stable |",
+      "a\n \n \n \nb"
+     ],
+     "type": "string"
+    },
+    "reply_broadcast": {
+     "description": "If `true` for a threaded reply, also posts to main channel. Defaults to `false`.",
+     "type": "boolean"
+    },
+    "thread_ts": {
+     "description": "Timestamp (`ts`) of an existing message to make this a threaded reply. Use `ts` of the parent message, not another reply. Example: '1476746824.000004'.",
+     "examples": [
+      "1618033790.001500"
+     ],
+     "type": "string"
+    },
+    "unfurl_links": {
+     "description": "Enable unfurling of text-based URLs. Defaults `false` for bots, `true` if `as_user` is `true`.",
+     "type": "boolean"
+    },
+    "unfurl_media": {
+     "description": "Enable media previews (images, videos) from URLs. Set to `true` (default) to show media previews, `false` to hide them.",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "channel"
+   ],
+   "type": "object"
+  }
+ }
+}

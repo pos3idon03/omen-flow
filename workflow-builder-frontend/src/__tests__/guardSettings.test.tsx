@@ -59,6 +59,20 @@ describe.each(['agent', 'node'] as const)('guards of the %s form', (form) => {
     expect(screen.getByRole('button', { name: 'Guard settings of Web Search' })).toBeInTheDocument();
   });
 
+  it('shows that a connected app asks from the start, and lets the person in the chat answer', async () => {
+    useToolStore.setState({ tools: [{ ...tool('g', 'Gmail', ''), is_builtin: false, auth_method: 'composio' }] });
+    const user = await open('Skills', { skills: ['g'] });
+    await user.click(screen.getByRole('button', { name: /Connected apps/ }));
+    expect(screen.getByText('Guard')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Guard settings of Gmail' }));
+    expect(screen.getByRole('checkbox', { name: /Require approval/ })).toBeChecked();
+    expect(screen.getByLabelText('Notification Channel')).toHaveValue('chat');
+    expect(screen.getByText(/also when this is off/)).toBeInTheDocument();
+    expect(screen.getByText(/For schedules choose another channel/)).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: /Require approval/ }));
+    expect(onConfigChange.mock.calls.at(-1)![0].skill_approval_configs.g.enabled).toBe(false);
+  });
+
   it('lists the selected tools of a deep agent for approval', async () => {
     const user = await open('Config', { execution_mode: 'deep_agent', skills: ['w', 's'] });
     const group = screen.getByRole('group', { name: 'Tools Requiring Approval' });
