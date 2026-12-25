@@ -1,7 +1,9 @@
 """Helpers for Phoenix tracing project names and project scoping."""
 
 import re
+from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 from app.utils.logger import get_logger
 
@@ -121,6 +123,40 @@ def private_scope(is_private: bool):
 
     with using_tags([PRIVATE]):
         yield
+
+
+@contextmanager
+def step_span(name: str, **attributes: Any) -> Iterator[Any]:
+    """A step of our own in the traces, or ``None`` without tracing. Not for around a ``yield`` of a generator.
+
+    Give it names, numbers and booleans only. Of an error it keeps the type: the text can hold a key or a message.
+    """
+    from app.features.tracing.tracing_integration import is_tracing_enabled
+
+    if not is_tracing_enabled():
+        yield None
+        return
+    from openinference.instrumentation import get_attributes_from_context
+    from opentelemetry import trace
+
+    with trace.get_tracer("omen_flow").start_as_current_span(
+        name,
+        attributes={"openinference.span.kind": "CHAIN", **dict(get_attributes_from_context()), **attributes},
+        record_exception=False, set_status_on_exception=False,
+    ) as span:
+        try:
+            yield span
+        except BaseException as exc:
+            span.set_attribute("error.type", type(exc).__name__)
+            mark_failed(span)
+            raise
+
+
+def mark_failed(span: Any) -> None:
+    """Show this step as failed, without a text."""
+    from opentelemetry.trace.status import Status, StatusCode
+
+    span.set_status(Status(StatusCode.ERROR))
 
 
 def ensure_project(project_name: str, description: str = "") -> None:

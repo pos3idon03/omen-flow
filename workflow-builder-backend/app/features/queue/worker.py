@@ -64,6 +64,19 @@ async def _free_jobs_of_a_killed_worker(pool: ArqRedis) -> None:
         logger.warning("Jobs of a worker that was killed are tried again: %d", len(left))
 
 
+async def _load_tools_ahead() -> None:
+    """Those of the General Assistant, which most people chat with. A failure is no harm: the first message loads them."""
+    from app.dal import agent_dal
+    from app.features.agents.general_agent import GENERAL_AGENT_ID
+    from app.features.tools import tool_manager
+
+    try:
+        agent = await agent_dal.get_agent(GENERAL_AGENT_ID) or {}
+        await tool_manager.load_ahead((agent.get("config") or {}).get("skills") or [])
+    except Exception as exc:
+        logger.warning("The tools of the General Assistant were not loaded ahead: %s", type(exc).__name__)
+
+
 async def startup(ctx: dict) -> None:
     """Initialise shared resources once when the worker process starts. arq takes the first job only after this."""
     from app.dal.database import db_manager
@@ -81,15 +94,21 @@ async def startup(ctx: dict) -> None:
     outlive_lost_connections(ctx["redis"])
     await _free_jobs_of_a_killed_worker(ctx["redis"])
     video_finisher.start()
+    ctx["loading_ahead"] = asyncio.create_task(_load_tools_ahead())
 
 
 async def shutdown(ctx: dict) -> None:
     from app.dal.database import db_manager
     from app.features.queue.redis_pool import redis_manager
+    from app.features.tools import kept_tools
     from app.features.workflow import video_jobs
     from app.features.workflow.checkpoint_pool import close_checkpoint_pool
     from app.utils.model_calls import finish_lines
 
+    if ahead := ctx.get("loading_ahead"):
+        ahead.cancel()
+        await asyncio.wait({ahead})
+    await kept_tools.stop()
     await video_jobs.stop()
     await close_checkpoint_pool()
     await redis_manager.disconnect()

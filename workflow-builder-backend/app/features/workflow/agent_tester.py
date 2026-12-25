@@ -24,6 +24,7 @@ from app.utils.llm_compat import is_written_call
 from app.features.tracing.tracing_projects import (
     get_agent_testing_project_name,
     project_scope,
+    step_span,
 )
 from app.features.auth import ownership
 from app.features.guardrails.pii_guardrails import output_to_show, text_to_search_with, text_to_tell
@@ -840,19 +841,21 @@ async def _run_agent_stream(
             return
 
     agent_name = agent_row.get("name", "standalone_agent")
-    try:
-        step_config = await config_for_step(agent_row, waits_for or await _what_waits_on(thread_id))
-        config = {**step_config, "node_name": agent_name}
-        agent_callable = _counted(await create_agent_node(config), agent_name, thread_id)
-    except Exception as exc:
-        logger.error("Failed to build standalone agent callable: %s", type(exc).__name__)
-        raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
+    project_name = project_name_override or get_agent_testing_project_name(agent_name, agent_id)
+    of_chat = {"session.id": thread_id}  # so the preparation is found beside the run
+    with project_scope(project_name), step_span("prepare-agent", **of_chat):
+        try:
+            step_config = await config_for_step(agent_row, waits_for or await _what_waits_on(thread_id))
+            config = {**step_config, "node_name": agent_name}
+            agent_callable = _counted(await create_agent_node(config), agent_name, thread_id)
+        except Exception as exc:
+            logger.error("Failed to build standalone agent callable: %s", type(exc).__name__)
+            raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
 
-    max_iterations: int = config.get("max_iterations", 10)
-    compiled = await _compile_agent_graph(agent_callable)
+        max_iterations: int = config.get("max_iterations", 10)
+        compiled = await _compile_agent_graph(agent_callable)
     has_checkpointer = getattr(compiled, "checkpointer", None) is not None
 
-    project_name = project_name_override or get_agent_testing_project_name(agent_name, agent_id)
     run_config = _build_agent_run_config(thread_id, max_iterations)
 
     # Determine the graph input:
@@ -870,38 +873,17 @@ async def _run_agent_stream(
     calls_of = {key: name for key, name in overrides.items() if name}
     if answer is not None:
         query: Any = answer.query
-    elif has_checkpointer:
-        own_ids = _extract_skill_ids_from_config(agent_row.get("config"))
-        memory_context, soul_summary = await asyncio.gather(
-            _retrieve_agent_memories_safe(
-                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=own_ids,
-            ),
-            _retrieve_soul_context_safe(agent_row),
-        )
-        query = _build_initial_state(
-            [],
-            message,
-            attachments,
-            agent_id=agent_id,
-            max_iterations=max_iterations,
-            requester_user_id=requester_user_id,
-            memory_context=memory_context,
-            soul_summary=soul_summary,
-            waits_for=waits_for,
-            channel_id=channel_id,
-            channel_type=channel_type,
-            app_note=app_note,
-            calls_of=calls_of,
-        )
     else:
-        history = await _load_chat_history(agent_id, thread_id, run_id)
+        history = [] if has_checkpointer else await _load_chat_history(agent_id, thread_id, run_id)
         own_ids = _extract_skill_ids_from_config(agent_row.get("config"))
-        memory_context, soul_summary = await asyncio.gather(
-            _retrieve_agent_memories_safe(
-                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=own_ids,
-            ),
-            _retrieve_soul_context_safe(agent_row),
-        )
+        # A step apart from the one above, as a note can be told in between, and no span may be open then.
+        with project_scope(project_name), step_span("prepare-context", **of_chat):
+            memory_context, soul_summary = await asyncio.gather(
+                _retrieve_agent_memories_safe(
+                    agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=own_ids,
+                ),
+                _retrieve_soul_context_safe(agent_row),
+            )
         query = _build_initial_state(
             history,
             message,

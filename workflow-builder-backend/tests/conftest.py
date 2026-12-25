@@ -21,6 +21,7 @@ from app.dal.database import db_manager  # noqa: E402
 from app.features.channels.telegram_header import header_secret  # noqa: E402
 from app.features.llm_vendor import openrouter_prices  # noqa: E402
 from app.features.queue.redis_pool import redis_manager  # noqa: E402
+from app.features.tools import kept_tools  # noqa: E402
 from app.features.workflow import finished_plans  # noqa: E402
 from app.main import app  # noqa: E402
 from tests.fakes import FakeDB, FakeRedisHandle  # noqa: E402
@@ -58,6 +59,13 @@ def no_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
         openrouter_prices, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(refuse)),
     )
     monkeypatch.setattr(openrouter_prices, "_kept", {})
+
+
+@pytest.fixture(autouse=True)
+def no_kept_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test finds the tools that another one has loaded."""
+    for name in ("_kept", "_loading", "_refreshing"):
+        monkeypatch.setattr(kept_tools, name, {})
 
 
 @pytest.fixture

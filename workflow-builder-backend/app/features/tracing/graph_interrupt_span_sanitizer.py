@@ -34,7 +34,7 @@ _MOST_TRACES = 10_000
 # Whatever is not here may be a text, or a part of one.
 _WITHOUT_TEXT = frozenset({
     _TAGS, "openinference.span.kind", "openinference.project.name", "llm.model_name", "llm.provider", "llm.system",
-    "tool.name", "session.id",
+    "tool.name", "session.id", "toolkit.from_memory",
 })
 _NUMBERS = ("llm.token_count.", "llm.cost.")
 
