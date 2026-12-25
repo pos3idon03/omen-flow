@@ -45,6 +45,7 @@ ALLOWED: dict[str, tuple[str, set[str] | None]] = {
     "app/utils/model_errors.py": ("the libraries whose errors are explained, whoever was asked", {"openai", "google", "genai"}),
     "app/features/agents/tool_catalogue.py": ("Google Maps is a tool", {"google"}),
     "app/features/simulator/mock_tool_provider.py": ("Google Maps is a tool", {"google"}),
+    "app/features/tools/connected_apps/catalogue.py": ("a right in Gmail is an address of Google", {"google"}),
     "app/features/tools/loaders/google_maps.py": ("Google Maps is a tool", {"google"}),
     "app/features/workflow/live_status.py": ("Google Maps is a tool", {"google"}),
     "app/features/workflow/tool_relevance.py": ("Google Maps is a tool", {"google"}),

@@ -9,6 +9,43 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 KEY = "ak_test-k3y"
+CLIENT_SECRET = "the-secret-of-composios-own-registration"
+
+
+def toolkit(slug: str, name: str, *, schemes: tuple[str, ...] = ("OAUTH2",), no_auth: bool = False, scopes: str = "") -> dict:
+    """As in the list of the real one, with the usual rights of its sign-in."""
+    return {
+        "slug": slug, "name": name, "no_auth": no_auth, "deprecated": {"toolkitId": f"old-{slug}"},
+        "composio_managed_auth_schemes": list(schemes), "scopes": scopes,
+        "meta": {"tools_count": 6, "description": f"{name} keeps\nwhat a team writes.", "version": "20261220_00"},
+    }
+
+
+def action(slug: str, *tags: str, required: tuple[str, ...] = (), deprecated: bool = False, **arguments: dict) -> dict:
+    return {
+        "slug": slug, "name": slug.split("_", 1)[1].replace("_", " ").capitalize(), "description": f"What {slug} does.",
+        "tags": list(tags), "version": "20261220_00", "is_deprecated": deprecated, "output_parameters": {},
+        "input_parameters": {
+            "type": "object", "title": "Request", "required": list(required),
+            "properties": {name: {"type": "string", **more} for name, more in arguments.items()},
+        },
+    }
+
+
+FILE = {"type": "object", "file_uploadable": True}
+READ_PAGE, SEARCH_PAGES, CREATE_PAGE = "NOTION_READ_PAGE", "NOTION_SEARCH_PAGES", "NOTION_CREATE_PAGE"
+
+
+def _notion() -> list[dict]:
+    """``SEARCH_PAGES`` has no hint, so nobody knows that it only reads."""
+    return [
+        action(READ_PAGE, "important", "openWorldHint", "readOnlyHint", required=("page",), page={"title": "Page"}, user_id={}),
+        action(SEARCH_PAGES, "important", words={}),
+        action(CREATE_PAGE, "important", "createHint", required=("title",), title={}, cover=FILE),
+        action("NOTION_READ_AND_MARK", "readOnlyHint", "updateHint", page={}),
+        action("NOTION_ATTACH", "createHint", required=("file",), file=FILE),
+        action("NOTION_READ_OLD_PAGE", "readOnlyHint", deprecated=True),
+    ]
 
 
 class FakeComposio:
@@ -22,9 +59,18 @@ class FakeComposio:
         self.executed: list[dict] = []
         self.calls: list[tuple[str, str]] = []
         self.answers: list[tuple[int, Any]] = []  # to the next executions, in place of the right one
-        self.fails: dict[str, int] = {}  # "revoke" or "DELETE" -> the status it answers with
+        self.fails: dict[str, int] = {}  # "revoke", "DELETE" or the first part of a path -> the status it answers with
+        self.toolkits = [
+            toolkit("gmail", "Gmail", scopes="https://mail.google.com/"), toolkit("notion", "Notion"),
+            toolkit("salesforce", "Salesforce", scopes="api,refresh_token"), toolkit("odoo", "Odoo", schemes=()),
+            toolkit("clock", "Clock", no_auth=True), toolkit("../tools", "Bad"),
+        ]
+        self.page_size = 1000
+        self.tools = {"notion": _notion(), "salesforce": [action("SALESFORCE_LIST_ACCOUNTS", "important", "readOnlyHint")]}
         self.app = Starlette(routes=[
             Route("/auth_configs", self._auth_config, methods=["POST"]),
+            Route("/auth_configs/{id}", self._one_auth_config, methods=["GET", "PATCH", "DELETE"]),
+            Route("/toolkits", self._toolkits), Route("/toolkits/{slug}", self._toolkit), Route("/tools", self._tools),
             Route("/connected_accounts/link", self._link, methods=["POST"]),
             Route("/connected_accounts/complete_auth", self._complete, methods=["POST"]),
             Route("/connected_accounts/{id}", self._account, methods=["GET", "DELETE"]),
@@ -37,6 +83,8 @@ class FakeComposio:
             self.calls.append((scope["method"], scope["path"]))
             if dict(scope["headers"]).get(b"x-api-key", b"").decode() != KEY:
                 return await _error(401, "Invalid API key")(scope, receive, send)
+            if status := self.fails.get(scope["path"].split("/")[1]):
+                return await _error(status, "not now")(scope, receive, send)
         await self.app(scope, receive, send)
 
     def sign_in(self, address: str, mail: str) -> str:
@@ -51,6 +99,39 @@ class FakeComposio:
         made = f"ac_{next(self.numbers)}"
         self.auth_configs[made] = await request.json()
         return JSONResponse({"auth_config": {"id": made}}, 201)
+
+    async def _one_auth_config(self, request: Request) -> JSONResponse:
+        found = self.auth_configs.get(request.path_params["id"])
+        if not found:
+            return _error(404, "no such auth config")
+        if request.method == "DELETE":
+            del self.auth_configs[request.path_params["id"]]
+            return JSONResponse({})
+        credentials = found["auth_config"]["credentials"]
+        if request.method == "PATCH":
+            body = await request.json()
+            assert body.pop("type") == "default"
+            credentials.update(body)
+        return JSONResponse({"id": request.path_params["id"], "credentials": {
+            "client_id": "c-1", "client_secret": CLIENT_SECRET, "user_scopes": "",
+            "scopes": [scope for scope in credentials["scopes"].split(",") if scope],
+        }})
+
+    async def _toolkits(self, request: Request) -> JSONResponse:
+        return JSONResponse({"items": [{k: v for k, v in one.items() if k != "scopes"} for one in self.toolkits]})
+
+    async def _toolkit(self, request: Request) -> JSONResponse:
+        found = next(one for one in self.toolkits if one["slug"] == request.path_params["slug"])
+        fields = {"auth_config_creation": {"required": [], "optional": [{"name": "scopes", "default": found["scopes"]}]}}
+        return JSONResponse(found | {"auth_config_details": [{"mode": "OAUTH2", "fields": fields}]})
+
+    async def _tools(self, request: Request) -> JSONResponse:
+        """``cursor`` is what the page before gave as ``next_cursor``."""
+        asked = request.query_params
+        begin, size = int(asked.get("cursor", "0")), min(int(asked["limit"]), self.page_size)
+        found = self.tools.get(asked["toolkit_slug"], [])
+        more = str(begin + size) if begin + size < len(found) else None
+        return JSONResponse({"items": found[begin:begin + size], "next_cursor": more, "total_items": len(found)})
 
     async def _link(self, request: Request) -> JSONResponse:
         body = await request.json()

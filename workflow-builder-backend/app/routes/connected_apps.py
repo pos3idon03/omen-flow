@@ -1,14 +1,17 @@
 """Connected apps: admins turn them on, and each person connects an account of their own."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.dtos.connected_app_dto import (
+    ActionsResponse,
     AppAccountsResponse,
     AppsOverviewResponse,
+    AvailableAppsResponse,
     ConnectResponse,
     FinishRequest,
     FinishResponse,
     LogsRequest,
+    ScopesBody,
     TurnOnRequest,
 )
 from app.features.auth import AuthContext
@@ -45,6 +48,15 @@ async def say_logs(request: LogsRequest, ctx: AuthContext = Depends(get_auth_con
     await flow.say_logs(request.logs, ctx.username or ctx.user_id or "")
 
 
+@router.get("/available", response_model=AvailableAppsResponse, dependencies=_ADMIN)
+async def list_available(search: str = Query("", max_length=100)):
+    """The apps of Composio's list that an admin can add."""
+    try:
+        return await flow.available(search)
+    except WorkflowBuilderError as e:
+        raise _refusal(e)
+
+
 @router.get("/accounts", response_model=AppAccountsResponse)
 async def list_accounts(ctx: AuthContext = Depends(get_auth_context)):
     """The apps that are on, and whether the current user has connected an account to each."""
@@ -64,9 +76,9 @@ async def finish(request: FinishRequest, ctx: AuthContext = Depends(get_auth_con
 
 @router.put("/{toolkit}", status_code=204, dependencies=_ADMIN)
 async def turn_on(toolkit: str, request: TurnOnRequest):
-    """Turn an app on with these actions, or change its actions."""
+    """Turn an app on with these actions, or change its actions. An app of Composio's list is added."""
     try:
-        await flow.turn_on(toolkit, request.actions)
+        await flow.turn_on(toolkit, request.actions, request.scopes)
     except WorkflowBuilderError as e:
         raise _refusal(e)
 
@@ -76,6 +88,33 @@ async def turn_off(toolkit: str):
     """Turn an app off. The access to every account that people have connected to it ends."""
     try:
         await flow.turn_off(toolkit)
+    except WorkflowBuilderError as e:
+        raise _refusal(e)
+
+
+@router.get("/{toolkit}/actions", response_model=ActionsResponse, dependencies=_ADMIN)
+async def list_actions(toolkit: str):
+    """What agents could do in an app of Composio's list, as Composio says now, and what is chosen."""
+    try:
+        return await flow.actions_of(toolkit)
+    except WorkflowBuilderError as e:
+        raise _refusal(e)
+
+
+@router.get("/{toolkit}/scopes", response_model=ScopesBody, dependencies=_ADMIN)
+async def list_scopes(toolkit: str):
+    """What the sign-in to an app that is on asks for."""
+    try:
+        return await flow.scopes_of(toolkit)
+    except WorkflowBuilderError as e:
+        raise _refusal(e)
+
+
+@router.put("/{toolkit}/scopes", status_code=204, dependencies=_ADMIN)
+async def change_scopes(toolkit: str, request: ScopesBody):
+    """Let the sign-in to an app ask for these rights from now on. Accounts that are connected keep theirs."""
+    try:
+        await flow.change_scopes(toolkit, request.scopes)
     except WorkflowBuilderError as e:
         raise _refusal(e)
 

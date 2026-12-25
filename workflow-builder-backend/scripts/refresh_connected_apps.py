@@ -16,40 +16,9 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.features.tools.connected_apps.catalogue import _DEFINITIONS, APPS, READS, Action, App  # noqa: E402
+from app.features.tools.connected_apps.added import arguments  # noqa: E402
+from app.features.tools.connected_apps.catalogue import _DEFINITIONS, APPS, READS, App  # noqa: E402
 from app.features.tools.connected_apps.composio import address  # noqa: E402
-
-# Whose account is used is not for an agent to say, and it has no files to give.
-_NEVER = {"user_id", "from_email", "from_address", "hs_attachment_ids"}
-
-
-def _short(schema: Any) -> Any:
-    """Without what is only for Composio's own pages: every agent pays for it in each call of its model."""
-    if isinstance(schema, list):
-        return [_short(part) for part in schema]
-    if not isinstance(schema, dict):
-        return schema
-    return {
-        key: _short(value) for key, value in schema.items()
-        if not key.startswith("human_parameter_") and not (key == "title" and isinstance(value, str))
-    }
-
-
-def _arguments(action: Action, schema: dict[str, Any]) -> dict[str, Any]:
-    properties = schema.get("properties") or {}
-    if unknown := [name for name in action.only if name not in properties]:
-        raise SystemExit(f"{action.slug} has no {unknown}")
-    kept = {
-        name: value for name, value in properties.items()
-        if name not in _NEVER and "file_uploadable" not in json.dumps(value) and (not action.only or name in action.only)
-    }
-    required = [name for name in schema.get("required") or [] if name in kept]
-    if missing := set(schema.get("required") or []) - set(kept):
-        raise SystemExit(f"{action.slug} needs {missing}")
-    made = {"type": "object", "properties": kept, "required": required}
-    if "#/$defs/" in json.dumps(kept):
-        made["$defs"] = schema["$defs"]
-    return _short(made)
 
 
 async def _of_app(http: httpx.AsyncClient, app: App) -> dict[str, Any]:
@@ -66,9 +35,11 @@ async def _of_app(http: httpx.AsyncClient, app: App) -> dict[str, Any]:
             raise SystemExit(f"{action.slug} is not there in version {app.version}, or is deprecated")
         if action.kind == READS and "readOnlyHint" not in tool["tags"]:
             raise SystemExit(f"{action.slug} changes something, but the catalogue says that it only reads")
-        made[action.slug] = {
-            "description": tool["description"].strip(), "input_schema": _arguments(action, tool["input_parameters"]),
-        }
+        try:
+            schema = arguments(tool["input_parameters"], action.only)
+        except ValueError as exc:
+            raise SystemExit(f"{action.slug} {exc}") from None
+        made[action.slug] = {"description": tool["description"].strip(), "input_schema": schema}
     return made
 
 

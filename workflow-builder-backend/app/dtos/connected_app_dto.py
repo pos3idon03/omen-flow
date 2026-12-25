@@ -20,6 +20,7 @@ class AppOverview(BaseModel):
     name: str
     description: str
     enabled: bool
+    added: bool = Field(..., description="Whether an admin added it from Composio's list. Nobody has checked it for us")
     connected_people: int
     actions: list[AppAction]
 
@@ -41,6 +42,39 @@ class LogsRequest(BaseModel):
 
 class TurnOnRequest(BaseModel):
     actions: list[str] = Field(..., min_length=1, max_length=100)
+    scopes: list[str] | None = Field(None, description="What the sign-in asks for. Without it: as it is, or as usual for a new app")
+
+
+class AvailableApp(BaseModel):
+    toolkit: str
+    name: str
+    description: str
+    actions_count: int
+
+
+class AvailableAppsResponse(BaseModel):
+    apps: list[AvailableApp]
+
+
+class ActionOfAddedApp(BaseModel):
+    slug: str
+    label: str
+    description: str = Field(..., description="As agents read it")
+    kind: Literal["reads", "always_asks"]
+    chosen: bool = Field(..., description="Whether agents may use it. For an app that is not added yet: whether it is proposed")
+
+
+class ActionsResponse(BaseModel):
+    toolkit: str
+    name: str
+    description: str
+    version: str
+    actions: list[ActionOfAddedApp]
+    scopes: list[str]
+
+
+class ScopesBody(BaseModel):
+    scopes: list[str] = Field(..., description="What the sign-in asks for. A change counts for new connections only")
 
 
 class AppAccount(BaseModel):

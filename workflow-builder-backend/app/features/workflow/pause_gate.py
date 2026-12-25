@@ -483,10 +483,11 @@ async def app_answer(
 
 async def _ensure_own_account(thread_id: str, pause: WaitingPause, value: Any, user_id: str | None) -> None:
     """Refuse a yes to what a connected app does with the account of somebody else."""
-    from app.features.tools.connected_apps.catalogue import ACTION_NAMES
+    from app.features.tools.connected_apps.catalogue import ACTION_NAMES, OWN_ACCOUNT
     from app.graph.nodes.agent_node.reviewed_calls import is_clear_rejection
 
-    if not isinstance(pause.value, dict) or pause.value.get("tool_name") not in ACTION_NAMES or is_clear_rejection(value):
+    asked = pause.value if isinstance(pause.value, dict) else {}
+    if not (asked.get(OWN_ACCOUNT) or asked.get("tool_name") in ACTION_NAMES) or is_clear_rejection(value):
         return
     if (await state_of(thread_id)).get("requester_user_id") != user_id:
         raise OnlyTheOwnerError()

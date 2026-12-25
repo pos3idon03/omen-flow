@@ -11,7 +11,7 @@ from openinference.instrumentation import get_attributes_from_context
 from opentelemetry.trace.status import Status, StatusCode
 
 from app.features.agents import deep_agent_orchestrator
-from app.features.tools.connected_apps.catalogue import APPS
+from app.features.tools.connected_apps.catalogue import APPS, added_tool_id
 from app.features.tracing import tracing_integration
 from app.features.tracing.graph_interrupt_span_sanitizer import GraphInterruptSanitizingExporter
 from app.features.tracing.tracing_projects import private_scope
@@ -54,7 +54,7 @@ def test_no_text_leaves_a_private_scope(traces):
     assert model.status.status_code is StatusCode.ERROR and model.parent.span_id == spans["run"].context.span_id
 
 
-@pytest.mark.parametrize("tool_id, private", [(APPS["gmail"].tool_id, True), ("t-1", False)])
+@pytest.mark.parametrize("tool_id, private", [(APPS["gmail"].tool_id, True), (added_tool_id("notion"), True), ("t-1", False)])
 async def test_a_plan_is_made_in_private_once_an_app_is_on(fake_db, monkeypatch, tool_id, private):
     seen = []
 

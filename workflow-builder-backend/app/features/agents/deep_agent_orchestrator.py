@@ -55,7 +55,7 @@ from app.features.settings.settings_manager import get_system_llm_config
 from app.features.templates.template_manager import begin_with_templates
 from app.features.agents.plan_attachments import add_attachments, attachments_of, with_fresh_links
 from app.features.guardrails.pii_guardrails import strictest_guard, text_to_search_with
-from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.connected_apps.catalogue import is_connected_app
 from app.features.tools.web_tools import SAID_BEFORE as _SAID_BEFORE, framed
 from app.features.workflow.agent_text import ASKED_NOW, IF_NOT_GIVEN, NO_ANSWER, NO_ORDERS, is_no_answer, quoted
 from app.features.workflow.llm_provider import init_chat_llm_from_db
@@ -510,7 +510,7 @@ _SPAN_KIND_ATTR = "openinference.span.kind"
 
 def _has_apps(tools: list[dict[str, Any]]) -> bool:
     """Whether an app such as Gmail is turned on. Then an earlier step or answer may hold something of an account."""
-    return any(app_of(str(tool["id"])) for tool in tools)
+    return any(is_connected_app(tool["id"]) for tool in tools)
 
 
 def _get_tracer():

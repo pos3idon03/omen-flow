@@ -2,6 +2,7 @@
 ``loaders.composio``."""
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 import httpx
@@ -10,6 +11,8 @@ from app.utils.config import get_env
 
 _ADDRESSES = {"us": "https://backend.composio.dev/api/v3.1", "eu": "https://backend-eu.composio.dev/api/v3.1"}
 _SECONDS = 20.0
+_LONG = 60.0  # for a list, which can be of 2 MB
+_MOST_PAGES = 10  # of one list
 _GONE = 404
 
 
@@ -68,7 +71,7 @@ async def _ask(method: str, path: str, *, seconds: float = _SECONDS, **sent: Any
     return found if isinstance(found, dict) else {}
 
 
-async def create_sign_in(toolkit: str, scopes: tuple[str, ...]) -> str:
+async def create_sign_in(toolkit: str, scopes: Iterable[str]) -> str:
     """The id of new sign-in settings for an app, with Composio's own registration there and only these rights."""
     made = await _ask("POST", "/auth_configs", json={
         "toolkit": {"slug": toolkit},
@@ -77,6 +80,53 @@ async def create_sign_in(toolkit: str, scopes: tuple[str, ...]) -> str:
         },
     })
     return made["auth_config"]["id"]
+
+
+async def remove_sign_in(auth_config_id: str) -> None:
+    await _ask("DELETE", f"/auth_configs/{auth_config_id}")
+
+
+def _scopes(said: Any) -> list[str]:
+    """Composio gives them as a list or as one text."""
+    return [scope for part in (said if isinstance(said, list) else [said or ""]) for scope in re.split(r"[\s,]+", str(part)) if scope]
+
+
+async def scopes_of(auth_config_id: str) -> list[str]:
+    """What a sign-in asks for. Nothing else of the answer may leave this function: a client secret is in it."""
+    found = await _ask("GET", f"/auth_configs/{auth_config_id}")
+    return _scopes((found.get("credentials") or {}).get("scopes"))
+
+
+async def set_scopes(auth_config_id: str, scopes: Iterable[str]) -> None:
+    """For who signs in from now on. An account that is connected keeps its rights."""
+    await _ask("PATCH", f"/auth_configs/{auth_config_id}", json={"type": "default", "scopes": ",".join(scopes)})
+
+
+async def default_scopes(toolkit: str) -> list[str]:
+    """What the sign-in to an app asks for when nobody says something else."""
+    found = await _ask("GET", f"/toolkits/{toolkit}")
+    details = next((d for d in found.get("auth_config_details") or [] if d.get("mode") == "OAUTH2"), {})
+    fields = (details.get("fields") or {}).get("auth_config_creation") or {}
+    every = [*(fields.get("required") or []), *(fields.get("optional") or [])]
+    return _scopes(next((field.get("default") for field in every if field.get("name") == "scopes"), ""))
+
+
+async def toolkits() -> list[dict[str, Any]]:
+    """The apps that Composio has, the most used first. Those with a sign-in of its own are all among them."""
+    return (await _ask("GET", "/toolkits", seconds=_LONG, params={"limit": 1000})).get("items") or []
+
+
+async def actions(toolkit: str) -> list[dict[str, Any]]:
+    """Every action of an app in its newest version, up to 10,000. The largest has 1332 today."""
+    found: list[dict[str, Any]] = []
+    asked: dict[str, Any] = {"toolkit_slug": toolkit, "limit": 1000}
+    for _ in range(_MOST_PAGES):
+        page = await _ask("GET", "/tools", seconds=_LONG, params=asked)
+        found += page.get("items") or []
+        if not page.get("next_cursor"):
+            break
+        asked["cursor"] = page["next_cursor"]
+    return found
 
 
 async def create_link(auth_config_id: str, user_id: str, callback_url: str) -> tuple[str, str]:

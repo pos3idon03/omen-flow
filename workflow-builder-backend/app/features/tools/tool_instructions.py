@@ -12,7 +12,7 @@ from app.dal import tool_dal
 from app.features.approvals.without_reviewer import why_not_run
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.shared_files import names
-from app.features.tools.connected_apps.catalogue import app_of
+from app.features.tools.connected_apps.catalogue import is_connected_app
 from app.features.tools.loaders import composio, google_maps
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
@@ -161,7 +161,7 @@ async def invoke_mcp_tool(
             try:
                 # A conversation of its own, so it finds no file that another one has made.
                 run = {"configurable": {"thread_id": f"instructions-{uuid.uuid4().hex}"}}
-                with private_scope(bool(app_of(str(cfg["id"])))):
+                with private_scope(is_connected_app(cfg["id"])):
                     result = await as_run(run, t.ainvoke(input_data))
                 return {"success": True, "result": result, "error": None}
             except Exception as exc:

@@ -80,6 +80,7 @@ _UUID_COLUMNS = {
     "operational_role_members": {"user_id", "role_id"},
     "tool_oauth_connections": {"tool_id", "user_id"},
     "composio_connections": {"tool_id", "user_id"},
+    "composio_added_apps": {"tool_id"},
 }
 
 
@@ -129,7 +130,7 @@ _UNIQUE = {
     "departments": ("name",), "job_positions": ("name",), "operational_roles": ("name",),
     "operational_role_members": ("role_id", "user_id"), "agent_access": ("user_id", "agent_id"),
     "llm_vendors": ("vendor_name", "model_name"), "skills": ("name",),
-    "composio_connections": ("tool_id", "user_id"),
+    "composio_connections": ("tool_id", "user_id"), "tools": ("composio_toolkit",),
 }
 
 
@@ -154,6 +155,18 @@ def _check_video_jobs(rows: list[dict[str, Any]]) -> None:
         ):
             raise APIError({
                 "message": 'new row for relation "video_jobs" violates check constraint', "code": "23514", "hint": None, "details": None,
+            })
+
+
+def _check_added_apps(rows: list[dict[str, Any]]) -> None:
+    """The constraints of migration 101."""
+    for r in rows:
+        if not r["version"] or not isinstance(r["actions"], list) or len(r["listed"]) != len(r["actions"]) or any(
+            a.get("kind") not in ("reads", "always_asks") for a in r["actions"] + r["listed"]
+        ):
+            raise APIError({
+                "message": 'new row for relation "composio_added_apps" violates check constraint', "code": "23514",
+                "hint": None, "details": None,
             })
 
 
@@ -322,6 +335,8 @@ class FakeQuery:
             _check_uuids(self._table, item or {})
             _check_characters(item)
             _check_not_null(self._table, item or {}, whole_row=self._op in ("insert", "upsert"))
+            if self._table == "composio_added_apps" and self._op == "upsert":
+                _check_added_apps([item])
 
         if self._op == "insert":
             items = self._payload if isinstance(self._payload, list) else [self._payload]
@@ -375,6 +390,10 @@ class FakeQuery:
             doomed = self._matching()
             result = [self._project(r) for r in doomed]
             rows[:] = [r for r in rows if not any(r is d for d in doomed)]
+            if self._table == "tools":  # ON DELETE CASCADE of migration 101
+                gone = {d["id"] for d in doomed}
+                added = self._store.tables.get("composio_added_apps", [])
+                added[:] = [r for r in added if r["tool_id"] not in gone]
             if self._table == "composio_connections":  # the trigger of migration 100
                 now = datetime.now(UTC).isoformat()
                 self._store.seed("composio_removals", *(
