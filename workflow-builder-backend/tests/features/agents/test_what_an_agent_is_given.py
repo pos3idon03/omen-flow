@@ -11,6 +11,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
 from app.dal import storage_dal
+from app.features.agents.general_agent import seed_general_agent
 from app.features.rag import model_resolver, rag_query
 from app.features.tools.attached_document_tool import READ, SEARCH
 from app.features.workflow.agent_text import is_note
@@ -516,6 +517,59 @@ async def test_a_long_document_gives_an_agent_the_rounds_to_read_it(agent, team,
     team.says(*[asks(call("create_note", f"c{n}")) for n in range(20)])
     result = await agent({**A_BOOK, "total_pages": pages}, max_tool_rounds=own_limit)
     assert len(team.ran) == rounds and result["actions"] == ["agent:success:partial"]
+
+
+IN_ITS_CHAT, AS_A_STEP = {"agent_id": "a-1"}, {"agent_id": "a-1", "waits_for": {"conversation_id": "c-1", "run_id": "r-1"}}
+FINISH = (
+    "Note of the app: you have used {n} rounds of tools. Look nothing more up. If the user asked for a file or an action, finish "
+    "it now with what you have. Otherwise answer now, and say what you could not check."
+)
+
+
+def told_to_finish(team) -> list[int]:  # noqa: F811
+    """After how many rounds the model was told so. Each time it is the last that it reads, and no earlier note is there."""
+    told = []
+    for rounds, given in enumerate(team.model.seen):
+        if notes := [m.content for m in given if "Note of the app" in str(m.content)]:
+            assert notes == [given[-1].content] == [FINISH.format(n=rounds)]
+            told.append(rounds)
+    return told
+
+
+@pytest.mark.parametrize("state,told", [(IN_ITS_CHAT, [5, 6, 7]), (AS_A_STEP, []), ({}, [])])
+async def test_the_general_agent_is_told_to_finish_only_in_its_chat_and_can_still_make_a_file(agent, team, fake_db, state, told):  # noqa: F811
+    await seed_general_agent()
+    config = fake_db.rows("standalone_agents")[-1]["config"]
+    team.says(*[asks(call("searxng_search", f"c{n}")) for n in range(6)], asks(call("create_note", "c6")), "Here it is.")
+    result = await agent(state=state, **config)
+    assert told_to_finish(team) == told
+    assert team.ran[-1][0] == "create_note" and len(team.ran) == 7 and result["actions"] == ["agent:success"]
+    assert [m.content for m in result["messages"] if "Note of the app" in str(m.content)] == []
+
+
+@pytest.mark.parametrize("config,told", [
+    ({}, []), ({"finish_after_rounds": 2}, [2, 3]),
+    *(({"finish_after_rounds": wrong}, []) for wrong in (0, -1, "2", "many", None, True, 1.5, [])),
+])
+async def test_an_agent_without_a_number_of_rounds_to_finish_after_is_not_told(agent, team, config, told):  # noqa: F811
+    team.says(*[asks(call("create_note", f"c{n}")) for n in range(3)], "Done.")
+    await agent(state=IN_ITS_CHAT, **config)
+    assert told_to_finish(team) == told and len(team.ran) == 3
+
+
+@pytest.mark.parametrize("document,told", [({**A_BOOK, "total_pages": 30}, [10, 11]), (LONG, [])])
+async def test_who_reads_a_long_document_is_not_told_before_its_pages_can_be_read(agent, team, world, document, told):  # noqa: F811
+    team.says(*[asks(call("create_note", f"c{n}")) for n in range(11)], "Done.")
+    await agent(document, state=IN_ITS_CHAT, finish_after_rounds=2)
+    assert told_to_finish(team) == told
+
+
+async def test_pages_that_were_just_read_are_saved_before_the_agent_finishes(agent, team, world):  # noqa: F811
+    read = asks(call("read_document_pages", "c6", document_id="doc-1"))
+    team.says(*[asks(call("create_note", f"c{n}")) for n in range(5)], read, "Done.")
+    await agent(A_BOOK, state=IN_ITS_CHAT, finish_after_rounds=2)
+    note, reminder = team.model.seen[-1][-2:]
+    assert note.content == FINISH.format(n=6) and "write_scratchpad NOW" in reminder.content
 
 
 @pytest.mark.parametrize("has_it", [True, False])

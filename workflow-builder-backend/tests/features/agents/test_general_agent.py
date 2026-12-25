@@ -48,10 +48,10 @@ async def test_its_tools_load_and_need_no_reviewer(fake_db):
     assert all(m["tool_names"] for m in metadata) and not config.get("skill_approval_configs")
 
 
-async def test_it_searches_for_a_few_rounds_only_and_is_told_so(fake_db):
+async def test_it_is_told_to_search_for_a_few_rounds_only(fake_db):
     await seed_general_agent()
     settings = read_settings(agents(fake_db)[0]["config"], {})
-    assert settings.max_tool_rounds == 5
+    assert (settings.finish_after_rounds, settings.max_tool_rounds) == (5, 30)
     assert "As soon as you can answer the question well, stop and answer." in settings.prompt_data["constraints"]
 
 

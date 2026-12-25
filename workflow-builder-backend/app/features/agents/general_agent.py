@@ -37,7 +37,7 @@ _CONFIG: dict[str, Any] = {
     "capability": "actionable",  # "read_only" tells the model to create nothing, not even a text
     "execution_mode": "solo",
     "tools_optional": True,  # "hi" needs no search
-    "max_tool_rounds": 5,  # so nobody waits long: then it answers from what it has, and the user can let it go on
+    "finish_after_rounds": 5,  # so nobody waits long: in its chat it is told then to look nothing more up. No limit: files need more
     "pdf_ocr_mode": "auto",  # needs no optional service, and a model only for what is scanned
 }
 
