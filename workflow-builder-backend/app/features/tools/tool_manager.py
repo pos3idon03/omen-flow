@@ -8,7 +8,7 @@ from app.dal import tool_dal
 from app.features.tools import kept_tools
 from app.features.tools.connection import ONLY_OF_SAVED_TOOLS, signs_in_per_person
 from app.features.tools.loaders import composio, crawl4ai, files, google_maps, mcp, sandbox, searxng
-from app.features.tracing.tracing_projects import mark_failed, step_span
+from app.features.tracing.tracing_projects import step_span
 from app.models.enums import AuthMethod
 from app.utils.errors import ToolNotConfiguredError
 from app.utils.logger import get_logger
@@ -155,15 +155,14 @@ async def _loaded(cfg: dict[str, Any], user_id: str, reuse: dict[str, Any] | Non
     if shared and reuse is not None and skill_id in reuse:
         return reuse[skill_id]
     from_memory = False
-    with step_span("load-toolkit", **{"tool.name": str(cfg.get("source_tool") or cfg.get("name") or skill_id)}) as span:
+    with step_span("load-toolkit", **{"tool.name": str(cfg.get("source_tool") or cfg.get("name") or skill_id)}) as facts:
         if kept_tools.may_be_kept(cfg):
             tool, from_memory = await kept_tools.get(cfg, lambda: _load_tool_from_config(cfg, user_id=""))
         else:
             tool = await _load_tool_from_config(cfg, user_id=user_id)
-        if span:
-            span.set_attributes({"toolkit.from_memory": from_memory, "toolkit.tools": len(_names_of(tool)) if tool else 0})
-            if not tool:  # most loaders log what went wrong and give nothing
-                mark_failed(span)
+        facts |= {"toolkit.from_memory": from_memory, "toolkit.tools": len(_names_of(tool)) if tool else 0}
+        if not tool:  # most loaders log what went wrong and give nothing
+            facts["error.type"] = "NothingLoaded"
     if shared and reuse is not None:
         reuse[skill_id] = tool
     logger.info(
@@ -175,7 +174,8 @@ async def _loaded(cfg: dict[str, Any], user_id: str, reuse: dict[str, Any] | Non
 async def load_ahead(tool_refs: list[Any]) -> None:
     """Load those of these tools that can be kept, so that the first message does not wait for them."""
     configs = [cfg for cfg in await _resolve_tool_refs(tool_refs) if kept_tools.may_be_kept(cfg)]
-    results = await asyncio.gather(*(_loaded(cfg, "", None) for cfg in configs), return_exceptions=True)
+    with step_span("load-tools-ahead"):
+        results = await asyncio.gather(*(_loaded(cfg, "", None) for cfg in configs), return_exceptions=True)
     for cfg, result in zip(configs, results, strict=True):
         if isinstance(result, Exception):
             logger.warning("Tool %s was not loaded ahead: %s", cfg["id"], type(result).__name__)
@@ -213,7 +213,7 @@ async def _resolve_tool_refs(
             known = {k: v for k, v in ref.items() if k not in ONLY_OF_SAVED_TOOLS}
             direct_configs.append({**known, **broken})
 
-    fetched = await tool_dal.get_tools_by_ids(ids_to_fetch)
+    fetched = [kept_tools.SavedTool(row) for row in await tool_dal.get_tools_by_ids(ids_to_fetch)]
 
     found = {str(cfg.get("id", "")) for cfg in fetched}
     gone = [tool_id for tool_id in dict.fromkeys(ids_to_fetch) if tool_id not in found]

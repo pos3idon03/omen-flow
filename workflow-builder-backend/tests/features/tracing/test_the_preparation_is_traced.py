@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
+from langgraph.checkpoint.memory import InMemorySaver
 from openinference.semconv.resource import ResourceAttributes
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
@@ -15,6 +16,7 @@ from opentelemetry.trace.status import StatusCode
 from app.features.tools import tool_manager
 from app.features.tracing import tracing_integration
 from app.features.tracing.graph_interrupt_span_sanitizer import GraphInterruptSanitizingExporter
+from app.features.tracing.span_projects import ProjectOfScope
 from app.features.tracing.tracing_projects import private_scope, step_span
 from app.features.workflow import agent_tester
 from tests.features.approvals.agent_kit import in_agent_node
@@ -27,6 +29,7 @@ PROJECT = "ag-helper-00000000"
 @pytest.fixture
 def traces(monkeypatch):
     kept, provider = InMemorySpanExporter(), TracerProvider()
+    provider.add_span_processor(ProjectOfScope())
     provider.add_span_processor(SimpleSpanProcessor(GraphInterruptSanitizingExporter(kept)))
     monkeypatch.setattr(trace, "get_tracer_provider", lambda: provider)
     monkeypatch.setattr(tracing_integration, "_tracing_enabled", True)
@@ -110,6 +113,37 @@ async def test_a_toolkit_says_whether_it_came_from_memory(traces, chat):
     assert seen == [False, True]
 
 
+@pytest.mark.parametrize("approval", [None, "approval-1"])
+async def test_going_on_after_a_question_is_prepared_in_the_same_project(traces, chat, monkeypatch, approval):
+    class Stop(Exception):
+        """The preparation is over."""
+
+    async def stop(*_args, **_kwargs):
+        assert not trace.get_current_span().get_span_context().is_valid  # nothing is open any more
+        raise Stop
+
+    async def saver():
+        return InMemorySaver()
+
+    monkeypatch.setattr(agent_tester, "get_async_postgres_saver", saver)
+    monkeypatch.setattr(agent_tester.pause_gate, "app_resume", stop)
+    monkeypatch.setattr(agent_tester.pause_gate, "approval_answer", stop)
+    with pytest.raises(Stop):
+        if approval:
+            await agent_tester._resume_agent_to_stream("r-1", AGENT, "t-1", "approved", "ann", approval, "i-1", None)
+        else:
+            _ = [e async for e in agent_tester.resume_standalone_agent_stream(AGENT, "t-1", "yes", "ann")]
+    [build], loads = traces.named("prepare-agent"), traces.named("load-toolkit")
+    assert build.attributes["session.id"] == "t-1" and {project_of(s) for s in (build, *loads)} == {PROJECT}
+    assert len(loads) == 2 and {s.parent.span_id for s in loads} == {build.context.span_id}
+
+
+async def test_the_tools_that_are_loaded_ahead_have_one_parent(traces, chat):
+    await tool_manager.load_ahead(["id-fine", "id-broken"])
+    [ahead] = traces.named("load-tools-ahead")
+    assert [s.parent.span_id for s in traces.named("load-toolkit")] == [ahead.context.span_id] * 2
+
+
 async def test_of_an_error_only_its_type_is_kept(traces, chat):
     chat.errors["broken"] = RuntimeError(f"401 for {SECRET}")
     events = [e async for e in _until_refused(chat.send)]
@@ -133,8 +167,8 @@ async def _until_refused(send):
 
 
 def test_a_private_trace_keeps_where_a_toolkit_came_from_and_no_text(traces):
-    with private_scope(True), step_span("load-toolkit", **{"tool.name": "Mail", "input.value": SECRET}) as span:
-        span.set_attribute("toolkit.from_memory", True)
+    with private_scope(True), step_span("load-toolkit", **{"tool.name": "Mail", "input.value": SECRET}) as facts:
+        facts["toolkit.from_memory"] = True
     [span] = traces.named("load-toolkit")
     assert span.attributes["toolkit.from_memory"] is True and span.attributes["tool.name"] == "Mail"
     assert SECRET not in span.to_json()

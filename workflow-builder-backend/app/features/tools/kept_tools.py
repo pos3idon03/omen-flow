@@ -1,7 +1,8 @@
 """Loaded tools stay in the memory of this process: asking each server again took seconds before every message.
 
 A copy serves everybody, so only ``may_be_kept`` tools come here, and they are loaded for nobody. It counts only for the
-saved row that it was loaded from. When it is old it still answers, and a new one is loaded meanwhile.
+saved row that it was loaded from. When it is old it still answers, and a new one is loaded meanwhile. Kept tools are never
+changed after loading: whoever needs another one makes a copy.
 """
 
 import asyncio
@@ -20,12 +21,17 @@ logger = get_logger(__name__)
 
 KEEP_SECONDS = 3600
 RETRY_SECONDS = 300  # after a new copy could not be loaded
-_MOST = 200  # copies; those of deleted tools go this way too
+UNUSED_SECONDS = 2 * KEEP_SECONDS  # then a copy goes, as it holds the key of a tool that may be deleted
+_MOST = 200  # copies
 
 # Its tools hold the sandboxes of conversations, and those without a thread would meet in one. It loads at once anyway.
-_WITH_A_STATE = frozenset({"sandbox_toolkit"})
+WITH_A_STATE = frozenset({"sandbox_toolkit"})
 
 Load = Callable[[], Awaitable[Any]]
+
+
+class SavedTool(dict[str, Any]):
+    """A row of the table of tools. A type, as whatever is written into an agent or a workflow could name any mark itself."""
 
 
 @dataclass
@@ -33,6 +39,7 @@ class _Copy:
     row: str  # a digest, as the row has secrets
     tool: Any = field(repr=False)
     fresh_until: float
+    going: asyncio.TimerHandle | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -47,7 +54,7 @@ _refreshing: dict[str, asyncio.Task] = {}  # also the reference that keeps each 
 
 
 def may_be_kept(cfg: dict[str, Any]) -> bool:
-    return bool(cfg.get("id")) and not signs_in_per_person(cfg) and cfg.get("source_tool") not in _WITH_A_STATE
+    return isinstance(cfg, SavedTool) and not signs_in_per_person(cfg) and cfg.get("source_tool") not in WITH_A_STATE
 
 
 async def get(cfg: dict[str, Any], load: Load) -> tuple[Any, bool]:
@@ -56,12 +63,27 @@ async def get(cfg: dict[str, Any], load: Load) -> tuple[Any, bool]:
     row = hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()
     copy = _kept.get(tool_id)
     if copy is None or copy.row != row:
+        _drop(tool_id)
         return await _load_together(tool_id, row, load), False
+    _used(tool_id, copy)
     if monotonic() >= copy.fresh_until and tool_id not in _refreshing:
         # In no context: it is not the work of the run that happens to ask.
         _refreshing[tool_id] = task = asyncio.create_task(_refresh(tool_id, copy, load), context=Context())
         task.add_done_callback(lambda _: _refreshing.pop(tool_id, None))
     return copy.tool, True
+
+
+def _used(tool_id: str, copy: _Copy) -> None:
+    """Let this copy go later, also when nobody asks for any tool until then."""
+    if copy.going:
+        copy.going.cancel()
+    copy.going = asyncio.get_running_loop().call_later(UNUSED_SECONDS, _drop, tool_id)
+
+
+def _drop(tool_id: str) -> None:
+    copy = _kept.pop(tool_id, None)
+    if copy and copy.going:
+        copy.going.cancel()
 
 
 async def _load_together(tool_id: str, row: str, load: Load) -> Any:
@@ -84,10 +106,11 @@ async def _load_together(tool_id: str, row: str, load: Load) -> Any:
 async def _load_and_keep(tool_id: str, row: str, load: Load) -> Any:
     tool = await load()
     if tool:
-        _kept.pop(tool_id, None)
+        _drop(tool_id)
         while len(_kept) >= _MOST:
-            del _kept[next(iter(_kept))]
-        _kept[tool_id] = _Copy(row, tool, monotonic() + KEEP_SECONDS)
+            _drop(next(iter(_kept)))
+        _kept[tool_id] = copy = _Copy(row, tool, monotonic() + KEEP_SECONDS)
+        _used(tool_id, copy)
     return tool
 
 

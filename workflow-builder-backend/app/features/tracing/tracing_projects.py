@@ -3,6 +3,8 @@
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
 from app.utils.logger import get_logger
@@ -83,29 +85,41 @@ def get_workflow_project_name(workflow_name: str, workflow_id: str) -> str:
     return f"{_WORKFLOW_PREFIX}-{safe}-{short_id}"
 
 
+@dataclass
+class _Scope:
+    project: str
+    outer: "_Scope | None"
+    ended: bool = False
+
+
+_scope: ContextVar[_Scope | None] = ContextVar("project_scope", default=None)
+
+
+def _open_scope() -> _Scope | None:
+    scope = _scope.get()
+    while scope and scope.ended:
+        scope = scope.outer
+    return scope
+
+
+def current_project() -> str | None:
+    """The project of the scope that this code runs in, also in the tasks that it starts. None outside of any."""
+    scope = _open_scope()
+    return scope and scope.project
+
+
 @contextmanager
-def project_scope(project_name: str):
-    """Context manager that routes traces to *project_name* in Phoenix.
+def project_scope(project_name: str) -> Iterator[None]:
+    """Routes the traces of what happens here to *project_name* in Phoenix, see ``ProjectOfScope``.
 
-    When tracing is disabled the block executes normally with no overhead.
+    It is marked as ended, not reset: a generator can be closed by another task, which cannot reset the variable of the first.
     """
-    from app.features.tracing.tracing_integration import is_tracing_enabled
-
-    if not is_tracing_enabled():
-        yield
-        return
-
+    scope = _Scope(project_name, _open_scope())
+    _scope.set(scope)
     try:
-        from openinference.instrumentation import dangerously_using_project
-
-        with dangerously_using_project(project_name):
-            yield
-    except ImportError:
-        logger.warning(
-            "openinference.instrumentation not available; "
-            "traces will land in the default project"
-        )
         yield
+    finally:
+        scope.ended = True
 
 
 @contextmanager
@@ -126,37 +140,59 @@ def private_scope(is_private: bool):
 
 
 @contextmanager
-def step_span(name: str, **attributes: Any) -> Iterator[Any]:
-    """A step of our own in the traces, or ``None`` without tracing. Not for around a ``yield`` of a generator.
+def _without_harm() -> Iterator[None]:
+    """A fault of the tracing itself ends no work."""
+    try:
+        yield
+    except Exception as exc:
+        logger.warning("A step was not traced: %s", type(exc).__name__)
 
-    Give it names, numbers and booleans only. Of an error it keeps the type: the text can hold a key or a message.
+
+@contextmanager
+def step_span(name: str, **attributes: Any) -> Iterator[dict[str, Any]]:
+    """A step of our own in the traces. Not for around a ``yield`` of a generator.
+
+    What is put into the dict that it gives is added to the span at its end. Names, numbers and booleans only: of an error
+    the type is kept, as ``error.type``, because the text can hold a key or a message.
     """
     from app.features.tracing.tracing_integration import is_tracing_enabled
 
+    facts: dict[str, Any] = {}
     if not is_tracing_enabled():
-        yield None
+        yield facts
         return
+    opened = span = None
+    with _without_harm():
+        opened = _open_span(name, attributes)
+        span = opened.__enter__()
+    try:
+        yield facts
+    except BaseException as exc:
+        facts["error.type"] = type(exc).__name__
+        raise
+    finally:
+        if span is not None:
+            with _without_harm():
+                _add_facts(span, facts)
+            with _without_harm():
+                opened.__exit__(None, None, None)
+
+
+def _open_span(name: str, attributes: dict[str, Any]) -> Any:
     from openinference.instrumentation import get_attributes_from_context
     from opentelemetry import trace
 
-    with trace.get_tracer("omen_flow").start_as_current_span(
-        name,
-        attributes={"openinference.span.kind": "CHAIN", **dict(get_attributes_from_context()), **attributes},
-        record_exception=False, set_status_on_exception=False,
-    ) as span:
-        try:
-            yield span
-        except BaseException as exc:
-            span.set_attribute("error.type", type(exc).__name__)
-            mark_failed(span)
-            raise
+    return trace.get_tracer("omen_flow").start_as_current_span(
+        name, attributes={"openinference.span.kind": "CHAIN", **dict(get_attributes_from_context()), **attributes},
+    )
 
 
-def mark_failed(span: Any) -> None:
-    """Show this step as failed, without a text."""
+def _add_facts(span: Any, facts: dict[str, Any]) -> None:
     from opentelemetry.trace.status import Status, StatusCode
 
-    span.set_status(Status(StatusCode.ERROR))
+    span.set_attributes(facts)
+    if "error.type" in facts:
+        span.set_status(Status(StatusCode.ERROR))
 
 
 def ensure_project(project_name: str, description: str = "") -> None:

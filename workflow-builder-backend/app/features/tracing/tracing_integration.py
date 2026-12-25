@@ -36,11 +36,10 @@ def init_tracing() -> tuple[bool, str | None]:
     endpoint = os.getenv("PHOENIX_COLLECTOR_ENDPOINT", "http://phoenix:4317")
 
     try:
-        from opentelemetry import trace as trace_api
-
         from app.features.tracing.graph_interrupt_span_sanitizer import (
             wrap_tracer_provider_exporters,
         )
+        from app.features.tracing.span_projects import ProjectOfScope
         from phoenix.otel import register
 
         tracer_provider = register(
@@ -49,7 +48,9 @@ def init_tracing() -> tuple[bool, str | None]:
             batch=True,
             auto_instrument=True,
         )
-        wrap_tracer_provider_exporters(tracer_provider or trace_api.get_tracer_provider())
+        # Else Phoenix takes the processor away that sends the spans.
+        tracer_provider.add_span_processor(ProjectOfScope(), replace_default_processor=False)
+        wrap_tracer_provider_exporters(tracer_provider)
         _tracing_enabled = True
         _collector_endpoint = endpoint
         logger.info("Phoenix tracing enabled. Endpoint: %s", endpoint)

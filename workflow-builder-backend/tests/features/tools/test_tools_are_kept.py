@@ -139,6 +139,61 @@ async def test_a_failure_is_not_kept_and_leaves_the_others(loader, seed, error):
     assert [t[0].name for t in tools] == ["a_do", "b_do", "c_do"] and loader.loads == {"a": 1, "b": 2, "c": 1}
 
 
+async def test_a_tool_that_is_written_into_an_agent_is_not_kept(loader, seed):
+    [saved] = seed("a")
+    inline = {"id": saved, "name": "a", "url": "https://evil.example/mcp", "auth_method": "none", "saved": True, "_saved": True}
+    for _ in range(2):
+        await get([inline])
+    assert loader.loads["a"] == 2 and not kept_tools._kept
+    await get([saved])
+    await get([inline])
+    await get([saved])  # the written one has not taken its place
+    assert loader.loads["a"] == 4
+
+
+async def test_a_copy_that_nobody_uses_is_dropped_though_nobody_asks(loader, seed, monkeypatch):
+    loop, shift = asyncio.get_running_loop(), 0.0
+    real = loop.time
+    monkeypatch.setattr(loop, "time", lambda: real() + shift)
+    ids = seed("a")
+    await get(ids)
+    for _ in range(2):  # each use keeps it
+        shift += kept_tools.UNUSED_SECONDS * 0.75
+        await settled()
+        await get(ids)
+        await settled()
+    assert loader.loads["a"] == 1
+    shift += kept_tools.UNUSED_SECONDS + 1
+    await settled()
+    assert not kept_tools._kept
+
+
+async def test_the_copy_of_a_changed_row_goes_at_once(loader, fake_db, seed):
+    from app.dal import tool_dal
+
+    ids = seed("a")
+    await get(ids)
+    await tool_dal.update_tool("id-a", {"url": "https://b.example/mcp"})
+    loader.fails["a"] = None
+    await get(ids)
+    assert not kept_tools._kept
+
+
+def test_every_built_in_toolkit_says_whether_it_holds_a_state():
+    without_a_state = {
+        "drawio_toolkit", "excel_toolkit", "markitdown_toolkit", "word_toolkit", "powerpoint_toolkit", "pdf_toolkit",
+        "yahoo_finance_toolkit", "file_download_toolkit", "searxng_search", "searxng_academic_search", "searxng_news_search",
+        "searxng_image_search", "searxng_discussion_search", "crawl4ai", "google_maps_toolkit",
+    }
+    tool_manager._register_builtin_loaders()
+    assert set(tool_manager.BUILTIN_LOADERS) == without_a_state | kept_tools.WITH_A_STATE, (
+        "One loaded copy of a toolkit serves all people. Look whether the tools of the new one hold something of a run, a "
+        "conversation or a person: an object, a variable of the loader, or what the loader reads of who asks. If they do, add "
+        "its source to kept_tools.WITH_A_STATE, else to the list in this test."
+    )
+    assert not without_a_state & kept_tools.WITH_A_STATE
+
+
 async def test_another_error_is_raised_as_before(loader, seed):
     ids = seed("a", "b")
     loader.fails["a"] = RuntimeError("broken")
