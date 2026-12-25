@@ -221,6 +221,13 @@ class QuestionNotShownError(ConversationRefusedError):
         super().__init__("This action waits for your answer. Read it first, then answer again.", status_code=409)
 
 
+class OnlyTheOwnerError(ConversationRefusedError):
+    """An action with the accounts of whoever started the run can be approved by nobody else in the chat."""
+
+    def __init__(self) -> None:
+        super().__init__("Only the person who started this can approve it. You can reject it.", status_code=403)
+
+
 class QuestionClosedError(ConversationRefusedError):
     """The thread waited for a reviewer whom nobody can ask any more. Its question has been ended."""
 

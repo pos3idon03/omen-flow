@@ -37,6 +37,7 @@ from app.routes.operational_roles import router as operational_roles_router
 from app.routes.agent_access import router as agent_access_router
 from app.routes.approvals import router as approvals_router
 from app.routes.evaluations import router as evaluations_router
+from app.routes.connected_apps import router as connected_apps_router
 from app.routes.memories import router as memories_router
 from app.routes.memories import tool_memory_router
 from app.routes.governance import router as governance_router
@@ -64,6 +65,7 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(llm_router, prefix="/llm", tags=["LLM"], dependencies=_p)
     app.include_router(llm_vendors_router, prefix="/llm", tags=["LLM Vendors"], dependencies=_p)
     app.include_router(tool_router, prefix="/tools", tags=["Tools"], dependencies=_p)
+    app.include_router(connected_apps_router, prefix="/connected-apps", tags=["Connected Apps"], dependencies=_p)
     app.include_router(code_steps_router, prefix="/code-steps", tags=["Code Steps"], dependencies=_p)
     app.include_router(
         tool_instructions_router,

@@ -79,6 +79,7 @@ _UUID_COLUMNS = {
     "approvals": {"requested_by", "resolved_by", "operational_role_id"},
     "operational_role_members": {"user_id", "role_id"},
     "tool_oauth_connections": {"tool_id", "user_id"},
+    "composio_connections": {"tool_id", "user_id"},
 }
 
 
@@ -128,6 +129,7 @@ _UNIQUE = {
     "departments": ("name",), "job_positions": ("name",), "operational_roles": ("name",),
     "operational_role_members": ("role_id", "user_id"), "agent_access": ("user_id", "agent_id"),
     "llm_vendors": ("vendor_name", "model_name"), "skills": ("name",),
+    "composio_connections": ("tool_id", "user_id"),
 }
 
 
@@ -373,6 +375,11 @@ class FakeQuery:
             doomed = self._matching()
             result = [self._project(r) for r in doomed]
             rows[:] = [r for r in rows if not any(r is d for d in doomed)]
+            if self._table == "composio_connections":  # the trigger of migration 100
+                now = datetime.now(UTC).isoformat()
+                self._store.seed("composio_removals", *(
+                    {"connected_account_id": d["connected_account_id"], "attempts": 0, "next_try_at": now} for d in doomed
+                ))
         else:
             selected = self._matching()
             for column, desc in reversed(self._order):

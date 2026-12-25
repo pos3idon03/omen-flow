@@ -106,6 +106,10 @@ TABLE = {
         POST /tools/oauth/finish
         GET /tools/oauth/connections
         DELETE /tools/{tool_id}/oauth/connection
+        GET /connected-apps/accounts
+        POST /connected-apps/finish
+        POST /connected-apps/{toolkit}/connect
+        DELETE /connected-apps/{toolkit}/connection
         POST /threads/{thread_id}/terminate
         GET /threads/{thread_id}/history
         GET /workflows/{workflow_id}/my-latest-run
@@ -277,6 +281,10 @@ TABLE = {
         POST /simulator/runs/{run_id}/export-phoenix
     """,
     "admin": """
+        GET /connected-apps
+        PUT /connected-apps/logs
+        PUT /connected-apps/{toolkit}
+        DELETE /connected-apps/{toolkit}
         POST /operational-roles
         PUT /operational-roles/{role_id}
         DELETE /operational-roles/{role_id}

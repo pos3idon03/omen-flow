@@ -3,7 +3,7 @@
 from typing import Any
 
 from app.dal import tool_dal
-from app.features.tools.loaders import crawl4ai, google_maps, searxng
+from app.features.tools.loaders import composio, crawl4ai, google_maps, searxng
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
     get_custom_tools,
@@ -12,6 +12,7 @@ from app.features.tools.loaders.mcp import (
 )
 from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
+from app.models.enums import AuthMethod
 from app.utils.errors import ToolNotConfiguredError, ToolNotFoundError
 from app.utils.logger import get_logger
 
@@ -29,6 +30,9 @@ async def test_tool_connection(
     if not tool:
         raise ToolNotFoundError(tool_id)
 
+    if tool.get("auth_method") == AuthMethod.COMPOSIO:
+        return await _test_connected_app(tool, user_id)
+
     effective_key = api_key_override or tool.get("api_key") or ""
     source = tool.get("source_tool", "")
 
@@ -38,6 +42,14 @@ async def test_tool_connection(
                 return await _test_google_maps(effective_key)
             return await _dispatch_builtin_test(source)
         return await _test_mcp({**tool, "api_key": effective_key}, user_id=user_id)
+
+
+async def _test_connected_app(tool: dict[str, Any], user_id: str) -> dict[str, Any]:
+    try:
+        tools = await composio.load_connected_app(tool, user_id=user_id)
+    except ToolNotConfiguredError as exc:
+        return _fail(str(exc))
+    return _success(f"Your account is connected, with {len(tools)} action(s)", {"tool_count": len(tools), "tools": _tools_info(tools)})
 
 
 async def _dispatch_builtin_test(source_tool: str) -> dict[str, Any]:

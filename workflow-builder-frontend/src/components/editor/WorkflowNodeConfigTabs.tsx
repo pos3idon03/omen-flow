@@ -52,7 +52,8 @@ import {
   Cpu, Wrench, BookOpen, Shield,
   Plus, Trash2, Users, ChevronDown, Save, Database,
 } from 'lucide-react';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../../types/tool';
+import { TOOL_CATEGORIES, isConnectedApp, isToolAuthorized, otherSections } from '../../types/tool';
+import { guardOf } from '../../utils/guardOf';
 import type { ToolResponse } from '../../types/tool';
 import ArtifactPicker from '../artifacts/ArtifactPicker';
 import BrandIcon from '../shared/BrandIcon';
@@ -132,7 +133,7 @@ export default function WorkflowNodeConfigTabs({
   const [saveToLibrary, setSaveToLibrary] = useState(false);
   const [promptName, setPromptName] = useState('');
   const [collapsedSkillSections, setCollapsedSkillSections] = useState<Set<string>>(
-    () => new Set([...TOOL_CATEGORIES.map((c) => c.key), 'custom']),
+    () => new Set([...TOOL_CATEGORIES.map((c) => c.key), 'apps', 'custom']),
   );
 
   useEffect(() => {
@@ -215,9 +216,7 @@ export default function WorkflowNodeConfigTabs({
       const catTools = cat.tools.flatMap((st) => bySource.get(st) ?? []);
       if (catTools.length > 0) sections.push({ key: cat.key, label: cat.label, tools: catTools });
     }
-    const customTools = tools.filter((t) => !ALL_CATEGORIZED_TOOLS.has(t.source_tool?.toLowerCase() ?? ''));
-    if (customTools.length > 0) sections.push({ key: 'custom', label: 'Custom', tools: customTools });
-    return sections;
+    return [...sections, ...otherSections(tools)];
   }, [tools]);
 
   const nextSteps = {
@@ -469,7 +468,7 @@ export default function WorkflowNodeConfigTabs({
                               const checked = skills.includes(tool.id);
                               const toolConfigs = (config.tool_configs as Record<string, ToolInstanceConfig>) || {};
                               const approvalConfigs = (config.skill_approval_configs as Record<string, SkillApprovalConfig>) || {};
-                              const hasGuard = approvalConfigs[tool.id]?.enabled;
+                              const hasGuard = guardOf(tool, approvalConfigs).enabled;
 
                               return (
                                 <div key={tool.id} className="border-t border-line hover:bg-surface-sunken/60 transition-colors">
@@ -1150,10 +1149,12 @@ export default function WorkflowNodeConfigTabs({
           open={!!skillApprovalToolId}
           onClose={() => setSkillApprovalToolId(null)}
           toolName={tools.find((t) => t.id === skillApprovalToolId)?.name || 'Tool'}
-          value={
-            ((config.skill_approval_configs as Record<string, SkillApprovalConfig>) || {})[skillApprovalToolId]
-            || { enabled: false }
-          }
+          isApp={tools.some((t) => t.id === skillApprovalToolId && isConnectedApp(t))}
+          value={guardOf(
+            tools.find((t) => t.id === skillApprovalToolId),
+            (config.skill_approval_configs as Record<string, SkillApprovalConfig>) || {},
+            skillApprovalToolId,
+          )}
           onChange={(updated) => {
             const prev = (config.skill_approval_configs as Record<string, SkillApprovalConfig>) || {};
             updateConfig('skill_approval_configs', { ...prev, [skillApprovalToolId]: updated });

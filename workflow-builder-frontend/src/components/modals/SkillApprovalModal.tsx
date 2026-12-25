@@ -7,6 +7,8 @@ interface SkillApprovalModalProps {
   open: boolean;
   onClose: () => void;
   toolName: string;
+  /** A connected app, which has rules of its own. */
+  isApp?: boolean;
   value: SkillApprovalConfig;
   onChange: (updated: SkillApprovalConfig) => void;
 }
@@ -20,6 +22,7 @@ export default function SkillApprovalModal({
   open,
   onClose,
   toolName,
+  isApp,
   value,
   onChange,
 }: SkillApprovalModalProps) {
@@ -44,7 +47,9 @@ export default function SkillApprovalModal({
               Require approval
             </span>
             <p className="text-xs text-ink-muted mt-0.5">
-              Every use of these tools waits for a reviewer. A few tools of this app that only read, such as web search, run without asking.
+              {isApp
+                ? 'Whatever changes something waits for a yes. Reading never asks. Sending something from a personal account always asks, also when this is off.'
+                : 'Every use of these tools waits for a reviewer. A few tools of this app that only read, such as web search, run without asking.'}
             </p>
           </div>
         </label>
@@ -56,8 +61,14 @@ export default function SkillApprovalModal({
             </p>
             <ApprovalChannelConfig
               value={cfg}
+              offersChat={isApp}
               onChange={(updates) => update(updates)}
             />
+            {isApp && cfg.notification_channel === 'chat' && (
+              <p className="mt-3 text-xs text-ink-muted">
+                In a scheduled run nobody is in the chat, so there the action is not done. For schedules choose another channel.
+              </p>
+            )}
           </div>
         )}
       </div>

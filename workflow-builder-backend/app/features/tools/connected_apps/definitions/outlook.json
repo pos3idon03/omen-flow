@@ -1,0 +1,1291 @@
+{
+ "OUTLOOK_CALENDAR_CREATE_EVENT": {
+  "description": "Creates a new Outlook calendar event, ensuring `start_datetime` is chronologically before `end_datetime`.",
+  "input_schema": {
+   "properties": {
+    "attendees_info": {
+     "default": [],
+     "description": "A list of attendees for the event. Accepts multiple formats: (1) Simple email strings (e.g., ['user@example.com']), (2) Attendee objects with 'email' (required), 'name' (optional), and 'type' (optional: 'required', 'optional', 'resource', defaults to 'required'), (3) Microsoft Graph-style objects with nested 'emailAddress' containing 'address' and 'name' fields.",
+     "examples": [
+      [
+       "user@example.com",
+       "another@example.com"
+      ],
+      [
+       {
+        "email": "team@example.com",
+        "name": "Team",
+        "type": "required"
+       }
+      ],
+      [
+       {
+        "email": "other@example.com",
+        "type": "optional"
+       },
+       {
+        "email": "resource@example.com",
+        "name": "Conf Room",
+        "type": "resource"
+       }
+      ],
+      [
+       {
+        "emailAddress": {
+         "address": "user@example.com",
+         "name": "User"
+        },
+        "type": "required"
+       }
+      ]
+     ],
+     "items": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "body": {
+     "default": "",
+     "description": "The body of the event. This can be in plain text or HTML format, as specified by the 'is_html' field. Optional - events can be created without a body.",
+     "examples": [
+      "Weekly team synchronization meeting.",
+      "<h1>Project Update</h1><p>Discuss critical path items.</p>"
+     ],
+     "type": "string"
+    },
+    "calendar_id": {
+     "description": "The ID of a specific calendar to create the event in. Obtainable from the list calendars action. If omitted, the event is created on the user's default calendar.",
+     "examples": [
+      "AQMkADAwATM0MDAAMI05YjhkLWI3NjgtMDACLTAwCgBGAAADKjFWj6npsUCnbqW0j-afBAcAj7rsw6i8BEKl3_l14AMAUAAAAgEGAAAAj7rsw6i8BEKl3_l14AMAUAAAAEaASyEAAAA="
+     ],
+     "type": "string"
+    },
+    "categories": {
+     "default": [],
+     "description": "A list of category names to associate with the event. The API accepts any string values. For best compatibility with Outlook UI color-coding, use category names from the user's master category list. Category names are case-insensitive and duplicates will be automatically removed.",
+     "examples": [
+      [
+       "Project Alpha",
+       "Urgent"
+      ],
+      [
+       "Client Meeting"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "end_datetime": {
+     "anyOf": [
+      {
+       "format": "date",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+       "type": "string"
+      },
+      {
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T|t| )(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?$",
+       "type": "string"
+      }
+     ],
+     "description": "The event's end date and time. With is_all_day=true, this is an exclusive midnight boundary in the same time_zone as start_datetime: use the next date for a one-day event (for example, Dec 8 00:00 through Dec 9 00:00). A plain YYYY-MM-DD date is accepted. For timed events, prefer local YYYY-MM-DDTHH:MM:SS with the IANA or Windows zone in time_zone. Z or a numeric offset is accepted only when it agrees with time_zone.",
+     "examples": [
+      "2025-01-03T11:00:00",
+      "2024-12-15T15:30:00"
+     ],
+     "type": "string"
+    },
+    "importance": {
+     "default": "normal",
+     "description": "The importance of the event. Valid values are 'low', 'normal', 'high'. Defaults to 'normal'.",
+     "examples": [
+      "low",
+      "normal",
+      "high"
+     ],
+     "type": "string"
+    },
+    "is_all_day": {
+     "default": false,
+     "description": "Set to true whenever the user explicitly requests an all-day event; midnight-to-midnight bounds without this flag create a timed event. Do not infer all-day solely from ambiguous phrases such as 'book the day' or 'PTO'; clarify unless the intent is explicit. When true, start_datetime and end_datetime must be midnight in the same time_zone, and end_datetime is exclusive and at least one day after the start.",
+     "type": "boolean"
+    },
+    "is_html": {
+     "default": false,
+     "description": "Specifies whether the 'body' content is HTML. Set to true for HTML content; otherwise, it's treated as plain text.",
+     "type": "boolean"
+    },
+    "is_online_meeting": {
+     "default": false,
+     "description": "Set to true to indicate that the event is an online meeting. This will automatically generate an online meeting link if 'online_meeting_provider' is set (e.g., a Microsoft Teams link).",
+     "type": "boolean"
+    },
+    "location": {
+     "default": "",
+     "description": "The physical location of the event.",
+     "examples": [
+      "Conference Room A",
+      "Client's Office"
+     ],
+     "type": "string"
+    },
+    "online_meeting_provider": {
+     "description": "Specifies the online meeting provider. Currently, only 'teamsForBusiness' is supported. If 'is_online_meeting' is true and this is set, a meeting link for the provider will be created.",
+     "examples": [
+      "teamsForBusiness"
+     ],
+     "type": "string"
+    },
+    "recurrence": {
+     "additionalProperties": false,
+     "description": "The recurrence pattern and range for an event.",
+     "examples": [
+      {
+       "pattern": {
+        "interval": 1,
+        "type": "daily"
+       },
+       "range": {
+        "endDate": "2025-12-31",
+        "startDate": "2025-01-01",
+        "type": "endDate"
+       }
+      },
+      {
+       "pattern": {
+        "daysOfWeek": [
+         "monday",
+         "wednesday",
+         "friday"
+        ],
+        "interval": 1,
+        "type": "weekly"
+       },
+       "range": {
+        "numberOfOccurrences": 10,
+        "startDate": "2025-01-01",
+        "type": "numbered"
+       }
+      }
+     ],
+     "properties": {
+      "pattern": {
+       "additionalProperties": false,
+       "description": "The frequency of a recurring event.",
+       "properties": {
+        "dayOfMonth": {
+         "description": "The day of the month on which the event occurs. Required if type is absoluteMonthly or absoluteYearly.",
+         "type": "integer"
+        },
+        "daysOfWeek": {
+         "description": "A collection of the days of the week on which the event occurs. The possible values are: sunday, monday, tuesday, wednesday, thursday, friday, saturday. If type is relativeMonthly or relativeYearly, and daysOfWeek specifies morethan one day, the event falls on the first day that satisfies the pattern. Required if type is weekly, relativeMonthly, or relativeYearly.",
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "firstDayOfWeek": {
+         "description": "The first day of the week. The possible values are: sunday, monday, tuesday, wednesday, thursday, friday, saturday. Default is sunday. Required if type is weekly.",
+         "type": "string"
+        },
+        "index": {
+         "description": "Specifies on which instance of the allowed days specified in daysOfWeek the event occurs, counted from the first instance in the month. The possible values are: first, second, third, fourth, last. Default is first. Optional and used if type is relativeMonthly or relativeYearly.",
+         "type": "string"
+        },
+        "interval": {
+         "description": "The number of units between occurrences, where units can be in days, weeks, months, or years, depending on the type.",
+         "type": "integer"
+        },
+        "month": {
+         "description": "The month in which the event occurs. This is a number from 1 to 12.",
+         "type": "integer"
+        },
+        "type": {
+         "description": "The recurrence pattern type: daily, weekly, absoluteMonthly, relativeMonthly, absoluteYearly, relativeYearly.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "type",
+        "interval"
+       ],
+       "type": "object"
+      },
+      "range": {
+       "additionalProperties": false,
+       "description": "The duration of a recurring event.",
+       "properties": {
+        "endDate": {
+         "description": "The date to stop applying the recurrence pattern. Depending on the recurrence pattern of the event, the last occurrence of the meeting may not be this date. Required if type is endDate.",
+         "type": "string"
+        },
+        "numberOfOccurrences": {
+         "description": "The number of times to repeat the event. Required and must be positive if type is numbered.",
+         "type": "integer"
+        },
+        "recurrenceTimeZone": {
+         "description": "Time zone for the startDate and endDate properties. Optional. If not specified, the time zone of the event is used.",
+         "type": "string"
+        },
+        "startDate": {
+         "description": "The date to start applying the recurrence pattern. The first occurrence of the meeting may be this date or later, depending on the recurrence pattern of the event. Must be the same value as the start property of the recurring event.",
+         "type": "string"
+        },
+        "type": {
+         "description": "The recurrence range. The possible values are: endDate, noEnd, numbered.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "type",
+        "startDate"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "object"
+    },
+    "show_as": {
+     "default": "busy",
+     "description": "The status to show on the calendar for the duration of the event. Valid values are: 'free', 'tentative', 'busy', 'oof' (out of office), 'workingElsewhere', 'unknown'.",
+     "examples": [
+      "busy",
+      "tentative",
+      "free"
+     ],
+     "type": "string"
+    },
+    "start_datetime": {
+     "anyOf": [
+      {
+       "format": "date",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+       "type": "string"
+      },
+      {
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T|t| )(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?$",
+       "type": "string"
+      }
+     ],
+     "description": "The event's start date and time. For an explicit all-day request, set is_all_day=true and pass the start date as YYYY-MM-DD or midnight in time_zone; midnight alone does not make the event all-day. For timed events, prefer local YYYY-MM-DDTHH:MM:SS with the IANA or Windows zone in time_zone. Z or a numeric offset is accepted only when it agrees with time_zone.",
+     "examples": [
+      "2025-01-03T10:00:00",
+      "2024-12-15T14:30:00"
+     ],
+     "type": "string"
+    },
+    "subject": {
+     "description": "The subject of the calendar event.",
+     "examples": [
+      "Team Sync",
+      "Project Deadline Discussion"
+     ],
+     "type": "string"
+    },
+    "time_zone": {
+     "description": "The time zone for the start and end times of the event. Uses Windows time zone names (e.g., 'Pacific Standard Time') or IANA time zone names (e.g., 'America/Los_Angeles'). UTC is also a valid input.",
+     "examples": [
+      "UTC",
+      "Pacific Standard Time",
+      "America/New_York"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "subject",
+    "start_datetime",
+    "end_datetime",
+    "time_zone"
+   ],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_CREATE_DRAFT": {
+  "description": "Creates a new Outlook email draft with subject, body, recipients, and an optional attachment. This action creates a standalone draft for new conversations. To create a draft reply to an existing conversation/message, use the OUTLOOK_CREATE_DRAFT_REPLY action instead.",
+  "input_schema": {
+   "properties": {
+    "bcc_recipients": {
+     "default": [],
+     "description": "Optional list of BCC (blind carbon copy) recipient email addresses. Must be provided as an array of strings, e.g., [\"bcc@example.com\"].",
+     "examples": [
+      [
+       "stakeholder@example.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "body": {
+     "description": "Content of the email draft; use `is_html` to specify if HTML or plain text.",
+     "examples": [
+      "Let's meet to discuss the project."
+     ],
+     "type": "string"
+    },
+    "cc_recipients": {
+     "default": [],
+     "description": "Optional list of CC (carbon copy) recipient email addresses. Must be provided as an array of strings, e.g., [\"cc@example.com\"].",
+     "examples": [
+      [
+       "manager@example.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "is_html": {
+     "default": false,
+     "description": "Specifies if the `body` is HTML. If `False`, `body` is plain text. Set to `True` when `body` contains HTML markup; otherwise markup renders as literal text.",
+     "type": "boolean"
+    },
+    "subject": {
+     "description": "Subject line for the email draft.",
+     "examples": [
+      "Team Meeting"
+     ],
+     "maxLength": 255,
+     "minLength": 1,
+     "type": "string"
+    },
+    "to_recipients": {
+     "default": [],
+     "description": "Optional list of primary 'To' recipient email addresses. Must be provided as an array of strings, e.g., [\"user@example.com\"] for a single recipient or [\"user1@example.com\", \"user2@example.com\"] for multiple recipients. Do not pass as a JSON-encoded string. Can be omitted when creating a draft to be completed later. To send the draft, at least one valid address must be present across `to_recipients`, `cc_recipients`, or `bcc_recipients`.",
+     "examples": [
+      [
+       "johndoe@example.com",
+       "janedoe@example.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "subject",
+    "body"
+   ],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_CREATE_DRAFT_REPLY": {
+  "description": "Creates a draft reply in the specified user's Outlook mailbox to an existing message (identified by a valid `message_id`), optionally including a `comment` and CC/BCC recipients.",
+  "input_schema": {
+   "properties": {
+    "bcc_emails": {
+     "default": [],
+     "description": "List of email addresses to add as BCC recipients to the draft reply.",
+     "examples": [
+      [
+       "manager@example.com",
+       "supervisor@example.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "cc_emails": {
+     "default": [],
+     "description": "List of email addresses to add as CC recipients to the draft reply.",
+     "examples": [
+      [
+       "jane.doe@example.com",
+       "other@example.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "comment": {
+     "description": "Plain text comment to include in the body of the reply draft.",
+     "examples": [
+      "Thank you for your email. I'll review and respond shortly."
+     ],
+     "type": "string"
+    },
+    "message_id": {
+     "description": "Required. Unique ID of the message to reply to. Obtain this from actions like 'List Messages', 'Get Message', or 'Search Messages'.",
+     "examples": [
+      "AAMkAGI2TAAA="
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "message_id"
+   ],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_GET_CALENDAR_VIEW": {
+  "description": "Get events ACTIVE during a time window (includes multi-day events). Use for \"what's on my calendar today/this week\" or availability checks. Returns events overlapping the time range. For keyword search or filters by category, use OUTLOOK_LIST_EVENTS instead.",
+  "input_schema": {
+   "properties": {
+    "calendar_id": {
+     "description": "Optional ID of a specific calendar to query. Must be a calendar identifier (format like 'AAMkAGI2TG93AAA='), NOT an email address. If not provided, uses the primary calendar. Get calendar IDs using LIST_CALENDARS action.",
+     "examples": [
+      "AAMkAGI2TG93AAA=",
+      "AAMkADAwATY3ZmYAZS1h"
+     ],
+     "type": "string"
+    },
+    "end_datetime": {
+     "description": "The end date and time of the time range, represented in ISO 8601 format. For example, '2019-11-08T20:00:00-08:00' or '2024-12-31T23:59:59Z'.",
+     "examples": [
+      "2024-12-31T23:59:59Z",
+      "2019-11-08T20:00:00-08:00"
+     ],
+     "type": "string"
+    },
+    "include_sensitivity_label": {
+     "default": false,
+     "description": "When true, retrieves and normalizes the Microsoft Purview sensitivity label applied to each calendar event. This is distinct from the event's built-in sensitivity field and any Teams meeting label. Preserved in next_page_token.",
+     "type": "boolean"
+    },
+    "orderby": {
+     "description": "OData ordering expression for events, for example 'start/dateTime asc'.",
+     "examples": [
+      "start/dateTime asc",
+      "subject asc"
+     ],
+     "type": "string"
+    },
+    "page_token": {
+     "description": "Opaque continuation token for the next page. Omit for the first page; then pass back the `next_page_token` from the previous response, unmodified, until it is absent. Do not construct or edit it. When set, it drives pagination; resend any required identifier fields from the first call (the token supersedes their values). Optional filter, sort and timezone params need not be repeated; the token carries them.",
+     "type": "string"
+    },
+    "select": {
+     "default": [
+      "id",
+      "subject",
+      "start",
+      "end",
+      "location",
+      "attendees",
+      "organizer",
+      "isAllDay",
+      "isCancelled",
+      "showAs",
+      "onlineMeeting",
+      "onlineMeetingProvider",
+      "importance",
+      "responseStatus",
+      "isOnlineMeeting",
+      "webLink",
+      "bodyPreview",
+      "recurrence",
+      "categories",
+      "sensitivity"
+     ],
+     "description": "List of event properties to return. Defaults to commonly-needed fields excluding the full HTML body. To include the full body content, explicitly add 'body' to this list.",
+     "examples": [
+      [
+       "subject",
+       "start",
+       "end",
+       "location"
+      ],
+      [
+       "id",
+       "subject",
+       "organizer",
+       "isAllDay"
+      ],
+      [
+       "subject",
+       "start",
+       "end",
+       "body"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "skip": {
+     "description": "Number of events to skip before returning the page (OData $skip).",
+     "examples": [
+      0,
+      20,
+      100
+     ],
+     "minimum": 0,
+     "type": "integer"
+    },
+    "start_datetime": {
+     "description": "The start date and time of the time range, represented in ISO 8601 format. For example, '2019-11-08T19:00:00-08:00' or '2024-01-01T00:00:00Z'.",
+     "examples": [
+      "2024-01-01T00:00:00Z",
+      "2019-11-08T19:00:00-08:00"
+     ],
+     "type": "string"
+    },
+    "timezone": {
+     "default": "UTC",
+     "description": "Timezone for event times in the response only; the input window is always interpreted from the offset in start_datetime/end_datetime. Must be an IANA timezone name (e.g., 'America/New_York', 'Europe/London', 'Asia/Kolkata') or Windows timezone identifier (e.g., 'Pacific Standard Time', 'India Standard Time'). UTC offsets like '+05:30' or 'GMT+5' are NOT supported. Defaults to UTC.",
+     "examples": [
+      "America/New_York",
+      "UTC",
+      "Europe/London",
+      "Asia/Kolkata",
+      "Pacific Standard Time"
+     ],
+     "type": "string"
+    },
+    "top": {
+     "default": 20,
+     "description": "Maximum number of events to retrieve.",
+     "examples": [
+      10,
+      20,
+      50
+     ],
+     "maximum": 1000,
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "start_datetime",
+    "end_datetime"
+   ],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_GET_EVENT": {
+  "description": "Retrieves the full details of a specific calendar event by its ID from a user's Outlook calendar, provided the event exists.",
+  "input_schema": {
+   "properties": {
+    "event_id": {
+     "description": "The unique identifier of the calendar event to retrieve.",
+     "examples": [
+      "AAMkAGI2TG9tYVyGdUHg=="
+     ],
+     "type": "string"
+    },
+    "include_sensitivity_label": {
+     "default": false,
+     "description": "When true, retrieves and normalizes the event's Microsoft Purview sensitivity label from a filtered msip_labels expansion in the same Graph request. This is distinct from the event's built-in sensitivity field and from a Teams online meeting sensitivity-label assignment. Requires Calendars.Read or Calendars.ReadWrite. Treat a returned status of unknown as fail-closed before using the event content.",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "event_id"
+   ],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_GET_MESSAGE": {
+  "description": "Retrieve a message by immutable ID from the specified Outlook mailbox. Use `select` to include fields such as `internetMessageHeaders`. A 404 can indicate a deleted message, a different mailbox, or a stale legacy mutable ID.",
+  "input_schema": {
+   "properties": {
+    "include_sensitivity_label": {
+     "default": false,
+     "description": "When true, retrieves and normalizes the message's Microsoft Purview sensitivity label in the same Graph request. Requires Mail.Read or Mail.ReadWrite. Treat a returned status of unknown as fail-closed before using the message content.",
+     "type": "boolean"
+    },
+    "message_id": {
+     "description": "Unique immutable ID of the Outlook email message to retrieve. Accepts message IDs from OUTLOOK_LIST_MESSAGES (message.id), OUTLOOK_QUERY_EMAILS (message.id), or OUTLOOK_SEARCH_MESSAGES (use hitId from search results, as resource.id is not populated by the Search API). The message must exist in the specified user's mailbox. Legacy mutable IDs can become stale after a folder move.",
+     "examples": [
+      "AAMkAGI2TAAA="
+     ],
+     "type": "string"
+    },
+    "select": {
+     "description": "List of message properties to include in the response. Can be provided as an array of strings (e.g., ['subject', 'body']) or as a comma-separated string (e.g., 'subject,body'). Reduces data transfer and improves performance. Common fields: id, subject, from, toRecipients, ccRecipients, receivedDateTime, sentDateTime, body, bodyPreview, hasAttachments, webLink, internetMessageHeaders, isRead, importance, categories. Leave empty to return all message fields. Attachments are a separate Microsoft Graph navigation property; use OUTLOOK_LIST_OUTLOOK_ATTACHMENTS to retrieve them.",
+     "examples": [
+      [
+       "id",
+       "subject",
+       "from",
+       "receivedDateTime",
+       "webLink"
+      ],
+      [
+       "subject",
+       "from",
+       "toRecipients",
+       "receivedDateTime",
+       "bodyPreview"
+      ],
+      [
+       "id",
+       "subject",
+       "from",
+       "internetMessageHeaders",
+       "webLink"
+      ],
+      [
+       "subject",
+       "body",
+       "from",
+       "toRecipients",
+       "ccRecipients",
+       "receivedDateTime",
+       "hasAttachments"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "message_id"
+   ],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_QUERY_EMAILS": {
+  "description": "Query one Outlook mail folder using a validated OData filter, with field selection, sorting, offset, and continuation-token pagination. Requests up to 100 messages by default and up to 1,000 per page; sorting may be dropped if Graph rejects it as inefficient. Use OUTLOOK_QUERY_EMAILS for bulk moves out of a known source folder. Query with top=20, move the returned IDs with OUTLOOK_BATCH_MOVE_MESSAGES, then rerun the same source-folder query from the first page without page_token. Repeat until the query returns no matches; do not paginate while moving from the result set.",
+  "input_schema": {
+   "properties": {
+    "filter": {
+     "description": "OData $filter query string to filter email messages. Syntax: 'field operator value' combined with 'and', 'or', 'not'.\n\n        **Operators:** eq, ne, lt, le, gt, ge, startswith(), contains(), any()\n\n        **String Functions:**\n        - subject: contains(), startswith()\n        - from/sender: startswith() and eq only. contains() is NOT supported on sender/from fields\n        - endswith() is NOT reliably supported by Microsoft Graph API for message filtering\n\n        **Filterable Fields:**\n        - `isRead` - Boolean: true/false\n        - `importance` - String: 'low', 'normal', 'high'\n        - `subject` - String (exact match or startswith)\n        - `hasAttachments` - Boolean: true/false\n        - `receivedDateTime`, `sentDateTime` - DateTime (ISO 8601: 2025-10-01T00:00:00Z, NOT enclosed in quotes)\n        - `conversationId` - String (exact match)\n        - `categories` - Array (use any() operator: `categories/any(a:a eq 'CategoryName')`)\n        - `isDraft`, `flag/flagStatus` - Boolean/String flags\n        - `from/emailAddress/address`, `sender/emailAddress/address` - Sender email (ONLY 'address' is filterable, NOT 'name')\n\n        **NOT filterable:** toRecipients, ccRecipients, bccRecipients, body/content, id — use OUTLOOK_SEARCH_MESSAGES for these.\n\n        **Categories Filtering:**\n        - Single: `categories/any(a:a eq 'CategoryName')`\n        - Multiple (OR): Use SEPARATE any() calls: `categories/any(a:a eq 'Cat1') or categories/any(b:b eq 'Cat2')`\n        - For category names containing single quotes, escape them by doubling: `categories/any(a:a eq 'Owner''s Category')`\n\n        **Date Filtering:**\n        - ISO 8601 format: 2025-10-01T00:00:00Z (no quotes around datetime values)\n        - Operators: ge, gt, le, lt\n",
+     "examples": [
+      "isRead eq false",
+      "importance eq 'high'",
+      "hasAttachments eq true",
+      "receivedDateTime ge 2025-10-01T00:00:00Z",
+      "receivedDateTime ge 2025-10-01T00:00:00Z and receivedDateTime lt 2025-10-08T00:00:00Z",
+      "isRead eq false and receivedDateTime ge 2025-10-01T00:00:00Z",
+      "importance eq 'high' and hasAttachments eq true",
+      "startswith(subject, '[Task Update]')",
+      "startswith(subject, 'Re:') and hasAttachments eq true",
+      "subject eq 'Weekly Report'",
+      "conversationId eq 'AQQkADAwATY3ZmYAZS1hYQAzNC1lODkwLTAwAi0wMAoAEADJzjh8m93SQbP6BUCZcIuc'",
+      "sentDateTime gt 2025-10-01T14:30:00Z and sentDateTime lt 2025-10-01T18:00:00Z",
+      "isDraft eq false and isRead eq false and importance eq 'high'",
+      "(isRead eq false or importance eq 'high') and receivedDateTime ge 2025-10-01T00:00:00Z",
+      "(isRead eq false or importance eq 'high') and hasAttachments eq true",
+      "from/emailAddress/address eq 'user@example.com'",
+      "startswith(from/emailAddress/address, 'support@')",
+      "from/emailAddress/address eq 'boss@company.com' and isRead eq false",
+      "categories/any(a:a eq 'Priority')",
+      "categories/any(a:a eq 'Priority') or categories/any(b:b eq 'Urgent')",
+      "categories/any(a:a eq 'Priority') and isRead eq false"
+     ],
+     "type": "string"
+    },
+    "folder": {
+     "default": "inbox",
+     "description": "SINGLE mail folder to search within (cannot search across all folders). Well-known names (case-insensitive): 'inbox', 'sentitems', 'drafts', 'deleteditems', 'outbox', 'junkemail', 'archive', 'clutter', 'recoverableitemsdeletions'. For custom folders (e.g., 'Billing', 'Projects'), you MUST provide the folder ID (a long base64-like string like 'AAMkAGU0NTRiNDA4...'). Use OUTLOOK_LIST_MAIL_FOLDERS to get folder IDs for custom folders. Do NOT pass folder URLs or display names. IMPORTANT: To search across ALL folders, use OUTLOOK_SEARCH_MESSAGES instead (searches entire mailbox without folder restriction). For a bulk move out of one source folder, use this action with top=20, move the returned IDs with OUTLOOK_BATCH_MOVE_MESSAGES, then rerun the same query from the first page without page_token until no matches remain. NOTE: This parameter also accepts 'folder_id' as an alias for backwards compatibility.",
+     "examples": [
+      "inbox",
+      "sentitems",
+      "drafts",
+      "AAMkAGI0ZjExAAA="
+     ],
+     "type": "string"
+    },
+    "include_sensitivity_label": {
+     "default": false,
+     "description": "When true, retrieves and normalizes Microsoft Purview sensitivity labels in the same Graph request. Requires Mail.Read or Mail.ReadWrite. Treat status unknown as fail-closed before using a message's content. The setting is preserved in next_page_token.",
+     "type": "boolean"
+    },
+    "orderby": {
+     "default": "receivedDateTime desc",
+     "description": "Sort order as comma-separated string or list (accepts 'field asc/desc' format or JSON-serialized arrays). Input is automatically normalized to correct format. Common fields: receivedDateTime, sentDateTime, subject, importance, from. NOTE: Ordering may be automatically disabled by Microsoft Graph API when using certain filters (e.g., subject exact match, conversationId) to avoid 'InefficientFilter' errors. In those cases, results will be unsorted.",
+     "examples": [
+      "receivedDateTime desc",
+      "sentDateTime desc",
+      "subject asc",
+      "importance desc,receivedDateTime desc",
+      "receivedDateTime asc"
+     ],
+     "type": "string"
+    },
+    "page_token": {
+     "description": "Opaque continuation token for the next page. Omit for the first page; then pass back the `next_page_token` from the previous response, unmodified, until it is absent. Do not construct or edit it. When set, it drives pagination; resend any required identifier fields from the first call (the token supersedes their values). Optional filter, sort and timezone params need not be repeated; the token carries them.",
+     "type": "string"
+    },
+    "select": {
+     "description": "List of message properties to include in the response (accepts comma-separated string or list). Field names are automatically normalized to correct camelCase (e.g., 'bodypreview' -> 'bodyPreview', 'hasattachments' -> 'hasAttachments'). Valid fields: id, subject, from, sender, toRecipients, ccRecipients, bccRecipients, replyTo, receivedDateTime, sentDateTime, createdDateTime, lastModifiedDateTime, hasAttachments, importance, isRead, isDraft, body, bodyPreview, uniqueBody, categories, conversationId, conversationIndex, parentFolderId, changeKey, internetMessageId, internetMessageHeaders, webLink, flag, attachments, inferenceClassification, isReadReceiptRequested, isDeliveryReceiptRequested. NOTE: 'inReplyTo' is NOT a valid property for email messages in Microsoft Graph v1.0. When not specified, returns metadata without body. Include 'body' for full content. Pass [] for all fields.",
+     "examples": [
+      [
+       "id",
+       "subject",
+       "from",
+       "receivedDateTime"
+      ],
+      [
+       "id",
+       "subject",
+       "from",
+       "receivedDateTime",
+       "webLink"
+      ],
+      [
+       "id",
+       "subject",
+       "from",
+       "toRecipients",
+       "receivedDateTime",
+       "hasAttachments",
+       "webLink"
+      ],
+      [
+       "subject",
+       "from",
+       "bodyPreview",
+       "receivedDateTime",
+       "internetMessageHeaders"
+      ],
+      [
+       "id",
+       "subject",
+       "from",
+       "body",
+       "receivedDateTime"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "skip": {
+     "default": 0,
+     "description": "Number of messages to skip for pagination. NOTE: For large result sets, prefer the returned `next_page_token` (pass it back as `page_token`) over manual skip.",
+     "examples": [
+      0,
+      100,
+      200
+     ],
+     "minimum": 0,
+     "type": "integer"
+    },
+    "top": {
+     "default": 100,
+     "description": "Maximum number of messages to return per request (1-1000). Default is 100. IMPORTANT: For large mailboxes, paginate using `next_page_token`. Pagination example: 1) Call with top=100, 2) Read `next_page_token` from the response, 3) If present, call again passing it back as `page_token`, 4) Repeat until `next_page_token` is absent.",
+     "examples": [
+      10,
+      50,
+      100,
+      500
+     ],
+     "maximum": 1000,
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_REPLY_EMAIL": {
+  "description": "Sends a reply to an Outlook email message with optional HTML formatting, attachments, CC, and BCC recipients.",
+  "input_schema": {
+   "properties": {
+    "bcc_emails": {
+     "default": [],
+     "description": "List of email addresses for BCC recipients.",
+     "examples": [
+      [
+       "manager@example.com",
+       "supervisor@example.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "cc_emails": {
+     "default": [],
+     "description": "List of email addresses for CC recipients.",
+     "examples": [
+      [
+       "jane.doe@example.com",
+       "other@example.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "comment": {
+     "description": "The body content of the reply email. Can be plain text or HTML based on is_html flag.",
+     "examples": [
+      "Thank you for your email. I'll review and respond shortly."
+     ],
+     "minLength": 1,
+     "type": "string"
+    },
+    "is_html": {
+     "default": false,
+     "description": "Whether the comment body should be rendered as HTML (true) or plain text (false). When false, HTML tags in the comment will be displayed as literal text.",
+     "examples": [
+      false,
+      true
+     ],
+     "type": "boolean"
+    },
+    "message_id": {
+     "description": "The Microsoft Graph message ID (NOT an email address). This is a Base64-encoded string typically starting with 'AAMk' (e.g., 'AAMkAGI2TAAA='). Do NOT pass email addresses like 'user@example.com'. Obtain this ID from the 'id' field returned by `OUTLOOK_LIST_MESSAGES`, `OUTLOOK_GET_MESSAGE`, or `OUTLOOK_SEARCH_MESSAGES` actions.",
+     "examples": [
+      "AAMkAGI2TAAA="
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "message_id",
+    "comment"
+   ],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_SEARCH_MESSAGES": {
+  "description": "Search Outlook messages using KQL syntax. Supports Microsoft 365, work/school, and personal Microsoft accounts. Personal accounts use the Messages API fallback. This searches across the mailbox, so moved messages can appear again in their destination folder. Do not use it to repeatedly select messages for a bulk move out of one source folder. For that workflow, use OUTLOOK_QUERY_EMAILS on the source folder, move at most 20 IDs with OUTLOOK_BATCH_MOVE_MESSAGES, and rerun the same source-folder query from the first page until no matches remain. Examples: 'from:user@example.com AND received>=2025-10-01', 'to:info@jcdn.nl AND subject:invoice', 'received>today-30 AND hasattachment:yes'",
+  "input_schema": {
+   "properties": {
+    "enable_top_results": {
+     "default": false,
+     "description": "If `true`, sorts results by relevance; otherwise, sorts by date in descending order (newest first).",
+     "type": "boolean"
+    },
+    "fromEmail": {
+     "description": "Filter messages by sender email address or domain. Supports exact email ('user@example.com') or domain matching ('example.com'). Legacy parameter - prefer using 'from:email@example.com' in the query parameter for more flexibility. When combined with query, this filter is joined using AND. If query contains OR operators, the query is wrapped in parentheses to preserve precedence.",
+     "examples": [
+      "manager@example.com",
+      "example.com",
+      "contact@partner.com"
+     ],
+     "type": "string"
+    },
+    "from_index": {
+     "default": 0,
+     "description": "The 0-based starting index for Microsoft Search API pagination (max 999). Note: from_index + size cannot exceed 1000 (API pagination window limit). To paginate: check response['value'][0]['hitsContainers'][0]['moreResultsAvailable']. For Microsoft Search API results, if true, call again with from_index += size (e.g., 0 → 25 → 50). For Messages API fallback results, pass the response's next_page_token as page_token instead.",
+     "maximum": 999,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "hasAttachments": {
+     "description": "Filters messages based on the presence of attachments. Legacy parameter - prefer using 'hasattachment:yes' or 'hasattachment:no' in the query parameter. When combined with query, this filter is joined using AND. If query contains OR operators, the query is wrapped in parentheses to preserve precedence.",
+     "type": "boolean"
+    },
+    "include_sensitivity_label": {
+     "default": false,
+     "description": "When true, hydrates each search hit's Microsoft Purview sensitivity label through Graph JSON batches capped at 20 requests per batch. Requires Mail.Read or Mail.ReadWrite. Treat status unknown as fail-closed before using the search result's message content.",
+     "type": "boolean"
+    },
+    "page_token": {
+     "description": "Opaque continuation token for the next Messages API fallback page. Omit for the first page; then pass back the next_page_token from the previous response, unmodified. Do not construct or edit it. When set, it preserves the original mailbox, query, and page size. Also resend the original user_id for a shared mailbox so connection requirements can be evaluated correctly.",
+     "type": "string"
+    },
+    "query": {
+     "default": "",
+     "description": "KQL (Keyword Query Language) search query string. Supports advanced syntax for precise searches.\n\n**Basic Syntax:**\n- Simple keywords: 'budget report'\n- Exact phrases: '\"quarterly review\"'\n- Boolean operators: 'urgent AND deadline' or 'invoice OR receipt'\n\n**Property Filters (prefix:value):**\n- from: Sender email - 'from:user@example.com' or 'from:example.com'\n- to: Recipient email - 'to:info@jcdn.nl'\n- cc: CC recipient - 'cc:manager@example.com'\n- subject: Subject line - 'subject:invoice'\n- received: Date received - 'received:2025-10-01' or 'received>=2025-10-01'\n- sent: Date sent - 'sent:2025-10-01' or 'sent>=2025-10-01'\n- hasattachment: Has files - 'hasattachment:yes' or 'hasattachment:no'\n\n**REQUIRED**: For a first page, provide this query parameter OR one of the legacy filters (fromEmail, subject, hasAttachments). For a continuation page, provide page_token.",
+     "examples": [
+      "project report",
+      "from:manager@example.com AND subject:budget",
+      "to:info@jcdn.nl AND (subject:toegangscontrole OR subject:beveiligingspoorten)",
+      "received>=2025-10-01 AND received<=2025-10-31",
+      "received>today-30 AND hasattachment:yes",
+      "from:example.com AND subject:invoice AND received:2025-10",
+      "to:team@example.com AND received>=2025-10-01",
+      "cc:manager@example.com OR to:manager@example.com"
+     ],
+     "type": "string"
+    },
+    "region": {
+     "description": "Geographic region for the search query. ONLY required when using application permissions (S2S authentication). DO NOT use with delegated permissions (user authentication) - the API will reject the request. Common values: 'US', 'EU', 'GB', 'JP', 'CN', 'IN', 'CA', 'AU', 'BR', 'RU'. Leave unset (None) for delegated permissions.",
+     "examples": [
+      "US",
+      "EU",
+      "GB"
+     ],
+     "type": "string"
+    },
+    "size": {
+     "default": 25,
+     "description": "Number of search results to return per page (1-25). Note: For message entity, max size is 25. Also, from_index + size cannot exceed 1000 (API pagination window limit).",
+     "maximum": 25,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "subject": {
+     "description": "Text to search for within the message subject line. Legacy parameter - prefer using 'subject:text' in the query parameter for more control. When combined with query, this filter is joined using AND. If query contains OR operators, the query is wrapped in parentheses to preserve precedence. Example: Instead of subject='invoice', use query='subject:invoice AND received>=2025-10-01'",
+     "examples": [
+      "Project Update",
+      "Budget Proposal Q4",
+      "Action Required: Review Document"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_SEND_EMAIL": {
+  "description": "Sends an email with subject, body, recipients, and optional attachments via Microsoft Graph API. Supports comma-separated email addresses in the to_email field for multiple recipients. Accepts either a single file or a list of files as attachments. Attachments require a non-empty file with valid name and mimetype.",
+  "input_schema": {
+   "properties": {
+    "bcc_emails": {
+     "default": [],
+     "description": "List of email addresses for BCC recipients. Each email should be a separate string in the array. Do NOT pass comma-separated values as a single string.",
+     "examples": [
+      [
+       "manager@example.com",
+       "supervisor@example.com"
+      ],
+      [
+       "hr@company.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "body": {
+     "description": "The content of the email body as a plain string (plain text or HTML based on `is_html`). Do not pass structured objects; provide only the raw text/HTML content.",
+     "examples": [
+      "Hello team, please find the attached report.",
+      "<h1>Project Phoenix</h1><p>Initial proposal attached.</p>"
+     ],
+     "type": "string"
+    },
+    "cc_emails": {
+     "default": [],
+     "description": "List of email addresses for CC recipients. Each email should be a separate string in the array. Do NOT pass comma-separated values as a single string.",
+     "examples": [
+      [
+       "jane.doe@example.com",
+       "cc.recipient@example.com"
+      ],
+      [
+       "team@company.com"
+      ]
+     ],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "is_html": {
+     "default": false,
+     "description": "Specifies if the email body is HTML; `True` for HTML, `False` for plain text.",
+     "examples": [
+      "true",
+      "false"
+     ],
+     "type": "boolean"
+    },
+    "save_to_sent_items": {
+     "default": true,
+     "description": "Indicates if the email should be saved in 'Sent Items'.",
+     "examples": [
+      "true",
+      "false"
+     ],
+     "type": "boolean"
+    },
+    "subject": {
+     "description": "The subject line of the email.",
+     "examples": [
+      "Project Update",
+      "Important Announcement"
+     ],
+     "maxLength": 255,
+     "minLength": 1,
+     "type": "string"
+    },
+    "to": {
+     "description": "The primary recipient's email address(es). You can provide a single email or multiple emails separated by commas. Valid email addresses will be extracted from strings containing extra text. Format: name@domain.com",
+     "examples": [
+      "recipient@example.com",
+      "john.doe@company.com",
+      "alice@example.com, bob@example.com"
+     ],
+     "type": "string"
+    },
+    "to_name": {
+     "description": "The display name of the primary recipient.",
+     "examples": [
+      "Valued Customer",
+      "John Doe"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "subject",
+    "body",
+    "to"
+   ],
+   "type": "object"
+  }
+ },
+ "OUTLOOK_UPDATE_CALENDAR_EVENT": {
+  "description": "Updates specified fields of an existing Outlook calendar event, including subject, time, attendees, location, categories, and recurrence.",
+  "input_schema": {
+   "properties": {
+    "attendees": {
+     "description": "Attendee list for the event. If provided, replaces the existing attendees. If omitted, attendees remain unchanged.",
+     "items": {
+      "properties": {
+       "emailAddress": {
+        "additionalProperties": false,
+        "description": "The email address and optional name of the attendee.",
+        "properties": {
+         "address": {
+          "description": "The complete email address of the attendee.",
+          "examples": [
+           "jane.doe@example.com"
+          ],
+          "type": "string"
+         },
+         "name": {
+          "default": "",
+          "description": "The display name of the attendee.",
+          "examples": [
+           "Jane Doe"
+          ],
+          "type": "string"
+         }
+        },
+        "required": [
+         "address"
+        ],
+        "type": "object"
+       },
+       "type": {
+        "description": "The attendee's type. Valid values are 'required' or 'optional'.",
+        "examples": [
+         "required"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "emailAddress",
+       "type"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "body": {
+     "additionalProperties": false,
+     "description": "Event body with content type ('Text' or 'HTML') and the content. If omitted, the existing body remains unchanged.",
+     "properties": {
+      "content": {
+       "description": "The actual content of the event body, corresponding to the specified contentType.",
+       "examples": [
+        "Let's meet to discuss the updated project details."
+       ],
+       "type": "string"
+      },
+      "contentType": {
+       "description": "The format of the event body. Must be 'Text' for plain text or 'HTML' for HTML content.",
+       "examples": [
+        "HTML"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "contentType",
+      "content"
+     ],
+     "type": "object"
+    },
+    "categories": {
+     "description": "Category names to associate with the event. If provided (even empty), replaces the existing categories. If omitted, categories remain unchanged. Duplicate entries (case-insensitive) are automatically removed.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "end_datetime": {
+     "anyOf": [
+      {
+       "format": "date",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+       "type": "string"
+      },
+      {
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T|t| )(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?$",
+       "type": "string"
+      }
+     ],
+     "description": "New end date and time. With is_all_day=true, provide the exclusive midnight boundary in the same event time zone as start_datetime, at least one day after the start; a plain YYYY-MM-DD date is accepted. For timed events, prefer local YYYY-MM-DDTHH:MM:SS. If time_zone is omitted, a naive value is interpreted in the event's original zone, not the UTC zone shown by OUTLOOK_GET_EVENT or OUTLOOK_LIST_EVENTS; pass time_zone='UTC' when using a value from those responses. An offset value with no time_zone is converted to UTC.",
+     "examples": [
+      "2024-05-01T10:00:00"
+     ],
+     "type": "string"
+    },
+    "event_id": {
+     "description": "The unique identifier of the calendar event to be updated. This ID can be obtained from the OUTLOOK_LIST_EVENTS action.",
+     "examples": [
+      "AAMkAGI2TAAA="
+     ],
+     "type": "string"
+    },
+    "is_all_day": {
+     "description": "Set to true when the user explicitly requests converting the event to all-day; include compatible start_datetime and end_datetime in the same appropriate event time zone, both at midnight, with an exclusive end at least one day after the start. Reuse the existing event time zone when it is appropriate; do not require a time-zone change. Do not infer all-day solely from ambiguous phrases such as 'book the day' or 'PTO'; clarify unless the intent is explicit. Omit this field for ordinary partial updates so the existing mode remains unchanged. Set false to make the event timed and provide compatible timed boundaries when changing from all-day.",
+     "type": "boolean"
+    },
+    "location": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "additionalProperties": true,
+       "type": "object"
+      }
+     ],
+     "description": "Event location. Can be provided as a simple string (e.g., 'Conference Room A') which will be converted to displayName, or as a dictionary with fields like displayName, address, etc. If provided, replaces the existing primary location. Omit to leave unchanged.",
+     "examples": [
+      "Conference Room A",
+      "{\"displayName\": \"Conference Room A\"}"
+     ]
+    },
+    "recurrence": {
+     "additionalProperties": false,
+     "description": "The recurrence pattern for an event.",
+     "properties": {
+      "pattern": {
+       "additionalProperties": false,
+       "description": "Defines the frequency of a recurring event.",
+       "properties": {
+        "dayOfMonth": {
+         "description": "The day of the month on which the event occurs. Required if type is absoluteMonthly or absoluteYearly.",
+         "type": "integer"
+        },
+        "daysOfWeek": {
+         "description": "A collection of the days of the week on which the event occurs. Possible values: sunday through saturday.",
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "firstDayOfWeek": {
+         "description": "The first day of the week. Defaults to Sunday.",
+         "type": "string"
+        },
+        "index": {
+         "description": "Specifies which instance (first, second, third, fourth, or last) of allowed days the event occurs.",
+         "type": "string"
+        },
+        "interval": {
+         "description": "The number of units between occurrences, where units can be in days, weeks, months, or years.",
+         "type": "integer"
+        },
+        "month": {
+         "description": "The month in which the event occurs. This is a number from 1 to 12.",
+         "type": "integer"
+        },
+        "type": {
+         "description": "The recurrence pattern type: daily, weekly, absoluteMonthly, relativeMonthly, absoluteYearly, or relativeYearly.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "type",
+        "interval"
+       ],
+       "type": "object"
+      },
+      "range": {
+       "additionalProperties": false,
+       "description": "Specifies the duration of a recurring event.",
+       "properties": {
+        "endDate": {
+         "description": "The date to stop applying the recurrence pattern. Required when type is endDate.",
+         "type": "string"
+        },
+        "numberOfOccurrences": {
+         "description": "The number of times to repeat the event. Required and must be positive when type is numbered.",
+         "type": "integer"
+        },
+        "recurrenceTimeZone": {
+         "description": "Time zone for the startDate and endDate properties.",
+         "type": "string"
+        },
+        "startDate": {
+         "description": "The date to start applying the recurrence pattern.",
+         "type": "string"
+        },
+        "type": {
+         "description": "The recurrence range. Possible values: endDate, noEnd, or numbered.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "type",
+        "startDate"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "object"
+    },
+    "show_as": {
+     "description": "Availability status for the event. Valid values: 'free', 'tentative', 'busy', 'oof'. If omitted, the existing status remains unchanged.",
+     "examples": [
+      "busy"
+     ],
+     "type": "string"
+    },
+    "start_datetime": {
+     "anyOf": [
+      {
+       "format": "date",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+       "type": "string"
+      },
+      {
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T|t| )(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?$",
+       "type": "string"
+      }
+     ],
+     "description": "New start date and time. When converting a timed event with is_all_day=true, provide this boundary as YYYY-MM-DD or midnight in the event's appropriate time zone; midnight alone does not change the event to all-day. For timed events, prefer local YYYY-MM-DDTHH:MM:SS. If time_zone is omitted, a naive value is interpreted in the event's original zone, not the UTC zone shown by OUTLOOK_GET_EVENT or OUTLOOK_LIST_EVENTS; pass time_zone='UTC' when using a value from those responses. An offset value with no time_zone is converted to UTC.",
+     "examples": [
+      "2024-05-01T09:00:00"
+     ],
+     "type": "string"
+    },
+    "subject": {
+     "description": "New subject for the event. If provided as an empty string, the subject will be cleared. If omitted, the existing subject remains unchanged.",
+     "examples": [
+      "Updated Team Meeting"
+     ],
+     "type": "string"
+    },
+    "time_zone": {
+     "description": "IANA or Windows time zone for start_datetime and/or end_datetime. If omitted, naive values use the event's original zone, not the UTC zone shown by OUTLOOK_GET_EVENT or OUTLOOK_LIST_EVENTS; pass 'UTC' when using values from those responses. Offset values with no time_zone are converted to UTC.",
+     "examples": [
+      "America/Los_Angeles"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "event_id"
+   ],
+   "type": "object"
+  }
+ }
+}

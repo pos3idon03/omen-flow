@@ -121,8 +121,8 @@ This server can place orders. It trades on paper unless `ALPACA_PAPER_TRADE` is 
 
 Choose **OAuth** as the authentication of an HTTP or SSE server. Each person then connects their own
 account: in the builder under Tools, in the chat under Settings > Connected accounts. A run uses the
-account of the person it runs for; a schedule that of the workflow's creator, a shared bot that of its
-owner. Without a connection the agent runs without the tool and says so.
+account of the person it runs for; a schedule that of the workflow's creator. A shared bot acts for
+nobody, so it has no account. Without a connection the agent runs without the tool and says so.
 
 - Leave **Client ID** empty when the server registers clients itself. Otherwise create an app at the
   provider, enter its client ID (and secret, if it has one), and give the provider both addresses that
@@ -133,6 +133,32 @@ owner. Without a connection the agent runs without the tool and says so.
   ends. Meta Ads: URL `https://mcp.facebook.com/ads`, your Meta app ID as client ID, and scopes
   `ads_mcp_management ads_read` (add `ads_management` only for agents that may change ads). A token
   of a system user with the role Employee also works, with **Bearer** instead of OAuth.
+
+## Connected apps: Gmail, Calendar, Outlook, Slack, HubSpot
+
+People can connect their own accounts of these apps, without an app of your own at each provider. The
+service [Composio](https://composio.dev) stands between: it has the sign-ins, and every request and
+answer passes through it. An account belongs to one person, and only runs that act for this person use it.
+
+1. Create a project at Composio, and set its API key as `COMPOSIO_API_KEY` in `.env`, with
+   `COMPOSIO_REGION=us` or `eu`, as the project has it. Restart the backend and the worker.
+2. Decide about the logs. On the free plan Composio keeps what agents read and write. Without logs you
+   need a plan there that can turn them off. An admin says in the builder, under **Connected apps**,
+   how it is set; people see it before they connect.
+3. Enter `${CHAT_FRONTEND_URL}/oauth/callback` at Composio under Settings > General, as the address that
+   checks who signed in. Without it no account can be connected: a link that somebody passed on could
+   otherwise give away an account.
+4. Turn on an app under **Connected apps**, and connect the first account yourself in the chat, under
+   Settings > Connected accounts. That proves step 3, and from then on everybody can connect.
+
+- Whatever changes something asks a person first. A builder can turn that off for an agent, but not for
+  sending from a personal account. In a schedule nobody is in the chat: choose the approvals page or
+  Slack in the agent's approval settings, or the action is refused.
+- Disconnecting ends the access here at once, and at the app within minutes. When Composio cannot be
+  reached it is tried again until it works, so keep the key until then.
+- The audit log has who used which action, never what was read or written. Traces of such runs have no
+  texts. Conversations with an agent are kept like any other, and admins can open them.
+- To move to another project at Composio, turn every app off first and wait some minutes.
 
 ## Web search for agents
 

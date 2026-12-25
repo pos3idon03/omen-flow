@@ -6,19 +6,21 @@ import {
   ChevronLeft, ChevronRight, ChevronDown,
   FileText, Network, Building2, BookOpen, Settings,
   Database, Shield, Bot, LogOut, User, FlaskConical,
-  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye, ClipboardCheck, X, Sparkles,
+  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye, ClipboardCheck, X, Sparkles, Plug,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import Pop from '../shared/Pop';
 import { ThemeButton } from '../shared/ThemeToggle';
 import ChannelsSidebar from '../channels/ChannelsSidebar';
+import { useIsAdmin } from '../../hooks/useRole';
 import { useMediaQuery, MOBILE_QUERY } from '../../hooks/useMediaQuery';
 
 interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
+  onlyAdmin?: boolean;
 }
 
 interface NavCategory {
@@ -54,6 +56,7 @@ const sidebarEntries: SidebarEntry[] = [
       { to: '/prompts', label: 'Prompts', icon: FileText },
       { to: '/skills', label: 'Skills', icon: Sparkles },
       { to: '/tools', label: 'Tools', icon: Wrench },
+      { to: '/connected-apps', label: 'Connected apps', icon: Plug, onlyAdmin: true },
     ],
   },
   {
@@ -231,6 +234,7 @@ export default function Sidebar() {
   }, [location.pathname, isMobile, setMobileNavOpen]);
   const user = useAuthStore((s) => s.user);
   const clearSession = useAuthStore((s) => s.clearSession);
+  const isAdmin = useIsAdmin();
 
   const [openCategories, setOpenCategories] = useState<Set<string>>(
     () => new Set(),
@@ -283,7 +287,7 @@ export default function Sidebar() {
           isCategory(entry) ? (
             <CategoryGroup
               key={entry.label}
-              category={entry}
+              category={isAdmin ? entry : { ...entry, items: entry.items.filter((item) => !item.onlyAdmin) }}
               sidebarOpen={open}
               expanded={openCategories.has(entry.label)}
               onToggle={() => toggleCategory(entry.label)}

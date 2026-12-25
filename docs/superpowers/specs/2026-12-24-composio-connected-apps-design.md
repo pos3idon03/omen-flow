@@ -1,6 +1,7 @@
 # Connected apps through Composio
 
-Status: phase 0 done except for a full sign-in and prices, waiting for approval to build phase 1
+Status: phase 1 built and tested against a fake Composio. Open: a full sign-in with real test accounts, prices.
+[What phase 1 does differently](#phase-1-as-built) from this design is below
 Date: 2026-12-24
 
 ## Intent
@@ -357,6 +358,38 @@ needs an account that is missing, the answer has a Connect button.
 
 Phase 1 comes first because mail, calendar, chat and one CRM serve three of the six
 workflows.
+
+## Phase 1 as built
+
+Where this differs from the sections above, this counts.
+
+- **Personal accounts only**, so `tools` has no `account_kind` and no `allow_shared_bots` yet. Every app is one tool
+  with a fixed id. The version, the rights and the kind of each action are in `connected_apps/catalogue.py`, not in the
+  database: `composio_actions` holds only the names that an admin chose. An admin chooses among the actions of the
+  catalogue and cannot add others.
+- **Definitions of the actions are files**, made by `scripts/refresh_connected_apps.py` from the live API. So nothing is loaded
+  from Composio when an agent starts, and a change of a definition is seen in a review. An argument that could name another
+  mailbox or a file of the server is not in them, and is refused when a model sends it all the same.
+- **The first account is connected by an admin.** Composio's API does not tell whether the address of the check is set. A return
+  with a `session_uri` proves it, and until then nobody else can connect.
+- **Connecting is only in the chat app**, as Composio knows one address. The builder has a page of its own for admins,
+  Connected apps.
+- **Each call reads the connection and the chosen actions again**, so disconnecting or turning off ends the access at once, also for
+  an agent at work. The access at the app itself ends when the repairs of the worker come by.
+- **Who approves**: without a setting the person in the chat is asked. In a schedule nobody is there, so the action is refused with
+  a clear message, and never waits. A builder chooses the approvals page or Slack for schedules. Then the
+  reviewers of that channel see the content.
+  In the chat an admin can refuse for somebody else, but only the person who started the run can agree.
+- **No action sends a draft.** The question would show only the id of the draft. Agents write drafts, and people send them in
+  the app, or the agent sends the full text after a yes.
+- **The test areas** of the builder read with the builder's own account and refuse everything that changes something. The test of a single step has no account at all.
+- **Traces** of a run with a connected app have no texts, for anybody. The automatic notes of a workflow learn nothing from such runs, as
+  everybody's runs read them, and the automatic judge does not score them. Once an app is on, the planner's traces have no
+  texts either. Conversations stay as they are: their owner and admins can open them.
+- **Changes in a calendar always ask**, as they can send invitations.
+- Slack sends as the person, so sending there always asks too.
+
+Not in phase 1: a Connect button inside a chat, approval by the owner of the account only in schedules, attachments.
 
 ## Tests
 

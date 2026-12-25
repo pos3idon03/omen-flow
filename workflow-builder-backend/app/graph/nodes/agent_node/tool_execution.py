@@ -41,6 +41,7 @@ from .schema_utils import GuardApprovalRequired, get_required_params
 logger = get_logger(__name__)
 
 _PERMANENT_TOOL_FAILURE_THRESHOLD = 3
+ASK_IN_THE_CHAT = {"enabled": True, "notification_channel": "chat"}
 
 
 def build_guard_lookup(
@@ -55,8 +56,12 @@ def build_guard_lookup(
     says where a name comes from. Without it, or when any other skill provides
     the same name, it needs a reviewer. Of several skills with the same name
     one guard is enough; the settings of the skill whose tool is used come first.
+
+    A connected app says itself which of its tools need an approval (``asks_first``). They have one also when nothing was
+    chosen for the app, and those that ``always_asks`` also when somebody has turned it off.
     """
-    if not skill_approval_configs:
+    apps = [skill for skill in tool_metadata or [] if skill.get("asks_first")]
+    if not skill_approval_configs and not apps:
         return {}
 
     sources: dict[str, set[str]] = {}
@@ -67,6 +72,11 @@ def build_guard_lookup(
         name for name, found in sources.items()
         if all(name in READ_ONLY_TOOLS.get(source, ()) for source in found)
     }
+    # Nothing else may provide the name: it could be the tool that is used.
+    only_read |= {
+        name for skill in tool_metadata or [] for name in skill.get("only_reads") or []
+        if sum(name in (other.get("tool_names") or []) for other in tool_metadata or []) == 1
+    }
     provided = [
         *tool_name_to_skill_id.items(),
         *((name, skill["tool_id"]) for skill in tool_metadata or [] for name in skill.get("tool_names") or []),
@@ -76,6 +86,10 @@ def build_guard_lookup(
         cfg = skill_approval_configs.get(skill_id)
         if cfg and isinstance(cfg, dict) and cfg.get("enabled") and tool_name not in only_read:
             lookup.setdefault(tool_name, cfg)
+    for app in apps:
+        turned_off = (skill_approval_configs.get(app["tool_id"]) or {}).get("enabled") is False
+        for tool_name in app["always_asks"] if turned_off else app["asks_first"]:
+            lookup.setdefault(tool_name, ASK_IN_THE_CHAT)
     return lookup
 
 

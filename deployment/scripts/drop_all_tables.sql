@@ -46,6 +46,8 @@ DROP TABLE IF EXISTS public.trigger_channels CASCADE;
 DROP TABLE IF EXISTS public.chat_messages CASCADE;
 DROP TABLE IF EXISTS public.chat_conversations CASCADE;
 DROP TABLE IF EXISTS public.prompts CASCADE;
+DROP TABLE IF EXISTS public.composio_connections CASCADE;
+DROP TABLE IF EXISTS public.composio_removals CASCADE;
 DROP TABLE IF EXISTS public.tools CASCADE;
 DROP TABLE IF EXISTS public.llm_configs CASCADE;
 DROP TABLE IF EXISTS public.edges CASCADE;
@@ -63,6 +65,8 @@ DROP FUNCTION IF EXISTS public.match_workflow_memories(VECTOR, INT, UUID, TEXT);
 DROP FUNCTION IF EXISTS public.bump_memory_access(UUID);
 DROP FUNCTION IF EXISTS public.rag_embeddings_tsv_trigger();
 DROP FUNCTION IF EXISTS public.match_rag_embeddings;
+DROP FUNCTION IF EXISTS public.keep_composio_removal() CASCADE;
+DROP FUNCTION IF EXISTS public.forget_composio_connections() CASCADE;  -- with its trigger on auth.users
 
 -- ============================================================
 -- 3. Drop auth_gateway schema (types + tables in one shot)

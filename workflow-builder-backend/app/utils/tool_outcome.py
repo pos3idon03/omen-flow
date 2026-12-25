@@ -32,6 +32,7 @@ ONLY_READS = "only_reads"  # the names of the tools in this result of which thei
 DOUBTS_INSIDE = "doubts_inside"  # the tools of a subagent of which nobody knows whether they did their work
 
 NO_SUCH_FILE = "Error: There is no file "  # so begins what a link tool says when nobody has made the file
+NOTHING_DONE = "Nothing was done."  # so begins what a connected app says when it was refused before
 UNKNOWN_TOOL = "unknown_tool"  # the mark of ``unknown_tool_answer``
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
@@ -76,6 +77,7 @@ _REFUSED = re.compile(
     | unknown\ tool:?\ ["']?[\w.:-]+["']?
     | the\ (?:deck|document|workbook|pdf)\ was\ not\ made\.\ .*             # our file services and the check before them
     | nothing\ was\ changed\.\ (?:(?:slides|parts|pages|sheets\ and\ rows)\ are\ numbered|these\ (?:sentences|corrections)|the\ service\ that\ prints)\b .*
+    | nothing\ was\ done\.\ .*
     | (?:missing|empty)\ required\ (?:argument|parameter|field)s?(?:: [\w\s,"']+)?
     | ["']?\w+["']?\ is\ (?:a\ )?required(?:\ (?:argument|parameter|field|property))?
     | invalid\ (?:argument|parameter)s?(?::\ [\w\s,"']+)?

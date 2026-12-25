@@ -7,7 +7,8 @@ export const STDIO_COMMANDS = [
 export type StdioCommand = (typeof STDIO_COMMANDS)[number]['value'];
 export const isStdioCommand = (command: string): command is StdioCommand => STDIO_COMMANDS.some((c) => c.value === command);
 export type ToolType = 'mcp' | 'langchain';
-export type AuthMethod = 'none' | 'bearer' | 'api_key_query' | 'oauth';
+/** `composio` is a connected app: only an admin changes it, under Connected apps. */
+export type AuthMethod = 'none' | 'bearer' | 'api_key_query' | 'oauth' | 'composio';
 
 export interface ToolResponse {
   id: string;
@@ -153,6 +154,17 @@ export const TOOL_CATEGORIES: ToolCategory[] = [
 
 export const ALL_CATEGORIZED_TOOLS = new Set(TOOL_CATEGORIES.flatMap((c) => c.tools));
 
+export const isConnectedApp = (tool: ToolResponse): boolean => tool.auth_method === 'composio';
+
+/** The sections after those of the built-in tools, without empty ones. */
+export function otherSections(tools: ToolResponse[]): { key: string; label: string; tools: ToolResponse[] }[] {
+  const others = tools.filter((t) => !ALL_CATEGORIZED_TOOLS.has(t.source_tool?.toLowerCase() ?? ''));
+  return [
+    { key: 'apps', label: 'Connected apps', tools: others.filter(isConnectedApp) },
+    { key: 'custom', label: 'Custom', tools: others.filter((t) => !isConnectedApp(t)) },
+  ].filter((section) => section.tools.length > 0);
+}
+
 /** The built-in Google Maps tool, the only built-in tool that needs a key. */
 export function isGoogleMaps(tool: ToolResponse): boolean {
   return tool.is_builtin && tool.source_tool === 'google_maps_toolkit';
@@ -162,6 +174,7 @@ export function isGoogleMaps(tool: ToolResponse): boolean {
 export function isToolAuthorized(tool: ToolResponse): boolean {
   if (isGoogleMaps(tool)) return tool.has_api_key;
   return tool.is_builtin || tool.transport === 'stdio' || tool.auth_method === 'none' || tool.auth_method === 'oauth'
+    || isConnectedApp(tool)
     || tool.has_api_key;
 }
 

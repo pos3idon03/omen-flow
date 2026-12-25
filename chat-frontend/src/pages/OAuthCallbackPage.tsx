@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { finishApp } from '../api/connectedApps';
 import { finishOAuth } from '../api/toolAccounts';
 
 type Result = { name: string } | { error: string } | null;
 
-/** Where the OAuth provider sends the browser back. Its state works once, so the page sends it once. */
+/** Whether Composio sent the browser back, and not the provider of a tool: that always gives the state that it got. */
+const isFromComposio = (query: URLSearchParams) => (
+  !query.get('state') && ['session_uri', 'status', 'connected_account_id', 'connectedAccountId'].some((name) => query.has(name))
+);
+
+/** Where a provider or Composio sends the browser back. What it brings works once, so the page sends it once. */
 export default function OAuthCallbackPage() {
   const { search } = useLocation();
   const navigate = useNavigate();
@@ -17,6 +23,13 @@ export default function OAuthCallbackPage() {
     if (sent.current) return;
     sent.current = true;
     navigate('/oauth/callback', { replace: true });
+    const done = (name: string) => setResult({ name });
+    const refused = (err: unknown) => setResult({ error: (err as Error).message });
+    if (isFromComposio(query)) {
+      const failed = !['', 'success', 'active'].includes((query.get('status') ?? '').toLowerCase());
+      finishApp({ session_uri: query.get('session_uri') ?? '', failed }).then((r) => done(r.label ? `${r.name} as ${r.label}` : r.name), refused);
+      return;
+    }
     const code = query.get('code');
     const state = query.get('state');
     const error = query.get('error');
@@ -25,7 +38,7 @@ export default function OAuthCallbackPage() {
       return;
     }
     finishOAuth(code ? { code, state } : { error: error!, state })
-      .then((r) => setResult({ name: r.tool_name }), (err) => setResult({ error: (err as Error).message }));
+      .then((r) => done(r.tool_name), refused);
   }, [query, navigate]);
 
   return (
@@ -39,7 +52,7 @@ export default function OAuthCallbackPage() {
           <>
             <CheckCircle2 size={32} className="text-success" aria-hidden />
             <h1 className="text-lg font-semibold text-ink">Connected to {result.name}</h1>
-            <p className="text-sm text-ink-muted">Agents can now use this tool with your account.</p>
+            <p className="text-sm text-ink-muted">Agents can now use this with your account.</p>
             <Link to="/settings" state={{ section: 'accounts' }} className="inline-flex min-h-[44px] items-center text-sm text-accent-ink hover:underline">Back to Settings</Link>
           </>
         ) : (

@@ -117,6 +117,24 @@ async def record_tool_invocation(
     _persist_jsonl(entry)
 
 
+async def record_app_action(user_id: str, toolkit: str, action: str, outcome: str, log_id: str) -> None:
+    """Who used which action of a connected app, with the account of whom. ``log_id`` finds it in the logs of Composio.
+
+    Never what was read or written there.
+    """
+    entry = _build_entry(
+        event_type="app.action", agent_id=user_id, action=action, outcome=outcome,
+        data={"toolkit": toolkit, "account": "personal", "log_id": log_id},
+    )
+    chain = _init_chain()
+    if chain is not None and AuditEntry is not None:
+        try:
+            chain.add_entry(AuditEntry(**entry))
+        except Exception as exc:
+            logger.debug("MerkleAuditChain add_entry failed: %s", exc)
+    _persist_jsonl(entry)
+
+
 async def record_policy_decision(
     tool_name: str,
     agent_id: str,

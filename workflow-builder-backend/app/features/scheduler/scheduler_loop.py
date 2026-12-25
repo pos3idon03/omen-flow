@@ -86,6 +86,7 @@ async def expire_cycle() -> None:
 async def repair_cycle() -> None:
     """Repair answers that were lost, and questions that nobody was asked. Forget what is too old."""
     from app.features.approvals import approval_resume, unasked_questions
+    from app.features.tools.connected_apps import flow as connected_apps
     from app.features.workflow import finished_plans, run_origin
 
     try:
@@ -100,6 +101,10 @@ async def repair_cycle() -> None:
         await finished_plans.remove_old_records()
     except Exception as exc:
         logger.error("Records of finished plans not removed: error=%s", type(exc).__name__)
+    try:
+        await connected_apps.remove_ended()
+    except Exception as exc:
+        logger.error("Ended accounts of apps not removed: error=%s", type(exc).__name__)
     await unasked_questions.ask_where_nobody_was()
 
 
