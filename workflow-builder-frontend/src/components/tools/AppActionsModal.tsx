@@ -1,14 +1,9 @@
 import { useState } from 'react';
-import type { AppAction, ConnectedApp } from '../../api/connectedApps';
+import type { ConnectedApp } from '../../api/connectedApps';
 import Button from '../shared/Button';
 import Modal from '../shared/Modal';
 import SaveError from '../shared/SaveError';
-
-const KINDS: Record<AppAction['kind'], string> = {
-  reads: 'Only reads',
-  writes: 'Asks first',
-  always_asks: 'Always asks first',
-};
+import ActionKind from './ActionKind';
 
 interface AppActionsModalProps {
   app: ConnectedApp;
@@ -45,7 +40,7 @@ export default function AppActionsModal({ app, onClose, onSave }: AppActionsModa
             <label className="flex min-h-[44px] cursor-pointer items-center gap-3 py-2">
               <input type="checkbox" className="accent-accent" checked={chosen.includes(action.slug)} onChange={() => toggle(action.slug)} />
               <span className="min-w-0 flex-1 text-sm text-ink">{action.label}</span>
-              <span className={`shrink-0 text-xs ${action.kind === 'reads' ? 'text-ink-muted' : 'text-warning'}`}>{KINDS[action.kind]}</span>
+              <ActionKind kind={action.kind} />
             </label>
           </li>
         ))}

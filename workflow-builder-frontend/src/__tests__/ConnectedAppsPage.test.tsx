@@ -3,14 +3,18 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ConnectedAppsPage from '../pages/ConnectedAppsPage';
-import { listConnectedApps, sayLogs, turnOffApp, turnOnApp, type ConnectedApp, type ConnectedApps } from '../api/connectedApps';
+import {
+  getAppScopes, listConnectedApps, saveAppScopes, sayLogs, turnOffApp, turnOnApp, type ConnectedApp, type ConnectedApps,
+} from '../api/connectedApps';
 import { useUIStore } from '../stores/uiStore';
 import { asRole } from './asRole';
 
-vi.mock('../api/connectedApps', () => ({ listConnectedApps: vi.fn(), sayLogs: vi.fn(), turnOnApp: vi.fn(), turnOffApp: vi.fn() }));
+vi.mock('../api/connectedApps', () => ({
+  listConnectedApps: vi.fn(), sayLogs: vi.fn(), turnOnApp: vi.fn(), turnOffApp: vi.fn(), getAppScopes: vi.fn(), saveAppScopes: vi.fn(),
+}));
 
 const GMAIL: ConnectedApp = {
-  toolkit: 'gmail', name: 'Gmail', description: 'Mail', enabled: false, connected_people: 0,
+  toolkit: 'gmail', name: 'Gmail', description: 'Mail', enabled: false, added: false, connected_people: 0,
   actions: [
     { slug: 'FIND', label: 'Find e-mails', kind: 'reads', chosen: true },
     { slug: 'DRAFT', label: 'Write a draft', kind: 'writes', chosen: true },
@@ -66,9 +70,48 @@ describe('ConnectedAppsPage', () => {
     await waitFor(() => expect(turnOffApp).toHaveBeenCalledWith('gmail'));
   });
 
+  it('shows and changes the rights of an app that is on', async () => {
+    vi.mocked(getAppScopes).mockRejectedValueOnce(new Error('Composio could not be reached')).mockResolvedValue(['mail.read', 'openid']);
+    vi.mocked(saveAppScopes).mockRejectedValueOnce(new Error('Refused')).mockResolvedValue();
+    open({ apps: [{ ...GMAIL, enabled: true }] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Rights of Gmail' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Rights of Gmail' }));
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await userEvent.click(await dialog.findByRole('button', { name: 'Try again' }));
+    const field = await dialog.findByRole('textbox', { name: /Rights that people are asked for/ });
+    expect(field).toHaveValue('mail.read\nopenid');
+    expect(field).toHaveAccessibleDescription(/can block a sign-in.*new connections only/);
+
+    await userEvent.type(field, '\nmail.send, openid');
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await dialog.findByText('Refused')).toBeInTheDocument();
+    expect(field).toHaveValue('mail.read\nopenid\nmail.send, openid');
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(saveAppScopes).toHaveBeenLastCalledWith('gmail', ['mail.read', 'openid', 'mail.send']);
+    expect(screen.getByRole('button', { name: 'Rights of Gmail' })).toHaveFocus();
+  });
+
+  it('does not save too many or too long rights, and says why', async () => {
+    vi.mocked(getAppScopes).mockResolvedValue(Array.from({ length: 61 }, (_, i) => `r${i}`));
+    open({ apps: [{ ...GMAIL, enabled: true }] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Rights of Gmail' }));
+    const field = await screen.findByRole('textbox', { name: /Rights/ });
+    // What the app has now is not a mistake of the admin.
+    expect(screen.queryByText(/Keep at most/)).not.toBeInTheDocument();
+    await userEvent.type(field, ' more');
+    expect(screen.getByText('Keep at most 60 rights. There are 62.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await userEvent.clear(field);
+    await userEvent.click(field);
+    await userEvent.paste('x'.repeat(301));
+    expect(screen.getByText('A right can have at most 300 characters.')).toBeInTheDocument();
+  });
+
   it('asks about the logs before any app, and how to begin', async () => {
     open({ logs: '', logs_by: '', logs_at: null, checked: false });
     expect(await screen.findByRole('button', { name: 'Turn on Gmail' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add app' })).toBeDisabled();
     expect(screen.getByLabelText('Address for Composio')).toHaveValue('https://chat.example/oauth/callback');
     expect(screen.getByRole('link', { name: /the chat app/ })).toHaveAttribute('href', 'https://chat.example/settings');
     await userEvent.click(screen.getByRole('radio', { name: /Composio keeps logs/ }));
