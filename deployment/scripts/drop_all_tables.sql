@@ -46,6 +46,7 @@ DROP TABLE IF EXISTS public.trigger_channels CASCADE;
 DROP TABLE IF EXISTS public.chat_messages CASCADE;
 DROP TABLE IF EXISTS public.chat_conversations CASCADE;
 DROP TABLE IF EXISTS public.prompts CASCADE;
+DROP TABLE IF EXISTS public.composio_added_apps CASCADE;
 DROP TABLE IF EXISTS public.composio_connections CASCADE;
 DROP TABLE IF EXISTS public.composio_removals CASCADE;
 DROP TABLE IF EXISTS public.tools CASCADE;
