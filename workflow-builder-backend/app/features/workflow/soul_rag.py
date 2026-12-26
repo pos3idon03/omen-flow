@@ -337,7 +337,10 @@ async def retrieve_soul_context(
 
     Returns a dict compatible with the old ``build_soul_context_payload``
     signature: ``{"soul_markdown": ..., "soul_summary": ...}``.
+    Both are empty, and nothing is read, when ``use_soul`` is false in the ``state_config``.
     """
+    if (manifest.get("state_config") or {}).get("use_soul") is False:
+        return {"soul_markdown": "", "soul_summary": ""}
     tracer = _get_tracer()
     span_ctx = (
         tracer.start_as_current_span(

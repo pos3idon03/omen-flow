@@ -6,20 +6,26 @@ export default function Toggle({
   label,
   description,
   disabled,
+  isCompact,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
   description?: string;
   disabled?: boolean;
+  /** For a bar: the description is a tooltip, and still read by a screen reader. */
+  isCompact?: boolean;
 }) {
   const id = useId();
   return (
-    <label className={`flex items-center justify-between gap-3 group ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+    <label
+      title={isCompact ? description : undefined}
+      className={`relative flex items-center justify-between group ${isCompact ? 'shrink-0 gap-2 whitespace-nowrap' : 'gap-3'} ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+    >
       <div className="flex-1 min-w-0">
         <span id={`${id}-label`} className="text-sm text-ink font-medium">{label}</span>
         {description && (
-          <p id={`${id}-help`} className="text-xs text-ink-muted mt-0.5">{description}</p>
+          <p id={`${id}-help`} className={isCompact ? 'sr-only' : 'text-xs text-ink-muted mt-0.5'}>{description}</p>
         )}
       </div>
       <button

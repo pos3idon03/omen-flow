@@ -15,6 +15,7 @@ import AgentSelectorModal from '../components/modals/AgentSelectorModal';
 import ExecuteModal from '../components/modals/ExecuteModal';
 import ChangePanel, { keepOpen, wasOpen } from '../components/planner/ChangePanel';
 import Button from '../components/shared/Button';
+import Toggle from '../components/shared/Toggle';
 import { compileWorkflow } from '../api/execution';
 import { createNode } from '../api/nodes';
 import { getDefaultConfig } from '../utils/nodeDefaults';
@@ -28,6 +29,8 @@ export default function WorkflowEditorPage() {
   const navigate = useNavigate();
   const currentWorkflow = useWorkflowStore((s) => s.currentWorkflow);
   const fetchWorkflow = useWorkflowStore((s) => s.fetchWorkflow);
+  const setUseSoul = useWorkflowStore((s) => s.setUseSoul);
+  const loading = useWorkflowStore((s) => s.loading);
   const error = useWorkflowStore((s) => s.error);
   const addToast = useUIStore((s) => s.addToast);
   const canBuild = useCanBuild();
@@ -51,6 +54,7 @@ export default function WorkflowEditorPage() {
   const isStepSelected = useFlowStore((s) => !!s.selectedNodeId);
   const [compiled, setCompiled] = useState(false);
   const [compiling, setCompiling] = useState(false);
+  const [savingSoul, setSavingSoul] = useState(false);
 
   const arrowCount = useFlowStore((s) => s.edges.length);
   const apiNodes = useMemo(() => flowNodes.map((n) => (n.data as { apiData: NodeResponse }).apiData), [flowNodes]);
@@ -61,12 +65,15 @@ export default function WorkflowEditorPage() {
     fetchWorkflow(id);
   }, [id, setWorkflowId, fetchWorkflow]);
 
+  // Only a loaded graph fills the canvas, not a change of a setting of the workflow.
+  const savedNodes = currentWorkflow?.nodes;
+  const savedEdges = currentWorkflow?.edges;
   useEffect(() => {
-    if (currentWorkflow) {
-      loadFromApi(currentWorkflow.nodes, currentWorkflow.edges);
+    if (savedNodes && savedEdges) {
+      loadFromApi(savedNodes, savedEdges);
       setCompiled(false);
     }
-  }, [currentWorkflow, loadFromApi]);
+  }, [savedNodes, savedEdges, loadFromApi]);
 
   useEffect(() => setCompiled(false), [arrowCount]);
 
@@ -190,6 +197,19 @@ export default function WorkflowEditorPage() {
     }
   };
 
+  const handleUseSoul = async (isOn: boolean) => {
+    if (!id) return;
+    setSavingSoul(true);
+    try {
+      await setUseSoul(id, isOn);
+      setCompiled(false);
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+    } finally {
+      setSavingSoul(false);
+    }
+  };
+
   if (!currentWorkflow) {
     return error ? (
       <div role="alert" className="flex items-center justify-center h-full text-ink-muted">{error}</div>
@@ -203,7 +223,7 @@ export default function WorkflowEditorPage() {
   return (
     <ReactFlowProvider>
       <TopBar title={currentWorkflow.name || 'Workflow Editor'}>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {compiled && (
             <span className="flex items-center gap-1 text-xs text-accent-ink">
               <CheckCircle size={14} /> Compiled
@@ -219,6 +239,16 @@ export default function WorkflowEditorPage() {
             >
               <Sparkles size={14} aria-hidden /> Change with AI
             </button>
+          )}
+          {canBuild && (
+            <Toggle
+              isCompact
+              checked={currentWorkflow.state?.use_soul !== false}
+              onChange={handleUseSoul}
+              disabled={savingSoul || loading}
+              label="Use Soul"
+              description="Give all steps of this workflow the company description from the settings, with its rules, such as when to ask a person."
+            />
           )}
           <Button
             variant="secondary"

@@ -197,6 +197,7 @@ Run the tests of an app with `npm test` in its folder.
 | A planned step names its artifacts, and a change of them leads to the tab "Templates / Artifacts" | - | `WorkflowPlannerPage`, `changeWithAI` |
 | "Fill with AI" at the SOUL description opens the Soul Agent, for Builders. The conversation stays while the page is open and is stored nowhere. A message without an answer is in the box again | - | `soulAgent` |
 | Of what the Soul Agent proposes, only the ticked sections are saved, after "Approve and save". What else is typed or chosen in the settings stays. A section that was changed in the form since is marked. Only the newest proposal can be approved, and it keeps the sections that still wait; the agent gets those that are ticked. The replaced text stays under "Text before" | - | `soulAgent` |
+| "Use Soul" is on for each agent and workflow until it is turned off. For an agent it is saved with the agent. For a workflow it is saved at once, for Builders, without touching the canvas; a failed save leaves it as it was and says so | - | `useSoul` |
 | Settings that could not be loaded are not shown as empty fields and cannot be saved | - | `soulAgent` |
 | Of the settings only what was changed here is sent, also an emptied section and a model that is "Not configured". What is typed during a save stays, and what another Builder has saved is shown where nothing was typed | - | `soulAgent` |
 | The answers of the planners and of the Soul Agent show the real address of each link and mark characters that cannot be seen | - | `soulAgent` |

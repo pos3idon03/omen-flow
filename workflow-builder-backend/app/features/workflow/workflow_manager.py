@@ -87,7 +87,9 @@ async def list_workflows(limit: int = 50, offset: int = 0) -> list[dict[str, Any
 
 
 async def update_workflow(workflow_id: str, updates: dict[str, Any]) -> dict[str, Any]:
-    await get_workflow(workflow_id)
+    stored = await get_workflow(workflow_id)
+    if (use_soul := updates.pop("use_soul", None)) is not None:
+        updates["state"] = {**(stored.get("state") or {}), "use_soul": use_soul}
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     result = await workflow_dal.update_workflow(workflow_id, updates)
     if not result:

@@ -46,6 +46,10 @@ class UpdateWorkflowRequest(BaseModel):
         None,
         description="Memory / checkpointer settings. Expected keys: 'type' (sqlite | postgres), 'ttl_seconds', etc.",
     )
+    use_soul: Optional[bool] = Field(
+        None,
+        description="Whether the steps get the company description (SOUL). Kept in the state; on until it is false (omit to keep current)",
+    )
 
 
 class UpdateGuardrailsRequest(BaseModel):

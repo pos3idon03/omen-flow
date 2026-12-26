@@ -680,6 +680,7 @@ def _agent_config_to_manifest(agent_row: dict[str, Any]) -> dict[str, Any]:
             },
         ],
         "edges": [],
+        "state_config": {"use_soul": config.get("use_soul")},
     }
 
 

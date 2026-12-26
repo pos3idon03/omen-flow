@@ -76,6 +76,13 @@ async def test_the_copy_has_the_changes_and_the_original_stays_as_it_is(posts, c
     assert "SECRET" not in json.dumps(made) and any("job position" in note for note in made["notes"])
 
 
+async def test_the_copy_keeps_whether_the_soul_is_used(posts, copies):  # noqa: F811
+    posts.db.rows("workflows")[0]["state"] = {"max_iterations": 7, "use_soul": False}
+    made = await copies(set_("Writer", "task", "Write less."))
+    [copy] = [row for row in posts.db.rows("workflows") if row["id"] == made["workflow_id"]]
+    assert copy["state"] == {"max_iterations": 7, "use_soul": False}
+
+
 async def test_what_leads_to_a_step_leads_to_the_one_in_the_copy(panel, save, copies):  # noqa: F811
     rule = {"field": "", "operator": "contains", "value": "urgent", "target": "n-a"}
     save([*ENDS, node("n-r", "router", "Sort", router_type="rule", conditions=[rule], otherwise_route="n-b"),

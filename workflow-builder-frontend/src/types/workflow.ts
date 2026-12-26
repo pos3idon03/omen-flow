@@ -68,8 +68,8 @@ export interface WorkflowDetail {
   updated_at: string | null;
   nodes: NodeResponse[];
   edges: EdgeResponse[];
-  state_config: WorkflowStateConfig | null;
-  memory_config: WorkflowMemoryConfig | null;
+  /** The company description (SOUL) goes to the steps, unless `use_soul` is false. */
+  state?: { use_soul?: boolean } | null;
 }
 
 export interface CreateWorkflowRequest {
@@ -82,6 +82,7 @@ export interface UpdateWorkflowRequest {
   description?: string;
   state_config?: WorkflowStateConfig;
   memory_config?: WorkflowMemoryConfig;
+  use_soul?: boolean;
 }
 
 import type { NodeResponse } from './node';
