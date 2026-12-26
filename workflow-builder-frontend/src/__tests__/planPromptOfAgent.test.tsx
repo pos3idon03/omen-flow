@@ -39,6 +39,7 @@ beforeEach(() => {
     department_id: null, created_at: null, updated_at: null,
   }) as never);
   vi.mocked(api.updateAgent).mockImplementation(async (id, changes) => ({ id, ...changes }) as never);
+  vi.mocked(api.usesOfAgent).mockResolvedValue({ agents: [], steps: [] });
   vi.mocked(api.listChatThreads).mockResolvedValue([]);
   vi.mocked(api.listPlannerConversations).mockResolvedValue({
     conversations: [{ id: 'old', title: 'Older plan', updated_at: '2026-01-01' }],

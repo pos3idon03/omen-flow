@@ -5,11 +5,17 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from app.utils.errors import PromptShapeError
+from app.models.agent_link import link_of
+from app.utils.errors import AgentOfStepGoneError, PromptShapeError
 
 
 def prompt_of(config: dict[str, Any]) -> dict[str, Any]:
-    """The prompt in the configuration of a node or an agent. ``PromptShapeError`` when it is no object."""
+    """The prompt in the configuration of a node or an agent. ``PromptShapeError`` when it is no object.
+
+    ``AgentOfStepGoneError`` for a step whose agent was deleted: without this it would run with no instructions.
+    """
+    if (link_of(config) or {}).get("missing"):
+        raise AgentOfStepGoneError()
     prompt = config.get("prompt") or {}
     if not isinstance(prompt, dict):
         raise PromptShapeError()

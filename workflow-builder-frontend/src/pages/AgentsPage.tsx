@@ -15,9 +15,11 @@ import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
+import UsedByModal from '../components/shared/UsedByModal';
+import { usesOfAgent } from '../api/agents';
 import ImportPreviewModal from '../components/exchange/ImportPreviewModal';
 import ImportReportModal from '../components/exchange/ImportReportModal';
-import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload, Sparkles, History } from 'lucide-react';
+import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload, Sparkles, History, Network } from 'lucide-react';
 import { getDefaultConfig } from '../utils/nodeDefaults';
 import { useTableSort } from '../hooks/useTableSort';
 import { useExchange } from '../hooks/useExchange';
@@ -44,6 +46,7 @@ export default function AgentsPage() {
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [plannerIntent, setPlannerIntent] = useState('');
+  const [usesOpen, setUsesOpen] = useState<StandaloneAgent | null>(null);
   const [historyOf, setHistoryOf] = useState<StandaloneAgent | null>(null);
   const [creating, setCreating] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -310,6 +313,7 @@ export default function AgentsPage() {
                         >
                           <ExternalLink size={12} />
                         </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setUsesOpen(agent)} title="Used by"><Network size={12} /></Button>
                         <Button size="sm" variant="ghost" onClick={() => setHistoryOf(agent)} title="Version history"><History size={12} /></Button>
                         {canBuild && (
                           <>
@@ -355,6 +359,15 @@ export default function AgentsPage() {
           </div>
         )}
       </div>
+
+      {usesOpen && (
+        <UsedByModal
+          name={usesOpen.name}
+          load={() => usesOfAgent(usesOpen.id)}
+          note="A change of the agent reaches the steps with 'Always the newest' at once. The others stay on their version."
+          onClose={() => setUsesOpen(null)}
+        />
+      )}
 
       {historyOf && (
         <VersionHistoryPanel

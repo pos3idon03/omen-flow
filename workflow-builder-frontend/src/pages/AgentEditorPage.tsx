@@ -80,6 +80,17 @@ function AgentEditor({ id }: { id?: string }) {
     return () => { left = true; };
   }, [id, addToast, navigate]);
 
+  const [followers, setFollowers] = useState(0);
+  useEffect(() => {
+    if (!id || !canBuild) return;
+    let left = false;
+    agentApi.usesOfAgent(id).then(
+      ({ steps }) => { if (!left) setFollowers(steps.filter((s) => s.state === 'follows').length); },
+      () => {}, // only a hint
+    );
+    return () => { left = true; };
+  }, [id, canBuild]);
+
   const handleSave = useCallback(async (latest: Record<string, unknown> = config) => {
     if (!id || !name.trim()) return;
     setSaving(true);
@@ -203,6 +214,12 @@ function AgentEditor({ id }: { id?: string }) {
             className="overflow-y-auto p-4 md:p-6"
             style={{ height: `${splitPercent}%` }}
           >
+            {followers > 0 && (
+              <p role="status" className="mb-4 rounded-lg bg-warning-soft p-3 text-sm text-warning">
+                {followers === 1 ? '1 workflow step always has' : `${followers} workflow steps always have`} the newest version of this
+                agent. What you save here reaches {followers === 1 ? 'it' : 'them'} at once.
+              </p>
+            )}
             <AgentConfigTabs
               name={name}
               description={description}

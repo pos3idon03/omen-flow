@@ -17,6 +17,8 @@ interface Props {
   entityId: string;
   version: VersionSummary | null;
   onReverted?: () => void;
+  /** Only to compare. */
+  readOnly?: boolean;
 }
 
 function DiffLine({ line }: { line: string }) {
@@ -27,7 +29,7 @@ function DiffLine({ line }: { line: string }) {
   return <div className={`px-3 py-0.5 font-mono text-xs whitespace-pre-wrap ${cls}`}>{line}</div>;
 }
 
-export default function VersionDiffModal({ open, onClose, entityType, entityId, version, onReverted }: Props) {
+export default function VersionDiffModal({ open, onClose, entityType, entityId, version, onReverted, readOnly = false }: Props) {
   const canBuild = useCanBuild();
   const addToast = useUIStore((s) => s.addToast);
   const [tab, setTab] = useState<Tab>('diff');
@@ -134,7 +136,7 @@ export default function VersionDiffModal({ open, onClose, entityType, entityId, 
                   </>
                 )}
               </div>
-              {canBuild && (
+              {canBuild && !readOnly && (
                 <Button
                   variant="secondary"
                   size="sm"

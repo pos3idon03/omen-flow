@@ -244,3 +244,19 @@ async def test_the_page_does_not_get_what_only_the_copy_needs(posts):  # noqa: F
     assert said["metadata"].keys() == {"run_id", "changes"}
     [kept] = [row for row in posts.db.rows("workflow_planner_messages") if row["id"] == said["id"]]
     assert kept["metadata"]["to_copy"][0]["do"] == "set"
+
+
+async def test_a_linked_step_keeps_its_link_unless_it_was_changed(posts, copies):  # noqa: F811
+    def link() -> None:
+        config = next(row for row in posts.db.rows("nodes") if row["name"] == "Writer")["config"]
+        posts.db.seed("standalone_agents", {"id": "a-1", "name": "Writer", "config": {k: v for k, v in config.items() if k != "position"}})
+        posts.db.table("nodes").update({"config": {"agent_link": {"agent_id": "a-1", "version": None}, "position": config["position"]}}) \
+            .eq("name", "Writer").eq("workflow_id", WF).execute()
+
+    link()
+    made = await copies(set_("Publisher", "task", "Post it."))
+    assert rows_of(posts.db, made["workflow_id"])[0]["Writer"]["config"]["agent_link"] == {"agent_id": "a-1", "version": None}
+    made = await copies(set_("Writer", "task", "Write less."))
+    config = rows_of(posts.db, made["workflow_id"])[0]["Writer"]["config"]
+    assert "agent_link" not in config and config["prompt"]["task"] == "Write less."
+    assert any("linked no more" in note for note in made["notes"])

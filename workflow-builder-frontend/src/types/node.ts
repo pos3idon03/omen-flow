@@ -106,7 +106,20 @@ export const STRATEGY_LABELS: Record<ReasoningStrategy, string> = {
   reflexion: 'Reflexion',
 };
 
+/** The step has the config of this agent. */
+export interface AgentLink {
+  agent_id: string;
+  /** Null: always the newest. */
+  version: string | null;
+  /** The agent was deleted, so the step cannot run. */
+  missing?: boolean;
+}
+
 export interface AgentConfig {
+  /** Only of a step of a workflow. */
+  agent_link?: AgentLink;
+  /** What a linked step is told after the task of its agent. */
+  step_instructions?: string;
   llm_config?: InlineLLMConfig;
   prompt?: PromptConfig;
   prompt_id?: string;

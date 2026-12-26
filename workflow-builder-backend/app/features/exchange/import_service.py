@@ -22,6 +22,7 @@ from app.features.versioning import version_service
 from app.features.workflow import workflow_manager
 from app.features.workflow.llm_provider import check_keys_of_config, media_options_of, validate_model_address
 from app.graph.nodes.router_node import problem_with_shape
+from app.models.agent_link import unlinked
 from app.models.prompt import prompt_of
 from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -156,7 +157,7 @@ async def _import_single_workflow(
 
     node_id_map = {str(node.get("id", "")): str(uuid.uuid4()) for node in wf_data.get("nodes", [])}
     for node in wf_data.get("nodes", []):
-        config = _with_new_ids(node.get("config") or {}, node_id_map)
+        config = unlinked(_with_new_ids(node.get("config") or {}, node_id_map))  # an agent of another installation is not here
         config = find_tools(config, node.get("name", ""), "node", here, warnings)
         warn_without_role(config, node.get("name", ""), "node", warnings, asks_itself=node.get("node_type") == "human")
         await _check_llm_reference(config, node.get("name", ""), warnings)

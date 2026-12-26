@@ -1,9 +1,14 @@
-"""Data access layer for node persistence."""
+"""Data access layer for node persistence.
+
+A step that is linked to an agent is stored with the link and read with the config of the agent: ``agent_link``.
+"""
 
 from typing import Any, Optional
 
+from app.dal import agent_dal
 from app.dal.database import db_manager
 from app.dal.many_rows import all_pages, rows_for
+from app.models.agent_link import follows, link_of, to_store, with_agent
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -11,9 +16,30 @@ logger = get_logger(__name__)
 TABLE = "nodes"
 
 
+async def _whole(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    linked = [config for row in rows if link_of(config := row.get("config"))]
+    if not linked:
+        return rows
+    agents = await agent_dal.configs_of(sorted({agent_id for config in linked if (agent_id := follows(config))}))
+    return [
+        # One on a version is stored with the config of that version.
+        {**row, "config": with_agent(config, agents.get(agent_id) if (agent_id := follows(config)) else config)}
+        if link_of(config := row.get("config")) else row
+        for row in rows
+    ]
+
+
+def _stored(data: dict[str, Any]) -> dict[str, Any]:
+    return {**data, "config": to_store(data["config"])} if data.get("config") else data
+
+
+async def _first(rows: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    return (await _whole(rows[:1]))[0] if rows else None
+
+
 async def create_node(data: dict[str, Any]) -> dict[str, Any]:
-    result = db_manager.table(TABLE).insert(data).execute()
-    return result.data[0]
+    result = db_manager.table(TABLE).insert(_stored(data)).execute()
+    return (await _whole(result.data))[0]
 
 
 async def get_node(node_id: str) -> Optional[dict[str, Any]]:
@@ -23,7 +49,7 @@ async def get_node(node_id: str) -> Optional[dict[str, Any]]:
         .eq("id", node_id)
         .execute()
     )
-    return result.data[0] if result.data else None
+    return await _first(result.data)
 
 
 async def list_nodes_by_workflow(workflow_id: str) -> list[dict[str, Any]]:
@@ -34,7 +60,7 @@ async def list_nodes_by_workflow(workflow_id: str) -> list[dict[str, Any]]:
         .order("created_at", desc=False)
         .execute()
     )
-    return result.data
+    return await _whole(result.data)
 
 
 async def update_node(
@@ -43,11 +69,11 @@ async def update_node(
 ) -> Optional[dict[str, Any]]:
     result = (
         db_manager.table(TABLE)
-        .update(data)
+        .update(_stored(data))
         .eq("id", node_id)
         .execute()
     )
-    return result.data[0] if result.data else None
+    return await _first(result.data)
 
 
 async def update_node_position(
@@ -63,11 +89,11 @@ async def update_node_position(
     config["position"] = {"x": x, "y": y}
     result = (
         db_manager.table(TABLE)
-        .update({"config": config})
+        .update(_stored({"config": config}))
         .eq("id", node_id)
         .execute()
     )
-    return result.data[0] if result.data else None
+    return await _first(result.data)
 
 
 async def delete_node(node_id: str) -> bool:

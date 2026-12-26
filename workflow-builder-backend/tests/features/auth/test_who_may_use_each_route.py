@@ -83,6 +83,7 @@ TABLE = {
         GET /templates/{template_id}/uses
         GET /agents
         GET /agents/{agent_id}
+        GET /agents/{agent_id}/uses
         GET /operational-roles
         GET /operational-roles/{role_id}
         GET /agent-access

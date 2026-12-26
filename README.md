@@ -65,6 +65,7 @@ The application is **dockerized** and runs as a set of microservices.
 
 - **LLM configs**: CRUD and test connection for LLM provider configurations (used by workflow nodes and planner).
 - **Prompts**: CRUD for reusable prompt templates. An agent that takes one keeps its own text and stays linked: its Prompt tab says when the library has a newer version, compares the two and updates when you choose to. **Used by** on the Prompts and Skills pages lists the agents and workflow steps that use each one.
+- **Shared agents**: a workflow step can be linked to an agent instead of having a copy of it. It always has the newest version, or stays on the one you choose, and only its own extra instructions are kept in the step. **Used by** on the Agents page lists the linked steps, and an agent that steps follow cannot be deleted. An export contains the settings instead of the link.
 - **Version history**: every change of a prompt, a tool's texts, an agent or a skill is kept with who made it. Each version can be compared with the current one and restored. Keys are never kept.
 ### 7. Planner
 

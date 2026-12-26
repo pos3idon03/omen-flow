@@ -29,17 +29,21 @@ from app.dtos.agent_dto import (
     UpdatePlannerConversationRequest,
 )
 from app.dtos.execution_dto import StartRunResponse
+from app.dtos.uses_dto import StepUse, UsesResponse
 from app.features.agents import agent_planner_history, agent_planner_turns, planning_runs
 from app.features.agents.agent_access_manager import ensure_may_use
 from app.features.agents.config_checks import check_agent_config
 from app.features.agents.general_agent import GENERAL_AGENT_ID
+from app.features.agents.linked_agents import check_unused, steps_of
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context, require_builder_dep
 from app.features.queue import queue_manager
 from app.features.versioning import version_service
+from app.features.versioning.secrets import without_secrets
 from app.features.workflow import chat_turns, deleted_conversations, reviewer_questions
 from app.features.workflow.agent_tester import new_chat_id, save_question
+from app.models.agent_link import follows, of_the_agent
 from app.routes.owned import own_thread
 from app.routes.queue_once import queue_once, sent
 from app.routes.refusal import Refusal
@@ -205,6 +209,21 @@ async def get_agent(agent_id: str):
     return _to_response(row)
 
 
+@router.get("/{agent_id}/uses", response_model=UsesResponse)
+async def agent_uses(agent_id: str):
+    """The steps of workflows that are linked to an agent, and whether each has its newest version."""
+    row = await agent_dal.get_agent(agent_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    now = without_secrets(row.get("config") or {})
+    return UsesResponse(agents=[], steps=[
+        StepUse(
+            id=str(step["id"]), name=step["name"], workflow_id=str(step["workflow_id"]), workflow_name=step["workflow_name"],
+            state="follows" if follows(step["config"]) else "current" if without_secrets(of_the_agent(step["config"])) == now else "behind",
+        ) for step in await steps_of(str(row["id"]))
+    ])
+
+
 @router.put("/{agent_id}", response_model=AgentResponse)
 async def update_agent(
     agent_id: str, request: UpdateAgentRequest, ctx: AuthContext = Depends(require_builder_dep),
@@ -237,6 +256,11 @@ async def delete_agent(agent_id: str, ctx: AuthContext = Depends(require_builder
             status_code=409,
             detail="The General Assistant is built in and cannot be deleted. You can change it instead.",
         )
+    if row:
+        try:
+            await check_unused(str(row["id"]))
+        except WorkflowBuilderError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.message)
     deleted = await agent_dal.delete_agent(agent_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Agent not found")

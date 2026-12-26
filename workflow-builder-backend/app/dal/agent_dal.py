@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 from app.dal.database import db_manager
+from app.dal.many_rows import rows_for
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -29,6 +30,12 @@ async def get_agent(agent_id: str) -> Optional[dict[str, Any]]:
         .execute()
     )
     return result.data[0] if result.data else None
+
+
+async def configs_of(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """The configs of these agents by their ids. One that does not exist is left out."""
+    rows = rows_for(agent_ids, lambda ids: db_manager.table(TABLE).select("id, config").in_("id", ids))
+    return {str(row["id"]): row.get("config") or {} for row in rows}
 
 
 async def list_agents() -> list[dict[str, Any]]:

@@ -12,6 +12,7 @@ import type {
   PlannerConversationListResponse,
 } from '../types/agent';
 import type { ApprovalDecision } from '../types/approval';
+import type { Uses } from '../types/uses';
 import type { Attachment } from '../types/execution';
 
 export async function listAgents(): Promise<AgentListResponse> {
@@ -21,6 +22,12 @@ export async function listAgents(): Promise<AgentListResponse> {
 
 export async function getAgent(id: string): Promise<StandaloneAgent> {
   const { data } = await apiClient.get(`/agents/${id}`);
+  return data;
+}
+
+/** The steps of workflows that are linked to it. */
+export async function usesOfAgent(id: string): Promise<Uses> {
+  const { data } = await apiClient.get(`/agents/${id}/uses`);
   return data;
 }
 

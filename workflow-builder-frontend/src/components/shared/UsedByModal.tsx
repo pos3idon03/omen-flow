@@ -5,7 +5,8 @@ import type { AgentUse, Uses } from '../../types/uses';
 import type { LinkState } from '../../utils/promptLink';
 import Modal from './Modal';
 
-const STATES: Record<LinkState, { label: string; className: string }> = {
+const STATES: Record<LinkState | 'follows', { label: string; className: string }> = {
+  follows: { label: 'Always the newest', className: 'bg-success-soft text-success' },
   current: { label: 'Up to date', className: 'bg-success-soft text-success' },
   behind: { label: 'Older version', className: 'bg-warning-soft text-warning' },
   changed: { label: 'Changed there', className: 'bg-surface-sunken text-ink-muted' },
@@ -25,7 +26,7 @@ function Use({ to, title, state }: { to: string; title: string; state: AgentUse[
 }
 
 interface UsedByModalProps {
-  /** Of the prompt or the skill. */
+  /** Of the prompt, the skill or the agent. */
   name: string;
   load: () => Promise<Uses>;
   /** What a change of it means for those who use it. */

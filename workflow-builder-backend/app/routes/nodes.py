@@ -5,6 +5,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
+from app.features.agents.config_checks import check_agent_config
+from app.features.agents.linked_agents import settled
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.dal import node_dal
@@ -18,14 +20,9 @@ from app.dtos.node_dto import (
     NodeListResponse,
     TestNodeRequest,
 )
-from app.features.approvals.approval_settings import validate_approval_settings
-from app.features.templates.placement import validate_artifacts
-from app.features.rag.conversation_stores import check_connection
 from app.features.workflow import workflow_manager
-from app.features.workflow.llm_provider import validate_model_address
 from app.features.workflow.node_tester import run_agent_node_test_stream
 from app.features.workflow.workflow_executor import invalidate_compiled_cache
-from app.models.prompt import prompt_of
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -42,17 +39,14 @@ router = APIRouter()
 async def create_node(workflow_id: str, request: CreateNodeRequest):
     """Create a node in the workflow graph."""
     try:
-        prompt_of(request.config)
-        await validate_approval_settings(request.config)
-        await validate_artifacts(request.config)
-        await check_connection(request.config)
-        await validate_model_address(request.config)
+        config = await settled(request.node_type, request.config)
+        await check_agent_config(config)
         result = await workflow_manager.add_node(
             workflow_id=workflow_id,
             node_type=request.node_type,
             name=request.name,
             description=request.description,
-            config=request.config,
+            config=config,
             department_id=request.department_id,
         )
         invalidate_compiled_cache(workflow_id)
@@ -101,12 +95,9 @@ async def update_node(workflow_id: str, node_id: str, request: UpdateNodeRequest
     """Update a node's name, description, or configuration."""
     try:
         updates = request.model_dump(exclude_none=True)
-        config = updates.get("config") or {}
-        prompt_of(config)
-        await validate_approval_settings(config)
-        await validate_artifacts(config)
-        await check_connection(config)
-        await validate_model_address(config)
+        if (config := updates.get("config")) is not None and (stored := await node_dal.get_node(node_id)):
+            updates["config"] = config = await settled(stored["node_type"], config, stored.get("config"))
+        await check_agent_config(config or {})
         node = await workflow_manager.update_node(node_id, updates)
         invalidate_compiled_cache(workflow_id)
         return _to_response(node, workflow_id)

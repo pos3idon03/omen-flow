@@ -59,6 +59,8 @@ import ArtifactPicker from '../artifacts/ArtifactPicker';
 import BrandIcon from '../shared/BrandIcon';
 import PromptLibraryFields from '../prompts/PromptLibraryFields';
 import { linkTo, promptTexts } from '../../utils/promptLink';
+import LinkedAgentFields from './LinkedAgentFields';
+import { linkOf } from '../../utils/agentLink';
 import DecisionRouterFields from './DecisionRouterFields';
 import RuleRouterFields from './RuleRouterFields';
 
@@ -153,7 +155,7 @@ export default function WorkflowNodeConfigTabs({
 
   const uidBackfilled = useRef(false);
   useEffect(() => {
-    if (uidBackfilled.current) return;
+    if (uidBackfilled.current || linkOf(config)) return;
     const crew = config.crew_config as CrewConfig | undefined;
     const debate = config.debate_config as DebateConfig | undefined;
     const needsCrewUids = crew?.members?.some((m) => !m._uid);
@@ -232,6 +234,7 @@ export default function WorkflowNodeConfigTabs({
   // An older kind of workflow, in which an Approval cannot have arrows for its answers.
   const hasSupervisor = workflowNodes.some((n) => (n.node_type as string) === 'supervisor');
   const isTrigger = nodeType === 'trigger';
+  const isLinked = nodeType === 'agent' && !!linkOf(config);
   const hasLLM = NODE_TYPES_WITH_LLM.includes(nodeType);
   const hasPrompt = nodeType === 'agent';
   const hasSkills = nodeType === 'agent';
@@ -245,12 +248,15 @@ export default function WorkflowNodeConfigTabs({
       ]
     : [
         { key: 'general' as TabKey, label: 'General' },
-        ...(hasLLM ? [{ key: 'llm' as TabKey, label: 'LLM' }] : []),
-        ...(hasPrompt ? [{ key: 'prompt' as TabKey, label: 'Prompt' }] : []),
-        ...(hasSkills ? [{ key: 'skills' as TabKey, label: 'Skills' }] : []),
-        ...(hasKnowledge ? [{ key: 'knowledge' as TabKey, label: 'Knowledge' }] : []),
-        ...(hasTemplates ? [{ key: 'templates' as TabKey, label: 'Templates / Artifacts' }] : []),
-        { key: 'config' as TabKey, label: 'Config' },
+        // A linked step has all of this from its agent.
+        ...(isLinked ? [] : [
+          ...(hasLLM ? [{ key: 'llm' as TabKey, label: 'LLM' }] : []),
+          ...(hasPrompt ? [{ key: 'prompt' as TabKey, label: 'Prompt' }] : []),
+          ...(hasSkills ? [{ key: 'skills' as TabKey, label: 'Skills' }] : []),
+          ...(hasKnowledge ? [{ key: 'knowledge' as TabKey, label: 'Knowledge' }] : []),
+          ...(hasTemplates ? [{ key: 'templates' as TabKey, label: 'Templates / Artifacts' }] : []),
+          { key: 'config' as TabKey, label: 'Config' },
+        ]),
       ];
 
   const tab = tabs.find(({ key }) => key === chosenTab)?.key ?? 'general';
@@ -283,6 +289,7 @@ export default function WorkflowNodeConfigTabs({
                 onChange={(e) => onDescriptionChange(e.target.value)}
                 rows={2}
               />
+              {nodeType === 'agent' && <LinkedAgentFields config={config} onConfigChange={onConfigChange} />}
             </div>
           )}
 

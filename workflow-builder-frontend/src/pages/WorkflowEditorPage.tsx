@@ -20,6 +20,7 @@ import { compileWorkflow } from '../api/execution';
 import { createNode } from '../api/nodes';
 import { getDefaultConfig } from '../utils/nodeDefaults';
 import type { NodeType, NodeResponse } from '../types/node';
+import { linkedTo } from '../utils/agentLink';
 import type { StandaloneAgent } from '../types/agent';
 import { CONTROL_FLOW_TYPES, NODE_TYPE_LABELS } from '../types/node';
 import { Loader2, Play, Hammer, CheckCircle, Plus, Sparkles, X } from 'lucide-react';
@@ -115,13 +116,13 @@ export default function WorkflowEditorPage() {
     setNodeModalOpen(true);
   }, [createControlFlowNode]);
 
-  const handleAgentSelected = useCallback((agent: StandaloneAgent) => {
+  const handleAgentSelected = useCallback((agent: StandaloneAgent, isLinked: boolean) => {
     setAgentSelectorOpen(false);
     setNodeModalType('agent');
     setNodeModalPreFill({
       name: agent.name,
       description: agent.description,
-      config: { ...agent.config },
+      config: isLinked ? linkedTo({}, agent.id, null) : { ...agent.config },
     });
     setNodeModalOpen(true);
   }, []);

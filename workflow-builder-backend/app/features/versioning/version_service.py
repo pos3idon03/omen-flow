@@ -126,6 +126,16 @@ async def record(
         logger.exception("Failed to version %s %s", entity_type, entity_id)
 
 
+async def current_version_of_agent(row: dict[str, Any]) -> str:
+    """The name of the version that an agent has now, which is kept first when it is not yet."""
+    await record(ENTITY_AGENT, row, None, row)
+    path = _rel_path(ENTITY_AGENT, str(row["id"]))
+    newest = await version_repo.show_current(path)
+    if newest is None or deserialize_snapshot(newest) != deserialize_snapshot(serialize_agent(row)):
+        raise WorkflowBuilderError("This version of the agent could not be kept. Please try again.", status_code=503)
+    return (await version_repo.log(path, 1))[0]["sha"]
+
+
 async def delete_entity_history(
     entity_type: str,
     entity_id: str,

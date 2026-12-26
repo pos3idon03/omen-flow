@@ -1,4 +1,4 @@
-"""What every config of a standalone agent must follow before it is saved, also one that comes back from the history."""
+"""What every config of a standalone agent or a step must follow before it is saved, also one that comes back from the history."""
 
 from typing import Any
 

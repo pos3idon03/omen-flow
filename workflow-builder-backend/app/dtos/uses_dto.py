@@ -1,13 +1,13 @@
-"""Who uses something of a library: a prompt or a skill."""
+"""Who uses something that is shared: a prompt, a skill or an agent."""
 
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-LinkState = Literal["current", "behind", "changed", "behind_and_changed", "differs"]
+LinkState = Literal["current", "behind", "changed", "behind_and_changed", "differs", "follows"]
 _STATE = (
     "How the text compares with the library. behind: the library has a newer one. changed: it was edited there. "
-    "differs: linked before it was kept which of the two it is. Null for what is not copied, such as a skill"
+    "differs: linked before it was kept which of the two it is. follows: always has the newest. Null for what is not copied, such as a skill"
 )
 
 
