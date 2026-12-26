@@ -11,12 +11,13 @@ import pytest
 from app.dal import edge_dal, node_dal
 from app.features.code_steps import StepResult, code_hash
 from app.features.workflow_planner import planner
-from tests.features.workflow_planner.demo_plans import CODE, agent, approval, asks_model, code, rules
+from tests.features.workflow_planner.demo_plans import CODE, agent, approval, asks_model, code, rules, shares
 from tests.features.workflow_planner.panel_kit import GMAIL, URL
 from tests.features.workflow_planner.test_changes_of_a_saved_workflow import (  # noqa: F401
     ARROWS, ENDS, POSTS, SLACK, WF, add, arrows, drop, lead, node, posts, save, says, set_, writes,
 )
 
+AGENT, OTHER = str(uuid4()), str(uuid4())
 TABLES = ("workflows", "nodes", "edges")
 
 
@@ -246,17 +247,24 @@ async def test_the_page_does_not_get_what_only_the_copy_needs(posts):  # noqa: F
     assert kept["metadata"]["to_copy"][0]["do"] == "set"
 
 
-async def test_a_linked_step_keeps_its_link_unless_it_was_changed(posts, copies):  # noqa: F811
+async def test_a_linked_step_keeps_its_link_until_it_shall_have_none(posts, copies):  # noqa: F811
     def link() -> None:
         config = next(row for row in posts.db.rows("nodes") if row["name"] == "Writer")["config"]
-        posts.db.seed("standalone_agents", {"id": "a-1", "name": "Writer", "config": {k: v for k, v in config.items() if k != "position"}})
-        posts.db.table("nodes").update({"config": {"agent_link": {"agent_id": "a-1", "version": None}, "position": config["position"]}}) \
+        posts.db.seed("standalone_agents", {"id": AGENT, "name": "Writer", "config": {k: v for k, v in config.items() if k != "position"}})
+        posts.db.table("nodes").update({"config": {"agent_link": {"agent_id": AGENT, "version": None}, "position": config["position"]}}) \
             .eq("name", "Writer").eq("workflow_id", WF).execute()
 
     link()
     made = await copies(set_("Publisher", "task", "Post it."))
-    assert rows_of(posts.db, made["workflow_id"])[0]["Writer"]["config"]["agent_link"] == {"agent_id": "a-1", "version": None}
-    made = await copies(set_("Writer", "task", "Write less."))
+    assert rows_of(posts.db, made["workflow_id"])[0]["Writer"]["config"]["agent_link"] == {"agent_id": AGENT, "version": None}
+    made = await copies(set_("Writer", "task", "Write less."), set_("Writer", "shared_agent", None))
     config = rows_of(posts.db, made["workflow_id"])[0]["Writer"]["config"]
     assert "agent_link" not in config and config["prompt"]["task"] == "Write less."
-    assert any("linked no more" in note for note in made["notes"])
+    posts.db.seed("standalone_agents", {"id": OTHER, "name": "Poet", "config": {"prompt": {"role": "Poet", "task": "Rhyme."}, "skills": []}})
+    made = await copies(set_("Writer", "instructions", "Be short."), set_("Publisher", "shared_agent", "poet"), add(shares("Again", "End", "Poet")),
+                        lead("Say No", "Again"))
+    rows = rows_of(posts.db, made["workflow_id"])[0]
+    link = {"agent_id": AGENT, "version": None}
+    assert rows["Writer"]["config"] == {"agent_link": link, "step_instructions": "Be short.", "position": {"x": 1, "y": 2}}
+    assert rows["Publisher"]["config"]["agent_link"] == rows["Again"]["config"]["agent_link"] == {"agent_id": OTHER, "version": None}
+    assert not {"prompt", "llm_config"} & (rows["Publisher"]["config"].keys() | rows["Again"]["config"].keys())

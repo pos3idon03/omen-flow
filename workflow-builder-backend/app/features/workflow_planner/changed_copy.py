@@ -21,7 +21,6 @@ from app.features.workflow_planner.changes import Made, apply_changes, check_cha
 from app.features.workflow_planner.media import makers_here
 from app.features.workflow_planner.plan import PlanRefusedError
 from app.features.workflow_planner.saved_workflow import Graph
-from app.models.agent_link import link_of, of_the_agent, unlinked
 from app.utils.errors import ChangesDoNotFitError, NoSuchChangesError, NoSuchWorkflowError, WorkflowChangedError, WorkflowNotFoundError
 from app.utils.logger import get_logger
 
@@ -29,7 +28,6 @@ logger = get_logger(__name__)
 
 NO_ACCESS = "The copy is given to no job position yet. Choose under Job Positions who may use it."
 NO_SCHEDULE = "The schedule was not copied. Set one on the Workflows page if the copy should start by itself."
-UNLINKED = "The step '{}' was linked to an agent. It has changes of its own now, so in the copy it is linked no more."
 _BESIDE, _BELOW = 330, 200  # from one step to the next on the canvas, where a step is 250 wide and 120 high
 
 
@@ -60,7 +58,6 @@ async def make_copy(conversation_id: str, message_id: str, name: str | None) -> 
         "state": _in_the_copy(manifest["state_config"] or {}, ids), "memory": _in_the_copy(manifest["memory_config"] or {}, ids),
         "pii_guard_config": manifest["pii_guard_config"], "created_at": datetime.now(UTC).isoformat(),
     }
-    notes += _unlink_changed(rows[0], manifest, ids)
     await _write_all(workflow, *rows)
     notes += [f"The trigger '{trigger}' was not copied, so only the original hears it. Add one to the copy if it should too." for trigger in left_out]
     if await schedule_dal.get_schedule(manifest["id"]):
@@ -117,16 +114,6 @@ def _rows(
         for source, target, condition in made.graph.arrows if source in ids and target in ids
     ]
     return nodes, edges
-
-
-def _unlink_changed(nodes: list[dict[str, Any]], manifest: dict[str, Any], ids: dict[str, str]) -> list[str]:
-    """A linked step whose config was changed gets a copy of its agent: the link would undo the change."""
-    were, notes = {ids.get(str(row["id"])): row for row in manifest["nodes"]}, []
-    for node in nodes:
-        if link_of(node["config"]) and of_the_agent(node["config"]) != of_the_agent(_in_the_copy(were[node["id"]]["config"], ids)):
-            node["config"] = unlinked(node["config"])
-            notes.append(UNLINKED.format(node["name"]))
-    return notes
 
 
 def _in_the_copy(value: Any, ids: dict[str, str]) -> Any:

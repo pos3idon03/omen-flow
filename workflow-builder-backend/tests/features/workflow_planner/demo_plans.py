@@ -9,6 +9,10 @@ def agent(name: str, then: str, **more: Any) -> dict[str, Any]:
     return {"name": name, "why": f"{name}.", "kind": "agent", "role": "You help.", "task": "Do it.", "next": then, **more}
 
 
+def shares(name: str, then: str, whose: str, **more: Any) -> dict[str, Any]:
+    return {"name": name, "why": f"{name}.", "kind": "shared_agent", "agent": whose, "next": then, **more}
+
+
 def code(name: str, then: str, **more: Any) -> dict[str, Any]:
     return {
         "name": name, "why": f"{name}.", "kind": "code", "does": "Calculates it.", "code": CODE,

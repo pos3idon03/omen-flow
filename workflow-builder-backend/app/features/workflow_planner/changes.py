@@ -16,15 +16,17 @@ from app.features.workflow.arrows import ONE_ARROW_TYPES, has_supervisor
 from app.features.workflow_planner.builder import SHOW_WHAT_WAS_MADE, key_of_tool, last_after_media, outside_tools, skills_of, step_node
 from app.features.workflow_planner.checks import artifact_problems, model_problems, tool_problems
 from app.features.workflow_planner.editor_fields import (
-    FIELDS, HIDDEN_BY_MODE, IN_THE_CHAT, STEP_FIELDS, EditorField, Known, app_channels, artifacts_in, checked, field_of, makes_in,
+    FIELDS, HIDDEN_BY_MODE, IN_THE_CHAT, OF_A_LINKED, STEP_FIELDS, EditorField, Known, app_channels, artifacts_in, checked, field_of, makes_in,
     read, saved_at, sample_text, tool_key, tool_name, tools_in,
 )
 from app.features.workflow_planner.media import maker_of, read_options
 from app.features.workflow_planner.plan import (
-    END, Agent, Approval, LongText, Name, Part, Plan, PlanRefusedError, Sentence, Step, ToolName, key_of, name_problem,
+    END, Agent, Approval, LongText, Name, Part, Plan, PlanRefusedError, Sentence, Shared, SharedAgent, Step, ToolName, key_of, name_problem,
     place_of, way_problems, why_of,
 )
 from app.features.workflow_planner.saved_workflow import Arrow, Graph, as_plan
+from app.features.workflow_planner.shared_agents import agent_problem, find_agent, shared
+from app.models.agent_link import INSTRUCTIONS, LINK, link_of, of_the_agent, unlinked, with_agent
 
 MAX_CHANGES = 60
 _MAX_PROBLEMS = 20
@@ -155,7 +157,7 @@ class _Work:
                 self.problems.append(f"The name of the workflow has more than {_MAX_NAME} characters. Choose a shorter one.")
             setattr(self.graph, change.field, change.value)
             self.made.whys["workflow", change.field] = change.why
-        fields = sorted(of(SetField), key=lambda change: change.field != "tools")
+        fields = sorted(of(SetField), key=lambda change: {"shared_agent": 0, "tools": 1}.get(change.field, 2))
         renames = [change for change in fields if change.field == "name" and self._id(change.step)]
         for change in renames:  # first: a new step may lead to a new name
             self._set(change)
@@ -226,10 +228,17 @@ class _Work:
                 alone = Plan.model_construct(steps=[step])
                 problems += [*tool_problems(alone, self.tools), *artifact_problems(alone, self.known.artifacts)]
                 problems += model_problems(step.name, step.makes, self.known.makers) if step.makes else []
+            elif isinstance(step, SharedAgent):
+                if problem := agent_problem(step.name, step.agent, self.known):
+                    problems.append(problem)
+                else:
+                    step = shared(step, self.known)
             if problems:
                 self.problems += problems
                 continue
             self.graph.nodes[node_id] = step_node(step, ids, self.tools, self.known.makers, self.known.artifacts, shows_media=False)
+            if isinstance(step, Shared):
+                self.graph.nodes[node_id]["config"] = with_agent(step.own, step.of_agent)
             self.made.added[node_id] = step
             self._note(node_id, step.why)
             for name, condition in dict.fromkeys(step.ways()):
@@ -324,10 +333,13 @@ class _Work:
         now, before = as_plan(self.graph, self.known), as_plan(self.saved, self.known)
         ended = {self.saved.id_of(step.name) for step in last_after_media(before)} if before else set()
         for step in last_after_media(now) if now else []:
-            if (node_id := self.graph.id_of(step.name)) in ended or SHOW_WHAT_WAS_MADE in (step.constraints or ""):
+            node_id = self.graph.id_of(step.name)
+            config = self.graph.nodes[node_id]["config"]
+            own = field_of("agent", "instructions" if link_of(config) else "constraints")
+            told = (config.get(INSTRUCTIONS) if link_of(config) else step.constraints) or ""
+            if node_id in ended or SHOW_WHAT_WAS_MADE in told:
                 continue
-            own = field_of("agent", "constraints")
-            self._write(node_id, own, " ".join(filter(None, (step.constraints, SHOW_WHAT_WAS_MADE))))
+            self._write(node_id, own, " ".join(filter(None, (told, SHOW_WHAT_WAS_MADE))))
             self.made.whys.setdefault((node_id, own.key), "The person sees only the last answer, so it has to show what was made.")
 
     # fields
@@ -343,6 +355,8 @@ class _Work:
                 f"'{name}' ({kind}) has no field '{change.field[:60]}' that can be changed here. It has: {has}. "
                 "Say in words where a person changes anything else."
             )
+        elif kind == "agent" and (problem := self._problem_with_link(node_id, own.key)):
+            self.problems.append(problem)
         elif (node_id, own.key) in self.cut:
             self.problems.append(f"'{name}': {own.key} is too long to be shown whole, so it cannot be changed here. Say in words what to change in it.")
         else:
@@ -367,6 +381,19 @@ class _Work:
                 return
             self._note((node_id, own.key), change.why)
             self.made.whys.setdefault(node_id, change.why)
+
+    def _problem_with_link(self, node_id: str, key: str) -> str:
+        """A step with a shared agent has the fields of the agent, which no change of a workflow can change."""
+        node, name = self.graph.nodes[node_id], self.graph.names[node_id]
+        if not link_of(node["config"]):
+            return f"'{name}' has no shared agent, so it has no instructions. Set task or constraints." if key == "instructions" else ""
+        if key in OF_A_LINKED:
+            return ""
+        agent = read(node, field_of("agent", "shared_agent"), self.known)
+        return (
+            f"'{name}' shares the agent '{agent}', which gives its {key}. Set instructions for what only this step needs. Or say that a person "
+            "changes the agent, for all steps that share it. Set shared_agent to null first only when this step should go its own way."
+        )
 
     def _one_value_each(self, fields: list[SetField], of_workflow: list[ChangeWorkflow]) -> None:
         """The second one would work on what the first has left: a tool that goes and comes back has lost its settings."""
@@ -398,6 +425,11 @@ class _Work:
                 if problem := self._problem_with_name(value, node_id):
                     return [problem]
                 self.graph.names[node_id] = value
+            case "shared_agent":
+                return self._write_link(node, name, value)
+            case "instructions":
+                node["config"] = with_agent({**config, INSTRUCTIONS: value}, of_the_agent(config))
+                return []
             case "tools":
                 return self._write_tools(node_id, value)
             case "templates":
@@ -443,6 +475,20 @@ class _Work:
         place[last] = value
         if own.key == "code":
             config["approved_code_hash"] = None  # as the editor does
+        return []
+
+    def _write_link(self, node: dict[str, Any], name: str, agent: str | None) -> list[str]:
+        config, link = node["config"], link_of(node["config"])
+        if agent is None:
+            if link and link.get("missing"):
+                return [f"'{name}': its agent was deleted, so the step has no fields of its own. Name another agent, or replace the step."]
+            node["config"] = unlinked(config)
+            return []
+        if problem := agent_problem(name, agent, self.known):
+            return [problem]
+        [row] = find_agent(agent, self.known)
+        if not link or str(link["agent_id"]) != str(row["id"]):  # else it stays on its version
+            node["config"] = with_agent({**config, LINK: {"agent_id": str(row["id"]), "version": None}}, row.get("config") or {})
         return []
 
     def _write_tools(self, node_id: str, names: list[str]) -> list[str]:

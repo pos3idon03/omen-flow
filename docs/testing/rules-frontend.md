@@ -180,6 +180,7 @@ Run the tests of an app with `npm test` in its folder.
 | A proposed workflow is a diagram that cannot be changed and never touches the workflow of the editor. The list beside it says the same in words, also why each step is there and what comes next; a step that is chosen in one is marked in the other | - | `WorkflowPlannerPage` |
 | Two arrows of a proposal never lie over each other, no label stands on a step, and an arrow back goes round all steps | - | `proposal` |
 | All that is approved can be read on the page: the instructions of an agent, its tools and its need for documents, the code and its sample, each rule in full, the question and the choices of a decision, the time to answer an approval. A step that asks before each action of a tool says so | - | `WorkflowPlannerPage` |
+| A proposed step that shares an agent names it, with a link that opens it beside the page, and shows the instructions of the step | - | `WorkflowPlannerPage` |
 | A proposal is approved before it can be downloaded or created, and only when each claim about its tools is confirmed. A new proposal, a claim that is taken back and a reload ask again. An older proposal can be looked at, is called so, and cannot be approved | - | `WorkflowPlannerPage` |
 | The proposal stays while the planner works on a change. When no workflow came of it, each reason is told once, with how to go on | - | `WorkflowPlannerPage` |
 | What is downloaded or created has the places of the diagram, so that the editor does not lay it out again | - | `WorkflowPlannerPage` |

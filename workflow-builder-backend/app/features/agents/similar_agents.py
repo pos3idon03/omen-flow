@@ -45,10 +45,10 @@ async def find(wish: str) -> list[dict[str, Any]]:
     """At most ``MOST`` agents, each with ``id``, ``name``, ``description`` and ``reason``, which can be None."""
     # The general assistant answers anything, so it would be named for every wish.
     rows = [row for row in await agent_dal.list_agents() if str(row["id"]) != GENERAL_AGENT_ID]
-    wanted = _words(wish)
+    wanted = words(wish)
     if not rows or not wanted:
         return []
-    ranked = sorted(((len(wanted & _words(_about(row))), row) for row in rows), key=lambda pair: -pair[0])
+    ranked = sorted(((len(wanted & words(about(row))), row) for row in rows), key=lambda pair: -pair[0])
     try:
         async with asyncio.timeout(_WAIT_SECONDS):
             found = await _ask(wish, [row for _, row in ranked[:_READ]])
@@ -63,7 +63,7 @@ async def find(wish: str) -> list[dict[str, Any]]:
 
 @counted_as("builder")
 async def _ask(wish: str, rows: list[dict[str, Any]]) -> list[tuple[dict[str, Any], str | None]]:
-    listed = "\n".join(f"{number}. {_about(row)}" for number, row in enumerate(rows, 1))
+    listed = "\n".join(f"{number}. {about(row)}" for number, row in enumerate(rows, 1))
     llm = await build_llm_from_config_row(None)
     response = await llm.ainvoke([
         SystemMessage(content=_SYSTEM), HumanMessage(content=f"The wish:\n{wish}\n\nThe agents:\n{listed}"),
@@ -78,13 +78,13 @@ async def _ask(wish: str, rows: list[dict[str, Any]]) -> list[tuple[dict[str, An
     return [(rows[number - 1], reason) for number, reason in found.items()][:MOST]
 
 
-def _about(row: dict[str, Any]) -> str:
+def about(row: dict[str, Any]) -> str:
     """What an agent says about itself, in one line."""
     prompt = (row.get("config") or {}).get("prompt")
     texts = [row.get("name"), row.get("description"), *((prompt.get("role"), prompt.get("task")) if isinstance(prompt, dict) else ())]
     return " | ".join(" ".join(text.split())[:_TEXT] for text in texts if isinstance(text, str) and text.strip())
 
 
-def _words(text: str) -> set[str]:
+def words(text: str) -> set[str]:
     """Their beginnings, so that "invoice" and "invoices" are the same."""
     return {word[:6] for word in _WORD.findall(text.casefold())}

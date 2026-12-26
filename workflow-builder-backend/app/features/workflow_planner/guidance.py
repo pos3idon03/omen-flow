@@ -19,11 +19,12 @@ from app.features.workflow_planner.checks import (
     code_problems, connect_first, loop_problem, loops, notes_for_user, paid_without_approval, reached, step_problems, without_approval,
 )
 from app.features.workflow_planner.editor_fields import (
-    FIELDS, HIDDEN_BY_MODE, IN_THE_CHAT, TARGETS, EditorField, Known, app_channels, apps_of_step, as_shown, field_of, guards_in, interrupts_of, kind_of,
-    model_name, read, rule_as_shown, saved_at, switched_on, tool_key, tool_name, tools_in,
+    FIELDS, HIDDEN_BY_MODE, IN_THE_CHAT, OF_A_LINKED, TARGETS, EditorField, Known, app_channels, apps_of_step, as_shown, field_of, guards_in,
+    interrupts_of, kind_of, model_name, read, rule_as_shown, saved_at, switched_on, tool_key, tool_name, tools_in,
 )
 from app.features.workflow_planner.plan import Agent, Code, Plan, key_of
 from app.features.workflow_planner.saved_workflow import Graph, as_plan, step_of
+from app.models.agent_link import link_of
 from app.models.nodes import USER_CREATABLE_TYPES
 from app.utils.errors import WorkflowBuilderError
 
@@ -316,13 +317,13 @@ def _quoted(names: list[str]) -> str:
 def items_of(saved: Graph, made: Made, known: Known, tools: list[CatalogueEntry]) -> list[dict[str, Any]]:
     """All that differs, in an order in which a person can do it, and may stop after each item. What is so already is not in it.
 
-    New steps, of which no arrow is there yet. Then the arrows that go, what the tools may do, and only then the new arrows: so each
-    state between has only ways of the old or of the new workflow, and nothing acts or is paid before its approval. Then the fields,
+    New steps, of which no arrow is there yet, and steps that get fields of their own again. Then the arrows that go, what the tools may
+    do, and only then the new arrows: so each state between has only ways of the old or of the new workflow, and nothing acts or is paid before its approval. Then the fields,
     where the new Decisions lead, the names, and what is removed. Up to its new name each step has its old one in every item.
     """
     seen = {**made.graph.names, **saved.names}
     then, now, whys = replace(saved, names=seen), replace(made.graph, names=seen), made.whys
-    of_tools, fields, targets, names = [], [], [], []
+    own_again, of_tools, fields, targets, names = [], [], [], [], []
     for node_id in now.nodes:
         is_new = node_id in made.added
         for own, label, before, after in _differences(then, now, node_id, known, tools):
@@ -330,6 +331,8 @@ def items_of(saved: Graph, made: Made, known: Known, tools: list[CatalogueEntry]
                 continue  # in ``_to_fill_in``
             why = whys.get((node_id, own.key)) or (whys.get((node_id, "tools")) if own.tab == "skills" else "") or whys.get(node_id, "")
             place = names if own.key == "name" else targets if is_new else of_tools if own.tab == "skills" else fields
+            if own.key == "shared_agent" and after is None:
+                place = own_again  # before, the editor does not show the other fields
             place.append(_item(
                 "change", None if is_new else node_id, seen[node_id], now.nodes[node_id], why,
                 tab=own.tab, key=own.key, field=label, before=before, after=after,
@@ -345,7 +348,7 @@ def items_of(saved: Graph, made: Made, known: Known, tools: list[CatalogueEntry]
             _item("add_step", None, seen[node_id], now.nodes[node_id], whys[node_id], details=_to_fill_in(now, node_id, known, tools))
             for node_id in made.added
         ),
-        *gone, *of_tools, *new, *fields, *targets, *names,
+        *own_again, *gone, *of_tools, *new, *fields, *targets, *names,
         *(
             _item("remove_step", node_id, name, saved.nodes[node_id], whys.get(node_id, ""))
             for node_id, name in saved.names.items() if node_id not in now.nodes
@@ -426,7 +429,9 @@ def _is_so_already(graph: Graph, node_id: str, label: str, value: str | None, kn
 
 
 def _hidden(node: dict[str, Any]) -> frozenset[str]:
-    return HIDDEN_BY_MODE.get(saved_at(node, ("config", "execution_mode")), frozenset())
+    if link_of(node["config"]):
+        return frozenset(own.key for own in FIELDS["agent"]) - OF_A_LINKED
+    return HIDDEN_BY_MODE.get(saved_at(node, ("config", "execution_mode")), frozenset()) | {"instructions"}
 
 
 def _tool_of(label: str) -> str:

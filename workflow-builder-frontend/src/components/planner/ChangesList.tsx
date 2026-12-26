@@ -26,6 +26,7 @@ const EMPTIED: Record<string, string> = {
   templates: 'Choose none.',
   logo_placement: 'Choose bottom right and small.',
   makes: 'Choose the system default model.',
+  shared_agent: 'Choose "None: this step has settings of its own".',
 };
 const emptiedOf = (key: string | null) => EMPTIED[key ?? ''] ?? 'Empty this field.';
 const HOW_IT_DECIDES: Record<string, string> = { rule_decision: 'By rule', model_decision: 'By decision model' };
