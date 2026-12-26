@@ -36,6 +36,7 @@ beforeEach(() => {
     fetchPrompts: vi.fn(), updatePrompt,
   });
   vi.mocked(api.createAgent).mockResolvedValue({ id: 'a' } as never);
+  vi.mocked(api.findSimilarAgents).mockResolvedValue([]);
   vi.mocked(api.listPlannerConversations).mockResolvedValue({
     conversations: [{ id: 'old', title: 'Older chat', updated_at: '2026-01-01' }],
   } as never);
