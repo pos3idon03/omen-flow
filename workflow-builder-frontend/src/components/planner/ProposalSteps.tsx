@@ -1,9 +1,11 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import {
   NODE_TYPE_COLORS, NODE_TYPE_LABELS, type AgentConfig, type HumanConfig, type RouterConfig, type TransformerConfig,
 } from '../../types/node';
 import type { Step, StepModel } from '../../types/workflowPlanner';
 import { fromMinutes } from '../../utils/approvalExpiry';
+import { instructionsOf, linkOf } from '../../utils/agentLink';
 import { conditionText, rulesOf } from '../../utils/flowHelpers';
 import { waysOf, type Drawn } from '../../utils/proposal';
 import { VisibleText } from '../shared/ActionArguments';
@@ -90,6 +92,18 @@ function detailsOf(step: Step, drawn: Drawn): [title: string, entries: ReactNode
       </>
     )];
   }
+  const link = linkOf(step.config);
+  if (link) {
+    return ['Show the shared agent', (
+      <>
+        <Entry label="Shared agent">
+          <Link to={`/agents/${link.agent_id}`} target="_blank" className="text-accent-ink hover:underline">{step.sharedAgent}</Link>
+        </Entry>
+        <Entry label="Instructions only for this step">{instructionsOf(step.config) || 'None'}</Entry>
+        <Entry label="Everything else">Its role, task, model and tools are those of the agent.</Entry>
+      </>
+    )];
+  }
   const agent = step.config as BundledAgent;
   const { role, task, constraints, structure } = agent.prompt ?? {};
   return ['Show the instructions and tools', (
@@ -135,6 +149,9 @@ export default function ProposalSteps({ steps, models, drawn, selected, onSelect
             </button>
             <p className="mt-1 break-words text-sm text-ink-muted">{step.why}</p>
             {models.filter((model) => model.step === step.name).map((model) => <StepModelLine key={model.model} model={model} />)}
+            {step.sharedAgent && (
+              <p className="mt-1 break-words text-sm text-ink">Uses the shared agent <VisibleText text={step.sharedAgent} /></p>
+            )}
             {step.templates.length > 0 && (
               <p className="mt-1 break-words text-sm text-ink">Templates / Artifacts: <VisibleText text={step.templates.join(', ')} /></p>
             )}

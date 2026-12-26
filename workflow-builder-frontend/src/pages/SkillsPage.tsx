@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Edit2, Trash2, Loader2, Download, Eye } from 'lucide-react';
+import { Plus, Edit2, Trash2, Loader2, Download, Eye, History, Network } from 'lucide-react';
 import { useCanBuild } from '../hooks/useRole';
 import { useSkillStore } from '../stores/skillStore';
 import { useUIStore } from '../stores/uiStore';
@@ -9,6 +9,9 @@ import SearchInput from '../components/shared/SearchInput';
 import SortableHeader from '../components/shared/SortableHeader';
 import AddSkillModal from '../components/skills/AddSkillModal';
 import SkillEditorModal from '../components/skills/SkillEditorModal';
+import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
+import UsedByModal from '../components/shared/UsedByModal';
+import { namesOf, NOT_CHECKED, usedBy } from '../utils/usedBy';
 import { useTableSort } from '../hooks/useTableSort';
 import * as skillApi from '../api/skills';
 import type { SkillResponse, SkillSummary } from '../types/skill';
@@ -43,6 +46,8 @@ export default function SkillsPage() {
 
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
+  const [usesOpen, setUsesOpen] = useState<SkillSummary | null>(null);
+  const [historyOf, setHistoryOf] = useState<SkillSummary | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -68,7 +73,8 @@ export default function SkillsPage() {
   };
 
   const handleDelete = async (skill: SkillSummary) => {
-    if (!await askFirst({ title: `Delete the skill "${skill.name}"?`, text: 'Agents that use it will go on without it.', action: 'Delete', danger: true })) return;
+    const text = await skillApi.usesOfSkill(skill.id).then((uses) => usedBy(namesOf(uses), 'They go on without it.'), () => NOT_CHECKED);
+    if (!await askFirst({ title: `Delete the skill "${skill.name}"?`, text, action: 'Delete', danger: true })) return;
     try {
       await deleteSkill(skill.id);
       addToast('Skill deleted', 'success');
@@ -150,6 +156,8 @@ export default function SkillsPage() {
                         ) : (
                           <Button size="sm" variant="ghost" onClick={() => setOpenId(s.id)} title="View skill"><Eye size={12} /></Button>
                         )}
+                        <Button size="sm" variant="ghost" onClick={() => setUsesOpen(s)} title="Used by"><Network size={12} /></Button>
+                        <Button size="sm" variant="ghost" onClick={() => setHistoryOf(s)} title="Version history"><History size={12} /></Button>
                         <Button size="sm" variant="ghost" onClick={() => handleExport(s)} title="Export skill"><Download size={12} /></Button>
                         {canBuild && (
                           <Button size="sm" variant="ghost" onClick={() => handleDelete(s)} title="Delete skill"><Trash2 size={12} /></Button>
@@ -170,6 +178,26 @@ export default function SkillsPage() {
           </div>
         )}
       </div>
+
+      {usesOpen && (
+        <UsedByModal
+          name={usesOpen.name}
+          load={() => skillApi.usesOfSkill(usesOpen.id)}
+          note="All of them read the skill as it is now: a change reaches them at once."
+          onClose={() => setUsesOpen(null)}
+        />
+      )}
+
+      {historyOf && (
+        <VersionHistoryPanel
+          open
+          onClose={() => setHistoryOf(null)}
+          entityType="skill"
+          entityId={historyOf.id}
+          entityName={historyOf.name}
+          onReverted={fetchSkills}
+        />
+      )}
 
       <AddSkillModal open={adding} onClose={() => setAdding(false)} onAdded={saved('Skill added')} />
       <SkillEditorModal

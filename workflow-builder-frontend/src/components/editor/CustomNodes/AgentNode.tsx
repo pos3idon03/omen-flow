@@ -1,11 +1,14 @@
 import { Bot } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
+import type { AgentLink } from '../../../types/node';
 import BaseNode from './BaseNode';
 
 export default function AgentNode({ data, selected }: NodeProps) {
   const d = data as Record<string, unknown>;
   const config = d.config as Record<string, unknown> | undefined;
   const badges: string[] = [];
+  const link = config?.agent_link as AgentLink | undefined;
+  if (link) badges.push(link.missing ? 'agent deleted' : link.version ? 'shared agent, fixed version' : 'shared agent');
   const execMode = config?.execution_mode as string | undefined;
   const modeLabels: Record<string, string> = {
     plan_execute: 'plan & execute',

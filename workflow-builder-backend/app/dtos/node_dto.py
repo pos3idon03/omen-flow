@@ -35,6 +35,9 @@ class CreateNodeRequest(BaseModel):
         default_factory=dict,
         description=(
             "Type-specific configuration (llm_config, prompt, skills, etc.). "
+            "agent: with agent_link ({agent_id, version}) the step has the config of that agent, and nothing else that is "
+            "sent counts but step_instructions. version is null for always the newest, 'current' for the one of now, or the "
+            "sha of a version. "
             "transformer: transform_type is 'code'. "
             "router: router_type is 'rule' (conditions: an ordered list of {field, operator, value, target}, where operator is "
             "contains, equals, greater_than or less_than and target is a node id, and otherwise_route) or 'decision' "

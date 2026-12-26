@@ -21,9 +21,10 @@ from app.features.workflow.workflow_compiler import check_workflow
 from app.features.workflow_planner.builder import apps_in, build_bundle, find_tool, last_speakers, outside_tools, unknown_tools
 from app.features.workflow_planner.media import Maker, all_options, find_maker, maker_of, price_of, read_options
 from app.features.workflow_planner.plan import (
-    END, Agent, Approval, Code, Makes, ModelDecision, Plan, RuleDecision, Step, Ways, after, key_of, name_problem, way_problems, ways_of,
+    END, Agent, Approval, Code, Makes, ModelDecision, Plan, RuleDecision, Shared, Step, Ways, after, key_of, name_problem, way_problems, ways_of,
 )
 from app.graph.nodes.router_node import value_at
+from app.models.agent_link import link_of, with_agent
 from app.models.template import is_document
 from app.utils.errors import SandboxNotRunningError, WorkflowBuilderError
 
@@ -100,6 +101,11 @@ def notes_for_user(
                 notes.append(f"Open '{step.name}', press Test on sample, read the code, then Approve and save. The workflow does not start before that.")
             case Approval():
                 notes.append(f"Choose a role in '{step.name}'. Without one, any Builder may answer.")
+            case Shared():
+                notes.append(
+                    f"'{step.name}' shares the agent '{step.agent}'. Whoever changes the agent changes this step too. "
+                    "To avoid that, open the step and choose a version."
+                )
             case Agent():
                 if step.needs_knowledge:
                     notes.append(f"Choose a knowledge store in the Knowledge tab of '{step.name}'. Without one it has no documents to answer from.")
@@ -170,6 +176,11 @@ def claims(plan: Plan, tools: list[CatalogueEntry]) -> list[dict[str, Any]]:
         {"step": step.name, "tools": outside}
         for step in _of(plan, Agent) if step.only_reads and (outside := unknown_tools(step, tools))
     ] + [
+        {"step": step.name, "tools": outside, "text": (
+            f"'{step.name}' shares the agent '{step.agent}', which may act with {' and '.join(outside)} without an approval."
+        )}
+        for step in _of(plan, Shared) if (outside := outside_tools(Agent.model_construct(tools=step.free), tools))
+    ] + [
         {"step": step.name, "tools": [], "text": paid_without_approval(step)}
         for step in _of(plan, Agent) if step.makes and key_of(step.name) in free
     ]
@@ -194,7 +205,7 @@ def _names(plan: Plan) -> list[str]:
 
 def tool_problems(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
     problems = []
-    for step in _of(plan, Agent):
+    for step in _written(plan):
         for said in step.tools:
             found = find_tool(said, tools)
             if len(found) > 1:
@@ -209,12 +220,12 @@ def tool_problems(plan: Plan, tools: list[CatalogueEntry]) -> list[str]:
 def artifact_problems(plan: Plan, artifacts: Sequence[Artifact]) -> list[str]:
     """Names that are none here, and a place for a logo that is not there."""
     problems = [
-        f"'{step.name}': {problem}" for step in _of(plan, Agent) for said in step.templates if (problem := artifact_problem(said, artifacts))
+        f"'{step.name}': {problem}" for step in _written(plan) for said in step.templates if (problem := artifact_problem(said, artifacts))
     ]
     return problems or [
         f"'{step.name}' has a place for a logo, but {'no logo in templates' if makes_image else 'makes no image'}. "
         "The app puts a logo of the templates only on images. Leave logo out, or put the name of the logo into templates."
-        for step in _of(plan, Agent) if step.logo and not (
+        for step in _written(plan) if step.logo and not (
             (makes_image := bool(step.makes and step.makes.kind == "image")) and _kinds(step, artifacts)[LOGO]
         )
     ]
@@ -228,7 +239,7 @@ def _kinds(step: Agent, artifacts: Sequence[Artifact]) -> Counter[str]:
 def _use_of_artifacts(plan: Plan, makers: Sequence[Maker], artifacts: Sequence[Artifact]) -> list[str]:
     """What a step cannot do with the artifacts that it has."""
     problems = []
-    for step in _of(plan, Agent):
+    for step in _written(plan):
         has = _kinds(step, artifacts)
         if has[LOGO] > 1:
             problems.append(f"'{step.name}' has {has[LOGO]} logos, and a step can have only one.")
@@ -250,7 +261,7 @@ def _media(plan: Plan, makers: Sequence[Maker]) -> list[str]:
         if not (makes := step.makes):
             continue
         problems += model_problems(step.name, makes, makers)
-        for has, what in ((step.tools, "use tools"), (step.output == "json", "answer with json"), (step.needs_knowledge, "read documents")):
+        for has, what in () if isinstance(step, Shared) else ((step.tools, "use tools"), (step.output == "json", "answer with json"), (step.needs_knowledge, "read documents")):
             if has:
                 problems.append(f"'{step.name}' makes {_a(makes.kind)}, so it cannot {what}. Let an agent of its own do that, and write the brief.")
         if isinstance(then := by_key.get(key_of(step.next)), (Code, RuleDecision, ModelDecision)):
@@ -467,6 +478,10 @@ async def _as_workflow(
     bundle = build_bundle(plan, tools, makers, artifacts)
     try:
         await check_bundle(bundle)
+        of_agents = {key_of(step.name): step.of_agent for step in _of(plan, Shared)}
+        for node in bundle["workflows"][0]["nodes"]:
+            if link_of(node["config"]):
+                node["config"] = with_agent(node["config"], of_agents[key_of(node["name"])])
         await check_workflow(bundle["workflows"][0])
     except (WorkflowBuilderError, ValueError) as exc:  # LangGraph refuses a graph with a ValueError
         return [str(exc)]
@@ -475,6 +490,11 @@ async def _as_workflow(
 
 def _of[Kind: BaseModel](plan: Plan, kind: type[Kind]) -> list[Kind]:
     return [step for step in plan.steps if isinstance(step, kind)]
+
+
+def _written(plan: Plan) -> list[Agent]:
+    """The agents that the plan itself describes. What a shared one has, nobody can change in the plan."""
+    return [step for step in _of(plan, Agent) if not isinstance(step, Shared)]
 
 
 def _names_of(steps: Iterable[Step]) -> str:

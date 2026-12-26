@@ -72,7 +72,7 @@ export default function NodeModal({
     }
   }, [open, mode, existingNode, initialType, preFill]);
 
-  const handleSave = async () => {
+  const handleSave = async (latest = config) => {
     if (!name.trim()) return;
     setSaving(true);
     setSaveError('');
@@ -81,7 +81,7 @@ export default function NodeModal({
         node_type: nodeType,
         name: name.trim(),
         description: description.trim(),
-        config,
+        config: latest,
       });
       onClose();
     } catch (err) {

@@ -110,7 +110,7 @@ describe('AgentSelectorModal', () => {
     await user.click(screen.getByRole('button', { name: 'Add Node' }));
 
     expect(mockOnSelectExisting).toHaveBeenCalledTimes(1);
-    expect(mockOnSelectExisting).toHaveBeenCalledWith(MOCK_AGENTS[0]);
+    expect(mockOnSelectExisting).toHaveBeenCalledWith(MOCK_AGENTS[0], true);
   });
 
   it('calls onCreateNew when Create New is clicked', async () => {

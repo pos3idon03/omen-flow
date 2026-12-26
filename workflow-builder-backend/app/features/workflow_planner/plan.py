@@ -137,6 +137,27 @@ class Agent(_Step):
         return [(self.next, None)]
 
 
+class SharedAgent(_Step):
+    """An agent of the list of agents, as it is. It keeps its own role, task, tools and settings"""
+
+    kind: Literal["shared_agent"]
+    agent: ToolName = Field(description="Exact name from the list of agents")
+    instructions: OrEmpty = Field("", description="Only what this step needs beside what the agent does anyway")
+    next: Name
+
+    def ways(self) -> list[Way]:
+        return [(self.next, None)]
+
+
+class Shared(Agent):
+    """A ``SharedAgent`` with what the agent does: never in a plan, only for what judges and builds one."""
+
+    agent: str
+    own: dict[str, Any]  # what is saved for the step
+    of_agent: dict[str, Any]  # the config of the agent, which leaves the server with no plan and no file
+    free: list[str]  # its tools that wait for no approval
+
+
 class Code(_Step):
     """A fixed calculation: exact numbers and rules. No network, no files. Only after an agent with output json or another code"""
 
@@ -193,7 +214,7 @@ class Approval(_Step):
         return [(self.approved, APPROVED), (self.rejected, REJECTED)]
 
 
-Step = Annotated[Agent | Code | RuleDecision | ModelDecision | Approval, Field(discriminator="kind")]
+Step = Annotated[Agent | SharedAgent | Code | RuleDecision | ModelDecision | Approval, Field(discriminator="kind")]
 
 
 class Plan(Part):

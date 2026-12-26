@@ -13,16 +13,20 @@ from app.dtos.exchange_dto import (
     ImportWarning,
     ImportedEntityRef,
 )
+from app.features.agents.linked_agents import settled
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.exchange.artifact_references import find_artifacts
 from app.features.exchange.tool_references import Installation, check_tools, find_tools, warn_without_role
 from app.features.rag.conversation_stores import check_connection
+from app.features.skills.for_agents import as_uuid
 from app.features.templates.placement import validate_artifacts
+from app.features.versioning import version_service
 from app.features.workflow import workflow_manager
 from app.features.workflow.llm_provider import check_keys_of_config, media_options_of, validate_model_address
 from app.graph.nodes.router_node import problem_with_shape
+from app.models.agent_link import LINK, OF_THE_STEP, link_of, unlinked
 from app.models.prompt import prompt_of
-from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
+from app.utils.errors import AddressNotAllowedError, AgentOfStepGoneError, KeyForAnotherAddressError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -56,7 +60,7 @@ def validate_bundle(raw: dict[str, Any]) -> None:
         )
 
 
-async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
+async def import_bundle(raw: dict[str, Any], author: str | None = None) -> ImportBundleResponse:
     """Parse, remap, and persist all entities from a bundle."""
     warnings: list[ImportWarning] = []
     await check_bundle(raw, warnings)
@@ -73,7 +77,7 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
         existing_names.add(ref.name)
 
     for ag_data in raw.get("agents", []):
-        ref = await _import_single_agent(ag_data, here, warnings)
+        ref = await _import_single_agent(ag_data, here, warnings, author)
         created_agents.append(ref)
 
     return ImportBundleResponse(
@@ -95,6 +99,9 @@ async def check_bundle(raw: dict[str, Any], warnings: list[ImportWarning] | None
             workflow_manager.validate_node_type(node.get("node_type", "agent"))
             workflow_manager.validate_single(node.get("node_type", "agent"), wf["nodes"][:index])
     nodes = [node for wf in raw["workflows"] for node in wf.get("nodes", [])]
+    for node in nodes:
+        if _only_linked(node):
+            await _linked(node)
     for kind, item in [*(("node", node) for node in nodes), *(("agent", agent) for agent in raw["agents"])]:
         if warnings is not None and isinstance(item.get("config"), dict):
             item["config"] = await find_artifacts(item["config"], str(item.get("name") or "Unnamed"), kind, warnings)
@@ -107,6 +114,19 @@ async def check_bundle(raw: dict[str, Any], warnings: list[ImportWarning] | None
         if isinstance(llm_config, dict):
             check_keys_of_config(llm_config)
             media_options_of(llm_config)
+
+
+def _only_linked(node: dict[str, Any]) -> bool:
+    """Whether a node has only a link to an agent, as in a plan of the workflow planner. An export has the whole step."""
+    config = node.get("config") or {}
+    return link_of(config) is not None and not set(config) - set(OF_THE_STEP)
+
+
+async def _linked(node: dict[str, Any]) -> dict[str, Any]:
+    """Its config with that of the agent, which must be here."""
+    if not as_uuid(node["config"][LINK]["agent_id"]):
+        raise AgentOfStepGoneError()
+    return await settled(node.get("node_type", "agent"), node["config"])
 
 
 def _check_nodes(nodes: list[dict[str, Any]]) -> None:
@@ -155,11 +175,14 @@ async def _import_single_workflow(
 
     node_id_map = {str(node.get("id", "")): str(uuid.uuid4()) for node in wf_data.get("nodes", [])}
     for node in wf_data.get("nodes", []):
-        config = _with_new_ids(node.get("config") or {}, node_id_map)
-        config = find_tools(config, node.get("name", ""), "node", here, warnings)
-        warn_without_role(config, node.get("name", ""), "node", warnings, asks_itself=node.get("node_type") == "human")
-        await _check_llm_reference(config, node.get("name", ""), warnings)
-        _forget_approval_of_code(config, node.get("name", ""), warnings)
+        if _only_linked(node):
+            config = await _linked(node)
+        else:
+            config = unlinked(_with_new_ids(node.get("config") or {}, node_id_map))  # an agent of another installation is not here
+            config = find_tools(config, node.get("name", ""), "node", here, warnings)
+            warn_without_role(config, node.get("name", ""), "node", warnings, asks_itself=node.get("node_type") == "human")
+            await _check_llm_reference(config, node.get("name", ""), warnings)
+            _forget_approval_of_code(config, node.get("name", ""), warnings)
 
         await node_dal.create_node({
             "id": node_id_map[str(node.get("id", ""))],
@@ -225,6 +248,7 @@ async def _import_single_agent(
     ag_data: dict[str, Any],
     here: Installation,
     warnings: list[ImportWarning],
+    author: str | None,
 ) -> ImportedEntityRef:
     """Create a standalone agent from exported data."""
     original_id = str(ag_data.get("id", ""))
@@ -236,12 +260,13 @@ async def _import_single_agent(
     await _check_llm_reference(config, name, warnings)
 
     new_id = str(uuid.uuid4())
-    await agent_dal.create_agent({
+    row = await agent_dal.create_agent({
         "id": new_id,
         "name": name,
         "description": description,
         "config": config,
     })
+    await version_service.record(version_service.ENTITY_AGENT, row, author, summary="Imported")
     logger.info("Imported agent '%s' as %s (was %s)", name, new_id, original_id)
 
     return ImportedEntityRef(

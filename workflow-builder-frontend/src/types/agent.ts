@@ -14,6 +14,39 @@ export interface StandaloneAgent {
   department_id?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  /** Saved changes stay a draft until another person approves them. */
+  needs_approval?: boolean;
+  /** Of the saved change that no run uses yet. */
+  draft_state?: DraftState | null;
+}
+
+/** An agent that may already do what a new one is wanted for. */
+export interface SimilarAgent {
+  id: string;
+  name: string;
+  description: string;
+  /** What it already does of it. Null when only words were compared. */
+  reason: string | null;
+}
+
+export type DraftState = 'draft' | 'waiting' | 'sent_back';
+
+/** A saved change of an agent that no run uses yet. */
+export interface AgentDraft {
+  name: string;
+  description: string;
+  config: Record<string, unknown>;
+  revision: string;
+  state: DraftState;
+  changed_by: string | null;
+  changed_at: string;
+  note: string;
+  note_by: string | null;
+  diff: string;
+  /** Keys are not in the diff. */
+  keys_changed: boolean;
+  /** Why this person may not publish it. Null when they may. */
+  not_publishable: string | null;
 }
 
 export interface CreateAgentRequest {

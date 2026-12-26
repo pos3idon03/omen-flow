@@ -55,8 +55,10 @@ TABLE = {
         POST /attachments/refresh-url
         GET /prompts
         GET /prompts/{prompt_id}
+        GET /prompts/{prompt_id}/uses
         GET /skills
         GET /skills/{skill_id}
+        GET /skills/{skill_id}/uses
         GET /skills/{skill_id}/export
         POST /chat/generate-title
         GET /rag
@@ -81,6 +83,7 @@ TABLE = {
         GET /templates/{template_id}/uses
         GET /agents
         GET /agents/{agent_id}
+        GET /agents/{agent_id}/uses
         GET /operational-roles
         GET /operational-roles/{role_id}
         GET /agent-access
@@ -95,6 +98,12 @@ TABLE = {
         GET /tools/{tool_id}/versions
         GET /tools/{tool_id}/versions/{sha}
         GET /tools/{tool_id}/versions/{sha}/diff
+        GET /agents/{agent_id}/versions
+        GET /agents/{agent_id}/versions/{sha}
+        GET /agents/{agent_id}/versions/{sha}/diff
+        GET /skills/{skill_id}/versions
+        GET /skills/{skill_id}/versions/{sha}
+        GET /skills/{skill_id}/versions/{sha}/diff
         GET /simulator/suites
         GET /simulator/suites/{suite_id}
         GET /simulator/runs
@@ -214,6 +223,13 @@ TABLE = {
         POST /channels/{channel_id}/activate
         POST /channels/{channel_id}/deactivate
         POST /observability/live-runs/{thread_id}/force-stop
+        POST /agents/similar
+        PUT /agents/{agent_id}/approval
+        GET /agents/{agent_id}/draft
+        POST /agents/{agent_id}/draft/ask
+        POST /agents/{agent_id}/draft/publish
+        POST /agents/{agent_id}/draft/send-back
+        POST /agents/{agent_id}/draft/discard
         POST /prompts
         PUT /prompts/{prompt_id}
         DELETE /prompts/{prompt_id}
@@ -271,6 +287,8 @@ TABLE = {
         POST /exchange/import
         POST /prompts/{prompt_id}/versions/{sha}/revert
         POST /tools/{tool_id}/versions/{sha}/revert
+        POST /agents/{agent_id}/versions/{sha}/revert
+        POST /skills/{skill_id}/versions/{sha}/revert
         POST /workflows/{workflow_id}/compile
         POST /simulator/analyze/{entity_type}/{entity_id}
         POST /simulator/suites

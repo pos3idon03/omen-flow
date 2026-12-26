@@ -633,7 +633,7 @@ async def test_the_example_can_be_applied_and_the_prompt_stays_short(panel, save
          arrows(("n-start", "n-1"), ("n-1", "n-2"), ("n-2", "n-end"), ("n-3", "n-end")))
     made = await changes_of(panel, *EXAMPLE_OF_CHANGES)
     assert len(made["items"]) == 6 and made["claims"] == []
-    assert len(PROMPT_OF_CHANGES) <= 18_900  # each turn pays for it, and a model follows fewer rules of a longer one
+    assert len(PROMPT_OF_CHANGES) <= 20_500  # each turn pays for it, and a model follows fewer rules of a longer one
 
 
 NODE_TYPES = {"approval": "human", "code": "transformer", "rule_decision": "router", "model_decision": "router"}
@@ -646,6 +646,8 @@ def _part(tabs: str, own: EditorField, kind: str) -> str:
     if own.tab == "config":
         shown = shown.partition(f"\n              {{nodeType === '{NODE_TYPES.get(kind, kind)}' && (")[2].partition("\n              {nodeType === ")[0]
     file = OWN_FILES.get(kind) if own.tab == "config" else None
+    if own.key in ("shared_agent", "instructions"):
+        file = "editor/LinkedAgentFields"
     if own.key == "expires_after_minutes":
         file = "editor/ApprovalExpiryField"
     if own.key == "logo_placement":

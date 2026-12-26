@@ -713,8 +713,8 @@ def thread_id_for(agent_id: str, suffix: str) -> str:
     return f"ag-{agent_id[:8]}-{suffix}"
 
 
-def new_chat_id(agent_id: str) -> str:
-    return thread_id_for(agent_id, uuid.uuid4().hex[:8])
+def new_chat_id(agent_id: str, *, with_draft: bool = False) -> str:
+    return thread_id_for(agent_id, f"{agent_dal.DRAFT_CHAT if with_draft else ''}{uuid.uuid4().hex[:8]}")
 
 
 def _idle_seconds() -> float:
@@ -771,7 +771,7 @@ async def run_standalone_agent_stream(
     ``app_note`` is the part of ``message`` that the app wrote for the agent, and not the person.
     ``run_id`` is the run of a job, which watches for a stop itself. On it is stored that the graph began.
     """
-    agent_row = await agent_dal.get_agent(agent_id)
+    agent_row = await agent_dal.get_agent_of_chat(agent_id, thread_id)
     if not agent_row:
         raise WorkflowBuilderError(f"Standalone agent '{agent_id}' not found", status_code=404)
     agent_id = agent_row["id"]  # Postgres also accepts other spellings of a UUID
@@ -955,7 +955,7 @@ async def resume_standalone_agent_stream(
     Rebuilds the same graph, loads the checkpoint for *thread_id*, and resumes
     with the answer. ``run_id`` and ``idle_seconds`` are as in ``run_standalone_agent_stream``.
     """
-    agent_row = await agent_dal.get_agent(agent_id)
+    agent_row = await agent_dal.get_agent_of_chat(agent_id, thread_id)
     if not agent_row:
         raise WorkflowBuilderError(
             f"Standalone agent '{agent_id}' not found", status_code=404,
@@ -1047,7 +1047,7 @@ async def _as_one_trace(
     agent_row = None
     if is_tracing_enabled():
         with suppress(Exception):  # ``run`` reads it too, and tells what is wrong
-            agent_row = await agent_dal.get_agent(agent_id)
+            agent_row = await agent_dal.get_agent_of_chat(agent_id, thread_id)
     if not agent_row:
         return await run()
     name, refused = agent_row.get("name", "standalone_agent"), None
@@ -1179,7 +1179,7 @@ async def _resume_agent_to_stream(
     from app.features.approvals import approval_resume
 
     try:
-        agent_row = await agent_dal.get_agent(agent_id)
+        agent_row = await agent_dal.get_agent_of_chat(agent_id, thread_id)
         if not agent_row:
             logger.warning("Agent of an approval was deleted: agent=%s approval=%s", agent_id, approval_id)
             raise ApprovalOutOfDateError()

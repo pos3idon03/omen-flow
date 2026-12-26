@@ -81,6 +81,19 @@ beforeEach(() => {
   vi.mocked(exchange.importBundle).mockResolvedValue(MADE);
 });
 
+it('names the agent that a step shares, and what only this step is told', async () => {
+  const proposal = proposalOf('Expense check');
+  proposal.plan.steps[0].agent = 'Order Desk';
+  const nodes = proposal.bundle.workflows[0].nodes as { name: string; config: object }[];
+  nodes.find(({ name }) => name === 'Look up order')!.config = { agent_link: { agent_id: 'a-1', version: null }, step_instructions: 'Only of May.' };
+  await withProposal(proposal);
+  const [step] = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem');
+  expect(step).toHaveTextContent('Uses the shared agent Order Desk');
+  expect(detail(step, 'Shared agent')!.querySelector('a')).toHaveAttribute('href', '/agents/a-1');
+  expect(detail(step, 'Instructions only for this step')).toHaveTextContent('Only of May.');
+  expect(within(step).queryByText('Role')).not.toBeInTheDocument();
+});
+
 describe('the conversation', () => {
   it('begins with examples that fill the box and send nothing', async () => {
     show();

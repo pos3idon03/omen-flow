@@ -31,13 +31,15 @@ import { STRATEGY_LABELS } from '../../types/node';
 import { isFieldVisible } from '../../utils/executionModeFields';
 import { hasModel } from '../../utils/savedModel';
 import { useToolStore } from '../../stores/toolStore';
+import PromptLibraryFields from '../prompts/PromptLibraryFields';
+import { linkTo, promptTexts } from '../../utils/promptLink';
 import { usePromptStore } from '../../stores/promptStore';
 import { useRAGStore } from '../../stores/ragStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { PIIGuardConfig, PIIStrategy, PIITypeKey } from '../../types/workflow';
 import { HOLD_BACK_IMAGES_HELP } from '../../types/workflow';
 import {
-  Cpu, Wrench, BookOpen, Shield,
+  Cpu, Wrench, Shield,
   Plus, Trash2, Users, ChevronDown, Save, Database, X,
 } from 'lucide-react';
 import { TOOL_CATEGORIES, isConnectedApp, isToolAuthorized, otherSections } from '../../types/tool';
@@ -55,7 +57,8 @@ interface AgentConfigTabsProps {
   onDescriptionChange: (desc: string) => void;
   onConfigChange: (config: Record<string, unknown>) => void;
   onDepartmentChange?: (id: string) => void;
-  onSave: () => void;
+  /** With the config to save, when it is not yet the one of the form. */
+  onSave: (config?: Record<string, unknown>) => void;
   saveLabel?: string;
   saving: boolean;
   /** Why the last save was refused. */
@@ -118,12 +121,10 @@ export default function AgentConfigTabs({
   const canBuild = useCanBuild();
   const tools = useToolStore((s) => s.tools);
   const fetchTools = useToolStore((s) => s.fetchTools);
-  const libraryPrompts = usePromptStore((s) => s.prompts);
   const fetchPrompts = usePromptStore((s) => s.fetchPrompts);
   const ragStores = useRAGStore((s) => s.stores);
   const fetchRAGStores = useRAGStore((s) => s.fetchStores);
   const createPromptInLibrary = usePromptStore((s) => s.createPrompt);
-  const updatePromptInLibrary = usePromptStore((s) => s.updatePrompt);
   const addToast = useUIStore((s) => s.addToast);
 
   const [tab, setTab] = useState<TabKey>('general');
@@ -179,47 +180,28 @@ export default function AgentConfigTabs({
   };
 
   const handleSaveWithLibrary = async () => {
-    const prompt = config.prompt as PromptConfig | undefined;
-    const promptId = config.prompt_id as string | undefined;
-
     if (!config.pii_guard_config) {
       onConfigChange({ ...config, pii_guard_config: DEFAULT_PII_CONFIG });
     }
 
-    if (prompt && saveToLibrary && !promptId) {
-      if (!promptName.trim()) {
-        addToast('Prompt name is required to save to library', 'error');
-        return;
-      }
-      try {
-        const created = await createPromptInLibrary({
-          name: promptName.trim(),
-          role: prompt.role,
-          task: prompt.task,
-          constraints: prompt.constraints,
-          structure: prompt.structure,
-        });
-        updateConfig('prompt_id', created.id);
-        addToast('Prompt saved to library', 'success');
-      } catch (err) {
-        addToast((err as Error).message, 'error');
-        return;
-      }
-    } else if (prompt && promptId) {
-      try {
-        await updatePromptInLibrary(promptId, {
-          role: prompt.role,
-          task: prompt.task,
-          constraints: prompt.constraints,
-          structure: prompt.structure,
-        });
-      } catch (err) {
-        addToast((err as Error).message, 'error');
-        return;
-      }
+    if (!config.prompt || !saveToLibrary || config.prompt_id) {
+      onSave();
+      return;
     }
-
-    onSave();
+    if (!promptName.trim()) {
+      addToast('Prompt name is required to save to library', 'error');
+      return;
+    }
+    try {
+      const created = await createPromptInLibrary({ name: promptName.trim(), ...promptTexts(config.prompt as Partial<PromptConfig>) });
+      const linked = linkTo(config, created);
+      onConfigChange(linked);
+      setSaveToLibrary(false);
+      addToast('Prompt saved to library', 'success');
+      onSave(linked);
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+    }
   };
 
   const toggleSkillSection = (key: string) => {
@@ -301,41 +283,7 @@ export default function AgentConfigTabs({
 
             return (
               <div className="space-y-4">
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <BookOpen size={14} className="text-ink-muted" />
-                    <p className="text-sm text-ink-muted">Select from Prompt Library</p>
-                  </div>
-                  <select
-                    value={String(config.prompt_id ?? '')}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      if (!id) {
-                        onConfigChange({ ...config, prompt_id: undefined });
-                        return;
-                      }
-                      const selected = libraryPrompts.find((p) => p.id === id);
-                      if (selected) {
-                        onConfigChange({
-                          ...config,
-                          prompt: {
-                            role: selected.role,
-                            task: selected.task,
-                            constraints: selected.constraints,
-                            structure: selected.structure,
-                          },
-                          prompt_id: selected.id,
-                        });
-                      }
-                    }}
-                    className="w-full bg-surface border border-line-strong rounded-md px-3 py-2 text-sm text-ink focus:outline-none focus:border-focus"
-                  >
-                    <option value="">-- None (custom prompt) --</option>
-                    {libraryPrompts.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
+                <PromptLibraryFields config={config} onConfigChange={onConfigChange} />
 
                 {!promptId && (
                   <div className="space-y-3">
@@ -356,14 +304,6 @@ export default function AgentConfigTabs({
                         onChange={(e) => setPromptName(e.target.value)}
                       />
                     )}
-                  </div>
-                )}
-
-                {promptId && (
-                  <div className="flex items-center gap-2 p-2 rounded-lg bg-accent-soft border border-accent/40">
-                    <p className="text-xs text-accent-ink">
-                      Linked to library prompt. Changes will update the library entry on save.
-                    </p>
                   </div>
                 )}
 

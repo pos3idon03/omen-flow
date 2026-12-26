@@ -7,7 +7,7 @@ export interface VersionSummary {
 }
 
 export interface VersionDetail extends VersionSummary {
-  snapshot: Record<string, string>;
+  snapshot: Record<string, unknown>;
 }
 
 export interface VersionListResponse {

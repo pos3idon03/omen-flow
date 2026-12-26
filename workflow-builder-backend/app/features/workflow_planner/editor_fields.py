@@ -22,6 +22,7 @@ from app.features.tools.connected_apps.catalogue import is_connected_app
 from app.features.workflow.pause_gate import guard_channel
 from app.features.workflow_planner.media import Maker
 from app.features.workflow_planner.plan import CodeText, Logo, LongOrEmpty, LongText, Makes, Name, Rule, Sample, ToolName
+from app.models.agent_link import INSTRUCTIONS, link_of
 
 GONE = "(deleted)"
 _OPERATORS = {"equals": "is", "contains": "contains", "greater_than": "is more than", "less_than": "is less than"}
@@ -54,6 +55,7 @@ class Known:
     models: dict[str, str]
     makers: Sequence[Maker] = ()
     artifacts: Sequence[Artifact] = ()
+    agents: Mapping[str, dict[str, Any]] = field(default_factory=dict)  # the rows, by their ids
     apps: Mapping[str, CatalogueEntry] = field(default_factory=dict)  # the connected apps, by their names, if no other tool has the same
 
 
@@ -69,6 +71,13 @@ _A_TEXT = "(a text of the editor)"  # that a new step has until a person writes 
 FIELDS: dict[str, tuple[EditorField, ...]] = {
     "agent": (
         _NAME, _ABOUT,
+        EditorField(
+            "shared_agent", "general", "Shared agent", ToolName | None,
+            hint="name of an agent of the list, which then gives all fields but name, description and instructions. null: a copy with fields of its own",
+        ),
+        EditorField(
+            "instructions", "general", "Instructions only for this step", LongOrEmpty, _config(INSTRUCTIONS), hint="only with a shared_agent",
+        ),
         EditorField("makes", "llm", "LLM Configuration", Makes, hint="as in a new step: kind, model, options. Only for images and videos"),
         EditorField("role", "prompt", "Role", LongText, _config("prompt", "role")),
         EditorField("task", "prompt", "Execution Protocol (SOP)", LongText, _config("prompt", "task"), prefilled=_A_TEXT),
@@ -140,6 +149,7 @@ FIELDS: dict[str, tuple[EditorField, ...]] = {
     OTHER: (_NAME, _ABOUT),
     "start": (), "end": (), "trigger": (),
 }
+OF_A_LINKED = frozenset({"name", "description", "shared_agent", "instructions"})  # a step with a shared agent has no other field
 STEP_FIELDS = frozenset({"otherwise", "when_unsure"})  # they hold the id of a step
 TARGETS = STEP_FIELDS | {"rules"}  # what says where a Decision leads
 _TOOL_LOOP = frozenset({"max_tool_rounds", "tool_timeout"})
@@ -300,6 +310,9 @@ def makes_in(node: dict[str, Any], known: Known) -> dict[str, Any] | None:
 def read(node: dict[str, Any], own: EditorField, known: Known) -> Any:
     """What the field holds, with names in the place of ids."""
     match own.key:
+        case "shared_agent":
+            link = link_of(node["config"])
+            return known.agents.get(str(link["agent_id"]), {"name": GONE})["name"] if link else None
         case "tools":
             return tools_in(node, known)
         case "tools_that_ask":

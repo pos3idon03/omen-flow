@@ -13,6 +13,8 @@ export interface PlanStep {
   needs_knowledge?: boolean;
   /** The names of the artifacts it uses. */
   templates?: string[];
+  /** The name of the agent that it shares. */
+  agent?: string;
 }
 
 /** A node of the bundle. */
@@ -24,6 +26,7 @@ export interface Step extends StepNode {
   why: string;
   needsKnowledge: boolean;
   templates: string[];
+  sharedAgent?: string;
 }
 
 /** What a person has to confirm. Without a text: this step only reads with these tools. */

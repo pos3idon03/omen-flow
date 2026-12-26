@@ -1,6 +1,6 @@
-"""Version history endpoints for prompts and tool instructions."""
+"""Version history endpoints for prompts, tool instructions, agents and skills."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 
 from app.dtos.version_dto import (
     DiffResponse,
@@ -9,16 +9,14 @@ from app.dtos.version_dto import (
     VersionListResponse,
     VersionSummaryResponse,
 )
+from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.features.versioning import version_service
-from app.features.versioning.version_service import ENTITY_PROMPT, ENTITY_TOOL
-from app.utils.errors import text_for_people
+from app.routes.refusal import UNIQUE_VIOLATION, Refusal
+from app.utils.errors import WorkflowBuilderError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-prompt_version_router = APIRouter()
-tool_version_router = APIRouter()
 
 
 async def _list_versions(
@@ -70,17 +68,22 @@ async def _revert_version(
     entity_id: str,
     sha: str,
     request: RevertRequest,
-    user_id: str | None,
+    ctx: AuthContext,
 ) -> VersionDetailResponse:
     try:
         snapshot = await version_service.revert(
             entity_type,
             entity_id,
             sha,
-            user_id=user_id,
+            user_id=ctx.author,
             summary=request.change_summary,
+            ctx=ctx,
         )
+    except WorkflowBuilderError as exc:
+        raise Refusal(exc) from None
     except Exception as exc:
+        if getattr(exc, "code", None) == UNIQUE_VIOLATION:
+            raise  # the app answers that another one has this name
         logger.exception("Revert failed for %s %s to %s", entity_type, entity_id, sha)
         raise HTTPException(status_code=400, detail=text_for_people(exc)) from exc
 
@@ -95,91 +98,40 @@ async def _revert_version(
     return VersionDetailResponse(snapshot=snapshot, **meta)
 
 
-# -- Prompt version routes ---------------------------------------------------
+def _router_of(entity_type: str) -> APIRouter:
+    router = APIRouter()
+    id_name = f"{entity_type}_id"
+    path = f"/{{{id_name}}}/versions"
 
-@prompt_version_router.get(
-    "/{prompt_id}/versions",
-    response_model=VersionListResponse,
-)
-async def list_prompt_versions(prompt_id: str, limit: int = 50):
-    """List version history for a prompt."""
-    return await _list_versions(ENTITY_PROMPT, prompt_id, limit)
+    @router.get(path, response_model=VersionListResponse)
+    async def list_versions(entity_id: str = Path(alias=id_name), limit: int = 50):
+        """List the versions, newest first."""
+        return await _list_versions(entity_type, entity_id, limit)
 
+    @router.get(f"{path}/{{sha}}", response_model=VersionDetailResponse)
+    async def get_version(sha: str, entity_id: str = Path(alias=id_name)):
+        """Return the snapshot of one version."""
+        return await _get_version(entity_type, entity_id, sha)
 
-@prompt_version_router.get(
-    "/{prompt_id}/versions/{sha}",
-    response_model=VersionDetailResponse,
-)
-async def get_prompt_version(prompt_id: str, sha: str):
-    """Return a prompt snapshot at a specific version."""
-    return await _get_version(ENTITY_PROMPT, prompt_id, sha)
+    @router.get(f"{path}/{{sha}}/diff", response_model=DiffResponse)
+    async def get_version_diff(sha: str, entity_id: str = Path(alias=id_name)):
+        """Return a diff between a version and the newest one."""
+        return await _get_diff(entity_type, entity_id, sha)
 
+    @router.post(f"{path}/{{sha}}/revert", response_model=VersionDetailResponse)
+    async def revert_version(
+        sha: str,
+        entity_id: str = Path(alias=id_name),
+        request: RevertRequest | None = None,
+        ctx: AuthContext = Depends(require_builder_dep),
+    ):
+        """Restore a version. That is a new version too, so it can be taken back."""
+        return await _revert_version(entity_type, entity_id, sha, request or RevertRequest(), ctx)
 
-@prompt_version_router.get(
-    "/{prompt_id}/versions/{sha}/diff",
-    response_model=DiffResponse,
-)
-async def get_prompt_version_diff(prompt_id: str, sha: str):
-    """Return a diff between a version and the current prompt."""
-    return await _get_diff(ENTITY_PROMPT, prompt_id, sha)
-
-
-@prompt_version_router.post(
-    "/{prompt_id}/versions/{sha}/revert",
-    response_model=VersionDetailResponse,
-    dependencies=[Depends(require_builder_dep)],
-)
-async def revert_prompt_version(
-    prompt_id: str,
-    sha: str,
-    request: RevertRequest | None = None,
-):
-    """Revert a prompt to a historical snapshot."""
-    return await _revert_version(
-        ENTITY_PROMPT, prompt_id, sha, request or RevertRequest(), None,
-    )
+    return router
 
 
-# -- Tool version routes -----------------------------------------------------
-
-@tool_version_router.get(
-    "/{tool_id}/versions",
-    response_model=VersionListResponse,
-)
-async def list_tool_versions(tool_id: str, limit: int = 50):
-    """List version history for a tool."""
-    return await _list_versions(ENTITY_TOOL, tool_id, limit)
-
-
-@tool_version_router.get(
-    "/{tool_id}/versions/{sha}",
-    response_model=VersionDetailResponse,
-)
-async def get_tool_version(tool_id: str, sha: str):
-    """Return a tool snapshot at a specific version."""
-    return await _get_version(ENTITY_TOOL, tool_id, sha)
-
-
-@tool_version_router.get(
-    "/{tool_id}/versions/{sha}/diff",
-    response_model=DiffResponse,
-)
-async def get_tool_version_diff(tool_id: str, sha: str):
-    """Return a diff between a version and the current tool."""
-    return await _get_diff(ENTITY_TOOL, tool_id, sha)
-
-
-@tool_version_router.post(
-    "/{tool_id}/versions/{sha}/revert",
-    response_model=VersionDetailResponse,
-    dependencies=[Depends(require_builder_dep)],
-)
-async def revert_tool_version(
-    tool_id: str,
-    sha: str,
-    request: RevertRequest | None = None,
-):
-    """Revert a tool to a historical snapshot."""
-    return await _revert_version(
-        ENTITY_TOOL, tool_id, sha, request or RevertRequest(), None,
-    )
+prompt_version_router = _router_of(version_service.ENTITY_PROMPT)
+tool_version_router = _router_of(version_service.ENTITY_TOOL)
+agent_version_router = _router_of(version_service.ENTITY_AGENT)
+skill_version_router = _router_of(version_service.ENTITY_SKILL)

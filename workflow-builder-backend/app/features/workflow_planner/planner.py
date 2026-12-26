@@ -15,16 +15,14 @@ from typing import Any
 import httpx
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.dal import rag_dal
 from app.features.agents import planning_runs
 from app.features.agents.tool_catalogue import CatalogueEntry, build_tool_catalogue
 from app.features.model_answers import MAX_ANSWER, Answer, read_answer, repair_text
 from app.features.settings.settings_manager import get_system_decision_configs, get_system_llm_config
-from app.features.templates.catalogue import Artifact, artifacts_here
 from app.features.tools.sandbox_tool import SandboxBusyError, is_sandbox_running
 from app.features.tracing.tracing_projects import get_workflow_planner_project_name, project_scope
 from app.features.workflow.llm_provider import init_chat_llm_from_db
-from app.features.workflow_planner import guidance, saved_workflow, turns
+from app.features.workflow_planner import guidance, saved_workflow, shared_agents, turns
 from app.features.workflow_planner.builder import build_bundle
 from app.features.workflow_planner.changes import Change, Made, apply_changes, check_changes
 from app.features.workflow_planner.checks import (
@@ -84,7 +82,7 @@ class _Here:
     llm: Any
     tools: list[CatalogueEntry]
     makers: list[Maker]
-    artifacts: list[Artifact]
+    known: Known
     has_decision_model: bool
     not_tried: str  # why no code can be tried now. Empty when it can
     system_prompt: Callable[..., str]
@@ -93,13 +91,12 @@ class _Here:
 async def _here() -> _Here:
     llm = init_chat_llm_from_db(await get_system_llm_config("primary"))
     tools, makers, has_sandbox = await build_tool_catalogue(), await makers_here(), await is_sandbox_running()
-    artifacts = await artifacts_here()
-    stores = [store["name"] for store in await rag_dal.list_stores(include_thread_scoped=False)]
+    known = await saved_workflow.known_here(makers, tools)
     has_decision_model = bool(await get_system_decision_configs())
     return _Here(
-        llm, tools, makers, artifacts, has_decision_model,
+        llm, tools, makers, known, has_decision_model,
         NOT_TRIED_WITH_NETWORK if sandbox_has_network() else "" if has_sandbox else NOT_TRIED,
-        partial(system_prompt, tools, stores, makers, artifacts, has_decision_model=has_decision_model, has_sandbox=has_sandbox),
+        partial(system_prompt, tools, list(known.stores.values()), makers, known.artifacts, has_decision_model=has_decision_model, has_sandbox=has_sandbox),
     )
 
 
@@ -121,7 +118,9 @@ async def plan_workflow(
                 problems, notes = await _tried(made, here)
             yield problems or await _proposal(answer.say, made, here, notes)
 
-        async for event in _answer_to(here, here.system_prompt(), request_text(message, history, plan), "plan", judge):
+        request = request_text(message, history, plan)
+        rules = here.system_prompt(agents=shared_agents.list_for_the_model(here.known, request))
+        async for event in _answer_to(here, rules, request, "plan", judge):
             yield event
     except Exception as exc:
         yield _failed(exc)
@@ -134,7 +133,7 @@ async def plan_changes(
     try:
         here = await _here()
         saved, base = await saved_workflow.read_saved(workflow_id)
-        known = await saved_workflow.known_here(here.makers, here.tools)
+        known = here.known
         view, cut = saved_workflow.view_of(saved, known)
 
         async def judge(answer: Answer) -> Judged:
@@ -158,7 +157,8 @@ async def plan_changes(
             yield problems or await _changes(answer.say, changes, saved, made, known, here, notes, workflow_id, base)
 
         request = request_text(message, history, workflow=view, last=guidance.last_changes(last))
-        async for event in _answer_to(here, here.system_prompt(rules=PROMPT_OF_CHANGES), request, "changes", judge):
+        rules = here.system_prompt(rules=PROMPT_OF_CHANGES, agents=shared_agents.list_for_the_model(known, request))
+        async for event in _answer_to(here, rules, request, "changes", judge):
             yield event
     except Exception as exc:
         yield _failed(exc)
@@ -210,7 +210,8 @@ async def _checked(answer: Answer, here: _Here) -> tuple[Plan | None, list[str]]
         plan = check_plan(answer.made)
     except PlanRefusedError as exc:
         return None, exc.problems
-    problems = await find_problems(plan, here.tools, here.makers, here.artifacts)
+    if not (problems := shared_agents.agent_problems(plan, here.known)):
+        problems = await find_problems(shared_agents.as_it_runs(plan, here.known), here.tools, here.makers, here.known.artifacts)
     return (None if problems else plan), problems
 
 
@@ -234,13 +235,14 @@ def _answer(content: str, message_type: str = "message", **metadata: Any) -> dic
 
 
 async def _proposal(say: str, plan: Plan, here: _Here, notes: list[str]) -> dict[str, Any]:
+    written, plan = plan, shared_agents.as_it_runs(plan, here.known)
     models = await models_of(plan, here.makers)
     return _answer(say or _HERE_IT_IS, turns.PROPOSAL, proposal={
-        "plan": plan.model_dump(mode="json"),
-        "bundle": build_bundle(plan, here.tools, here.makers, here.artifacts),
+        "plan": written.model_dump(mode="json"),
+        "bundle": build_bundle(plan, here.tools, here.makers, here.known.artifacts),
         "notes": [
             *notes, *notes_for_user(plan, here.tools, has_decision_model=here.has_decision_model),
-            *connect_first(apps_of(plan, here.tools)), *notes_on_costs(models, go_by_images(plan, here.artifacts)),
+            *connect_first(apps_of(plan, here.tools)), *notes_on_costs(models, go_by_images(plan, here.known.artifacts)),
         ],
         "claims": claims(plan, here.tools),
         "models": models,
@@ -261,7 +263,7 @@ async def _changes(
         "workflow_id": workflow_id,
         "base": base,
         "items": items,
-        "notes": [*notes, *left_to_do, *notes_on_costs(models, go_by_images(makers, here.artifacts))],
+        "notes": [*notes, *left_to_do, *notes_on_costs(models, go_by_images(makers, here.known.artifacts))],
         "claims": guidance.claims_on_changes(saved, made, known, here.tools),
         "models": models,
     }, **{turns.TO_COPY: [change.model_dump(mode="json") for change in changes]})

@@ -593,6 +593,25 @@ class PromptShapeError(WorkflowBuilderError):
         )
 
 
+class AgentOfStepGoneError(WorkflowBuilderError):
+    """A step of a workflow is linked to an agent that was deleted."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The agent that this step is linked to does not exist any more. Open the step and choose another one.",
+            status_code=422,
+        )
+
+
+class DraftChangedError(WorkflowBuilderError):
+    """The draft of an agent is not the one any more that the person looked at."""
+
+    code = "draft_changed"
+
+    def __init__(self) -> None:
+        super().__init__("This draft was changed since you opened it. Please look at it again.", status_code=409)
+
+
 class InvalidNodeConfigError(WorkflowBuilderError):
     def __init__(self, node_type: str, detail: str):
         super().__init__(f"Invalid config for node type '{node_type}': {detail}", status_code=400)

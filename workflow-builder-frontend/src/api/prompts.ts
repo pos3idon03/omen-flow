@@ -1,4 +1,5 @@
 import apiClient from './client';
+import type { Uses } from '../types/uses';
 import type {
   PromptResponse,
   PromptListResponse,
@@ -33,4 +34,10 @@ export async function updatePrompt(
 
 export async function deletePrompt(id: string): Promise<void> {
   await apiClient.delete(`/prompts/${id}`);
+}
+
+/** The agents and steps of workflows that use it. */
+export async function usesOfPrompt(id: string): Promise<Uses> {
+  const { data } = await apiClient.get(`/prompts/${id}/uses`);
+  return data;
 }

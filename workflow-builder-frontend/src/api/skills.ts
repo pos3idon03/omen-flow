@@ -1,4 +1,5 @@
 import apiClient from './client';
+import type { Uses } from '../types/uses';
 import type {
   CreateSkillRequest,
   SkillDraft,
@@ -64,4 +65,10 @@ export async function exportSkill(id: string, name: string): Promise<void> {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/** The agents and steps of workflows that use it. */
+export async function usesOfSkill(id: string): Promise<Uses> {
+  const { data } = await apiClient.get(`/skills/${id}/uses`);
+  return data;
 }

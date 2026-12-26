@@ -45,7 +45,7 @@ async def to_deliver(agent_id: str, thread_id: str, made: list[dict[str, Any]]) 
     if not made:
         return []
     try:
-        agent = await agent_dal.get_agent(agent_id)
+        agent = await agent_dal.get_agent_of_chat(agent_id, thread_id)
         if not agent:
             return []
         shown = output_to_show((agent.get("config") or {}).get("pii_guard_config"))

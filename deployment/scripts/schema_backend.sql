@@ -464,6 +464,16 @@ CREATE TABLE IF NOT EXISTS public.standalone_agents (
     updated_at    timestamptz
 );
 
+ALTER TABLE public.standalone_agents
+    ADD COLUMN IF NOT EXISTS needs_approval boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS draft          jsonb,
+    ADD COLUMN IF NOT EXISTS draft_revision text;
+
+COMMENT ON COLUMN public.standalone_agents.draft IS
+    'The saved change that no run uses yet: name, description and config, who changed them, and whether it waits for approval.';
+COMMENT ON COLUMN public.standalone_agents.draft_revision IS
+    'Another one after every change of the texts or the config of the draft, so that nothing is approved that was not seen.';
+
 CREATE INDEX IF NOT EXISTS idx_standalone_agents_created
     ON public.standalone_agents(created_at DESC);
 

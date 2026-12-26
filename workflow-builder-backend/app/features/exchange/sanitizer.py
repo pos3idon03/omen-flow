@@ -8,6 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app.dtos.exchange_dto import ImportWarning
 from app.features.tools.connection import ONLY_OF_SAVED_TOOLS
+from app.models.agent_link import link_of, unlinked
 
 _SENSITIVE_NODE_CONFIG_KEYS = {"api_key"}
 
@@ -36,6 +37,14 @@ def sanitize_workflow_for_export(
     for node in manifest.get("nodes", []):
         node_name = node.get("name", "unknown")
         config = node.get("config") or {}
+        if link_of(config):
+            config = unlinked(config)
+            warnings.append(ImportWarning(
+                entity_type="node",
+                entity_name=node_name,
+                field="config.agent_link",
+                message="The link to an agent became a copy of its settings",
+            ))
 
         if node.get("department_id"):
             node["department_id"] = None

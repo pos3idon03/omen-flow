@@ -4,8 +4,9 @@ import { usesOfTemplate } from '../../api/templates';
 import { useCanBuild } from '../../hooks/useRole';
 import { useTemplateStore } from '../../stores/templateStore';
 import { useUIStore } from '../../stores/uiStore';
-import type { Artifact, ArtifactCategory, ArtifactUses } from '../../types/template';
+import type { Artifact, ArtifactCategory } from '../../types/template';
 import { CATEGORIES, factsOf } from '../../utils/artifacts';
+import { NOT_CHECKED, usedBy } from '../../utils/usedBy';
 import { askFirst } from '../shared/askFirst';
 import Button from '../shared/Button';
 import ArtifactListState from './ArtifactListState';
@@ -13,13 +14,6 @@ import ArtifactModal, { type Editing } from './ArtifactModal';
 import ArtifactPreview, { Swatches } from './ArtifactPreview';
 
 const FILTERS: { value: ArtifactCategory | 'all'; plural: string }[] = [{ value: 'all', plural: 'All' }, ...CATEGORIES];
-
-const named = (kind: string, names: string[]) =>
-  names.length > 0 && `by the ${kind}${names.length === 1 ? '' : 's'} ${names.map((name) => `'${name}'`).join(', ')}`;
-function usedBy({ agents, workflows }: ArtifactUses): string {
-  const users = [named('agent', agents), named('workflow', workflows)].filter(Boolean);
-  return users.length > 0 ? `Used ${users.join(' and ')}. They go on without it.` : 'No agent and no workflow uses it.';
-}
 
 /** Files, images, logos and palettes that are stored once for all agents and workflows. */
 export default function ArtifactsSection() {
@@ -37,7 +31,7 @@ export default function ArtifactsSection() {
   const remove = async ({ id, name }: Artifact) => {
     setDeletingId(id);
     try {
-      const text = await usesOfTemplate(id).then(usedBy, () => 'It could not be checked which agents and workflows use it.');
+      const text = await usesOfTemplate(id).then((uses) => usedBy(uses, 'They go on without it.'), () => NOT_CHECKED);
       if (!await askFirst({ title: `Delete '${name}'?`, text, action: 'Delete', danger: true })) return;
       await deleteTemplate(id);
       addToast(`'${name}' deleted`, 'success');

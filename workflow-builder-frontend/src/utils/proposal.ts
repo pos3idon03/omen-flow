@@ -30,7 +30,9 @@ export function stepsOf(proposal: Proposal): Step[] {
     .filter((node) => !CONTROL_FLOW_TYPES.has(node.node_type))
     .map((node) => {
       const step = planned.get(node.name);
-      return { ...node, why: step?.why ?? '', needsKnowledge: !!step?.needs_knowledge, templates: step?.templates ?? [] };
+      return {
+        ...node, why: step?.why ?? '', needsKnowledge: !!step?.needs_knowledge, templates: step?.templates ?? [], sharedAgent: step?.agent,
+      };
     });
 }
 

@@ -38,6 +38,7 @@ async def test_the_text_of_an_unexpected_error_is_in_no_answer(fake_db, monkeypa
     ):
         monkeypatch.setattr(owner, method, fails)
     fake_db.seed("tools", {"id": ID, "name": "CRM", "url": "https://mcp.example", "api_key": ""})
+    fake_db.seed("standalone_agents", {"id": ID, "name": "A", "description": "", "config": {}})
     method, path, body, said = CALLS[name]
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:

@@ -155,7 +155,9 @@ async def test_unguarded_and_reading_tools_run_without_a_question(flow, team, ro
     team.says(asks(call("create_note", "c1", text="hi"), call("searxng_search", "c2")), "Noted.")
     result = await say()
     assert not result.get("interrupted") and await last_words(flow) == "Noted." and rows() == []
-    assert team.ran == [("create_note", {"text": "hi"}), ("searxng_search", {})]
+    # They run at the same time, so either may begin first. The model reads the results in the order of its calls.
+    assert sorted(name for name, _ in team.ran) == ["create_note", "searxng_search"] and ("create_note", {"text": "hi"}) in team.ran
+    assert team.told() == ["create_note worked", "searxng_search worked"]
 
 
 async def test_a_run_that_cannot_wait_refuses_guarded_tools(flow, team, rows, monkeypatch):

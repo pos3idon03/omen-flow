@@ -160,6 +160,12 @@ Run the tests of an app with `npm test` in its folder.
 | The page itself loads pictures only from its own address, is in no frame of another page, and looks up no names of links ahead (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
 | A finished prompt of the planner is divided only at its numbered headings, also when its document has headings of its own; any other answer offers no "Use this prompt" | - | `parsePlannedPrompt`, `usePlannedPrompt` |
 | "Use this prompt" fills the prompt and adds the ticked tools, names those it did not find or that several tools are called, leaves no field of the prompt without a value, asks before it replaces what the person wrote, drops the link to the library, names the button that saves, and saves nothing | - | `usePlannedPrompt`, `planPromptOfAgent` |
+| An agent keeps its own text of a prompt of the library, with its examples. It says when the library has a newer one or the text was changed here, shows the difference, and asks before it replaces changed text. Saving an agent never writes to the library; that has a button of its own | - | `promptLink` |
+| Prompts and skills show who uses them, and name them before they are deleted. An error is not shown as "nobody" | - | `usedBy` |
+| Agents and skills have the history that prompts and tools have. A version that cannot come back says why | - | `versionHistory` |
+| A new step shares its agent unless a copy is chosen. A linked step shows no field that the agent decides, says when its version is not the newest, and asks before an agent replaces its own settings | - | `linkedAgents`, `AgentSelectorModal` |
+| The editor opens the draft of an agent, saves to it and tests it in a new chat. Whoever approves sees the changes, their note and whether a key changed, and approves exactly that draft | - | `publishingAnAgent` |
+| Who creates or plans an agent, or adds one to a workflow, sees agents that may already do it. It is asked once for the same text, and a failed look stops nothing | - | `similarAgents` |
 | The planner page says in its title that this is a new agent, and its button creates it | - | `usePlannedPrompt` |
 | A Builder can plan the prompt of an agent that exists on its own page: what was not saved stays, saving changes this agent, and nothing of it goes to the next agent | - | `planPromptOfAgent` |
 | Going from the chat of an agent to the planner and back loses nothing: typed text, an open question or choice of tools, a reply that goes on; the sign-in keeps the text of the one that is shown | - | `planPromptOfAgent` |
@@ -174,6 +180,7 @@ Run the tests of an app with `npm test` in its folder.
 | A proposed workflow is a diagram that cannot be changed and never touches the workflow of the editor. The list beside it says the same in words, also why each step is there and what comes next; a step that is chosen in one is marked in the other | - | `WorkflowPlannerPage` |
 | Two arrows of a proposal never lie over each other, no label stands on a step, and an arrow back goes round all steps | - | `proposal` |
 | All that is approved can be read on the page: the instructions of an agent, its tools and its need for documents, the code and its sample, each rule in full, the question and the choices of a decision, the time to answer an approval. A step that asks before each action of a tool says so | - | `WorkflowPlannerPage` |
+| A proposed step that shares an agent names it, with a link that opens it beside the page, and shows the instructions of the step | - | `WorkflowPlannerPage` |
 | A proposal is approved before it can be downloaded or created, and only when each claim about its tools is confirmed. A new proposal, a claim that is taken back and a reload ask again. An older proposal can be looked at, is called so, and cannot be approved | - | `WorkflowPlannerPage` |
 | The proposal stays while the planner works on a change. When no workflow came of it, each reason is told once, with how to go on | - | `WorkflowPlannerPage` |
 | What is downloaded or created has the places of the diagram, so that the editor does not lay it out again | - | `WorkflowPlannerPage` |

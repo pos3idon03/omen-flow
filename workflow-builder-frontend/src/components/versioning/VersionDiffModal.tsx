@@ -3,7 +3,10 @@ import { useCanBuild } from '../../hooks/useRole';
 import { Loader2, RotateCcw } from 'lucide-react';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
+import DiffText from '../shared/DiffText';
 import { getVersion, getVersionDiff, revertVersion } from '../../api/versions';
+import type { EntityType } from '../../api/versions';
+import { useUIStore } from '../../stores/uiStore';
 import type { VersionSummary, VersionDetail, DiffResponse } from '../../types/version';
 
 type Tab = 'diff' | 'snapshot';
@@ -11,22 +14,17 @@ type Tab = 'diff' | 'snapshot';
 interface Props {
   open: boolean;
   onClose: () => void;
-  entityType: 'prompt' | 'tool';
+  entityType: EntityType;
   entityId: string;
   version: VersionSummary | null;
   onReverted?: () => void;
+  /** Only to compare. */
+  readOnly?: boolean;
 }
 
-function DiffLine({ line }: { line: string }) {
-  let cls = 'text-ink-muted';
-  if (line.startsWith('+') && !line.startsWith('+++')) cls = 'text-success bg-success-soft';
-  else if (line.startsWith('-') && !line.startsWith('---')) cls = 'text-danger bg-danger-soft';
-  else if (line.startsWith('@@')) cls = 'text-info';
-  return <div className={`px-3 py-0.5 font-mono text-xs whitespace-pre-wrap ${cls}`}>{line}</div>;
-}
-
-export default function VersionDiffModal({ open, onClose, entityType, entityId, version, onReverted }: Props) {
+export default function VersionDiffModal({ open, onClose, entityType, entityId, version, onReverted, readOnly = false }: Props) {
   const canBuild = useCanBuild();
+  const addToast = useUIStore((s) => s.addToast);
   const [tab, setTab] = useState<Tab>('diff');
   const [diff, setDiff] = useState<DiffResponse | null>(null);
   const [detail, setDetail] = useState<VersionDetail | null>(null);
@@ -56,8 +54,8 @@ export default function VersionDiffModal({ open, onClose, entityType, entityId, 
       await revertVersion(entityType, entityId, version.sha, `Reverted to ${version.short_sha}`);
       onReverted?.();
       onClose();
-    } catch {
-      /* toast handled upstream */
+    } catch (err) {
+      addToast((err as Error).message, 'error');
     } finally {
       setReverting(false);
     }
@@ -102,9 +100,7 @@ export default function VersionDiffModal({ open, onClose, entityType, entityId, 
             {tab === 'diff' && diff && (
               diff.diff.trim() ? (
                 <div className="py-2">
-                  {diff.diff.split('\n').map((line, i) => (
-                    <DiffLine key={i} line={line} />
-                  ))}
+                  <DiffText diff={diff.diff} />
                 </div>
               ) : (
                 <p className="p-4 text-sm text-ink-subtle">No changes from current version.</p>
@@ -131,7 +127,7 @@ export default function VersionDiffModal({ open, onClose, entityType, entityId, 
                   </>
                 )}
               </div>
-              {canBuild && (
+              {canBuild && !readOnly && (
                 <Button
                   variant="secondary"
                   size="sm"

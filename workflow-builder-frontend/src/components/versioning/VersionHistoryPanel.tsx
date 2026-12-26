@@ -5,13 +5,14 @@ import Modal from '../shared/Modal';
 import Button from '../shared/Button';
 import VersionDiffModal from './VersionDiffModal';
 import { listVersions, revertVersion } from '../../api/versions';
+import type { EntityType } from '../../api/versions';
 import { useUIStore } from '../../stores/uiStore';
 import type { VersionSummary } from '../../types/version';
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  entityType: 'prompt' | 'tool';
+  entityType: EntityType;
   entityId: string;
   entityName: string;
   onReverted?: () => void;
@@ -78,7 +79,7 @@ export default function VersionHistoryPanel({
           </div>
         ) : versions.length === 0 ? (
           <div className="flex items-center justify-center h-48">
-            <p className="text-ink-muted text-sm">No version history available.</p>
+            <p className="text-ink-muted text-sm">No versions yet. The first change also keeps what was there before it.</p>
           </div>
         ) : (
           <div className="space-y-1">

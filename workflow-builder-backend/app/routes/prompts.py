@@ -5,15 +5,17 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.dal import prompt_dal
+from app.dal import config_uses_dal, prompt_dal
 from app.dtos.prompt_dto import (
     CreatePromptRequest,
     UpdatePromptRequest,
     PromptResponse,
     PromptListResponse,
 )
+from app.dtos.uses_dto import AgentUse, StepUse, UsesResponse
 from app.features.auth import AuthContext
 from app.features.auth.dependencies import require_builder_dep
+from app.features.prompts.library_link import link_state
 from app.features.versioning import version_service
 from app.utils.errors import WorkflowBuilderError, PromptNotFoundError
 from app.utils.logger import get_logger
@@ -41,7 +43,7 @@ async def create_prompt(
         }
         row = await prompt_dal.create_prompt(data)
         await version_service.snapshot_prompt(
-            row["id"], row, ctx.user_id, "Initial version",
+            row["id"], row, ctx.author, "Initial version",
         )
         return _to_response(row)
     except WorkflowBuilderError as e:
@@ -67,6 +69,22 @@ async def get_prompt(prompt_id: str):
     return _to_response(row)
 
 
+@router.get("/{prompt_id}/uses", response_model=UsesResponse)
+async def prompt_uses(prompt_id: str):
+    """The agents and steps that are linked to a prompt, and whether each has its newest text."""
+    row = await prompt_dal.get_prompt(prompt_id)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Prompt '{prompt_id}' not found")
+    agents, steps = await config_uses_dal.agents_and_steps_with({"prompt_id": str(row["id"])})
+    return UsesResponse(
+        agents=[AgentUse(id=str(a["id"]), name=a["name"], state=link_state(a["config"], row)) for a in agents],
+        steps=[StepUse(
+            id=str(s["id"]), name=s["name"], state=link_state(s["config"], row),
+            workflow_id=str(s["workflow_id"]), workflow_name=s["workflow_name"],
+        ) for s in steps],
+    )
+
+
 @router.put("/{prompt_id}", response_model=PromptResponse)
 async def update_prompt(
     prompt_id: str,
@@ -81,7 +99,7 @@ async def update_prompt(
         if not row:
             raise PromptNotFoundError(prompt_id)
         await version_service.snapshot_prompt(
-            prompt_id, row, ctx.user_id, request.change_summary or "",
+            prompt_id, row, ctx.author, request.change_summary or "",
         )
         return _to_response(row)
     except WorkflowBuilderError as e:
@@ -99,7 +117,7 @@ async def delete_prompt(
         if not deleted:
             raise PromptNotFoundError(prompt_id)
         await version_service.delete_entity_history(
-            version_service.ENTITY_PROMPT, prompt_id, ctx.user_id,
+            version_service.ENTITY_PROMPT, prompt_id, ctx.author,
         )
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)

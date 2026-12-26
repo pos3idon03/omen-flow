@@ -60,7 +60,7 @@ export default function WorkflowNodeEditorPage() {
     setConfig(cfg);
   }, [currentWorkflow, nodeId, workflowId, navigate, addToast]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (latest: Record<string, unknown> = config) => {
     if (!workflowId || !nodeId || !name.trim()) return;
     setSaving(true);
     setSaveError('');
@@ -68,7 +68,7 @@ export default function WorkflowNodeEditorPage() {
       await updateNode(workflowId, nodeId, {
         name: name.trim(),
         description: description.trim(),
-        config,
+        config: latest,
         department_id: departmentId || null,
       });
       await fetchWorkflow(workflowId);

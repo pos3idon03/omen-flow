@@ -6,6 +6,7 @@ import time (e.g. WEBHOOK_BASE_URL) see the test values.
 
 import itertools
 import os
+import uuid
 
 from cryptography.fernet import Fernet
 
@@ -22,6 +23,7 @@ from app.features.channels.telegram_header import header_secret  # noqa: E402
 from app.features.llm_vendor import openrouter_prices  # noqa: E402
 from app.features.queue.redis_pool import redis_manager  # noqa: E402
 from app.features.tools import kept_tools  # noqa: E402
+from app.features.versioning.git_repo import version_repo  # noqa: E402
 from app.features.workflow import finished_plans  # noqa: E402
 from app.main import app  # noqa: E402
 from tests.fakes import FakeDB, FakeRedisHandle  # noqa: E402
@@ -31,6 +33,13 @@ from tests.fakes import FakeDB, FakeRedisHandle  # noqa: E402
 def no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test asks a name server. A name nobody knows is not refused."""
     monkeypatch.setattr("app.utils.url_validator._resolve_host", lambda host: [])
+
+
+@pytest.fixture(autouse=True)
+def history_of_its_own(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """No test finds the versions that another one has kept. The folder is made when a version is."""
+    monkeypatch.setattr(version_repo, "_path", str(tmp_path_factory.getbasetemp() / f"history-{uuid.uuid4().hex}"))
+    monkeypatch.setattr(version_repo, "_repo", None)
 
 
 @pytest.fixture(autouse=True)

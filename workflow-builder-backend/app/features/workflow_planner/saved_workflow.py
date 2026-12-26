@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from app.dal import llm_dal, rag_dal, tool_dal
+from app.dal import agent_dal, llm_dal, rag_dal, tool_dal
 from app.features.agents.tool_catalogue import CONNECTED_APPS, CatalogueEntry
 from app.features.templates.catalogue import artifacts_here
 from app.features.workflow.arrows import APPROVED, REJECTED, has_supervisor
@@ -84,6 +84,7 @@ async def known_here(makers: Sequence[Maker], tools: Sequence[CatalogueEntry]) -
         models={str(row["id"]): f"{row['vendor_name']}/{row['name']}" for row in await llm_dal.list_llm_configs()},
         makers=makers,
         artifacts=await artifacts_here(),
+        agents={str(row["id"]): row for row in await agent_dal.list_agents()},
         apps={tool["name"]: tool for tool in tools if tool["category"] == CONNECTED_APPS and times[key_of_tool(tool["name"])] == 1},
     )
 

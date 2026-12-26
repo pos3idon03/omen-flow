@@ -18,7 +18,7 @@ import { asRole } from './asRole';
 vi.mock('../api/workflows', () => ({ getWorkflow: vi.fn(), listWorkflows: vi.fn().mockResolvedValue([]) }));
 vi.mock('../api/rag', async (original) => ({ ...await original<object>(), getRAGStore: vi.fn() }));
 vi.mock('../api/agents', async (original) => ({
-  ...await original<object>(), getAgent: vi.fn(), listAgents: vi.fn().mockResolvedValue([]),
+  ...await original<object>(), getAgent: vi.fn(), listAgents: vi.fn().mockResolvedValue({ agents: [], total: 0 }),
 }));
 vi.mock('../api/jobPositions', async (original) => ({ ...await original<object>(), getJobPosition: vi.fn() }));
 vi.mock('../api/departments', async (original) => ({

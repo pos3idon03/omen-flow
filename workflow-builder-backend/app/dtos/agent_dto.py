@@ -2,13 +2,16 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.dtos.attachment_dto import AttachmentPayload
 from app.dtos.turn_dto import TurnRequest
+
+
+DraftState = Literal["draft", "waiting", "sent_back"]
 
 
 class CreateAgentRequest(BaseModel):
@@ -82,6 +85,61 @@ class AgentResponse(BaseModel):
     )
     created_at: Optional[datetime] = Field(None, description="Creation timestamp (UTC)")
     updated_at: Optional[datetime] = Field(None, description="Last-update timestamp (UTC)")
+    needs_approval: bool = Field(False, description="Whether a saved change stays a draft until another person approves it")
+    draft_state: Optional[DraftState] = Field(None, description="Of the saved change that no run uses yet. Null without one")
+
+
+class SimilarAgentsRequest(BaseModel):
+    text: str = Field(
+        ..., min_length=1, max_length=4000, description="What the new agent should do",
+        examples=["Invoice checker: compares invoices with their orders"],
+    )
+
+
+class SimilarAgent(BaseModel):
+    id: str
+    name: str
+    description: str
+    reason: Optional[str] = Field(None, description="What it already does of the wish. Null when only words were compared")
+
+
+class SimilarAgentsResponse(BaseModel):
+    agents: list[SimilarAgent] = Field(description="The best match first. Empty when no agent does this yet")
+
+
+class AgentApprovalRequest(BaseModel):
+    needs_approval: bool
+
+
+class DraftRequest(BaseModel):
+    revision: str = Field(..., description="Of the draft that the person has seen. Another one is refused with 409")
+
+
+class AskForApprovalRequest(BaseModel):
+    note: str = Field("", max_length=2000, description="What changed, for whoever approves it")
+
+
+class SendBackRequest(DraftRequest):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] = Field(
+        ..., description="What should be changed first",
+    )
+
+
+class AgentDraftResponse(BaseModel):
+    """A saved change of an agent that no run uses yet."""
+
+    name: str
+    description: str
+    config: dict[str, Any]
+    revision: str
+    state: DraftState
+    changed_by: Optional[str] = Field(None, description="Who changed it last")
+    changed_at: datetime
+    note: str = Field("", description="Of who asked for approval, or sent it back")
+    note_by: Optional[str] = None
+    diff: str = Field(..., description="Unified diff from what runs use to the draft, without keys")
+    keys_changed: bool = Field(..., description="Whether it has other keys, which the diff does not show")
+    not_publishable: Optional[str] = Field(None, description="Why the caller may not publish it. Null when they may")
 
 
 class AgentListResponse(BaseModel):
@@ -107,6 +165,7 @@ class AgentChatRequest(TurnRequest):
         description="Chat thread ID. Auto-generated if omitted.",
         examples=["thrd_abc123"],
     )
+    with_draft: bool = Field(False, description="A new thread tests the draft of the agent. Only for builders")
     attachments: list[AttachmentPayload] = Field(
         default_factory=list,
         description=f"File attachments to include with the message, at most {MAX_ATTACHMENTS}",

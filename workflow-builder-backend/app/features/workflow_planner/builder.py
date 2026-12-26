@@ -17,8 +17,9 @@ from app.features.templates.catalogue import Artifact, find_artifact
 from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.workflow_planner.media import Maker, maker_of, read_options
 from app.features.workflow_planner.plan import (
-    END, Agent, Approval, Code, ModelDecision, Plan, RuleDecision, Step, after, key_of, ways_of,
+    END, Agent, Approval, Code, ModelDecision, Plan, RuleDecision, Shared, Step, after, key_of, ways_of,
 )
+from app.models.agent_link import INSTRUCTIONS
 from app.utils.errors import ABOUT_ARTIFACTS
 
 ONLY_READ = "Only read with your tools. Change and send nothing."
@@ -138,6 +139,9 @@ def step_node(
 ) -> dict[str, Any]:
     node_id = ids[key_of(step.name)]
     match step:
+        case Shared():
+            told = "\n".join(filter(None, (step.own.get(INSTRUCTIONS), SHOW_WHAT_WAS_MADE if shows_media else "")))
+            return _node(node_id, "agent", step.name, step.why, step.own | ({INSTRUCTIONS: told} if told else {}))
         case Agent():
             config = _maker(step, makers) if step.makes else _agent(step, tools, shows_media=shows_media)
             return _node(node_id, "agent", step.name, step.why, config | _artifacts(step, artifacts))

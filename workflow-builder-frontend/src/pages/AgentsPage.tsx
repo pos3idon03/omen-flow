@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCanBuild } from '../hooks/useRole';
 import { useOnce } from '../hooks/useOnce';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAgentStore } from '../stores/agentStore';
 import { useLLMStore } from '../stores/llmStore';
 import { modelOf } from '../utils/savedModel';
@@ -14,14 +14,25 @@ import SortableHeader from '../components/shared/SortableHeader';
 import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
+import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
+import SimilarAgents from '../components/agents/SimilarAgents';
+import { useSimilarAgents } from '../hooks/useSimilarAgents';
+import UsedByModal from '../components/shared/UsedByModal';
+import { usesOfAgent } from '../api/agents';
 import ImportPreviewModal from '../components/exchange/ImportPreviewModal';
 import ImportReportModal from '../components/exchange/ImportReportModal';
-import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload, Sparkles } from 'lucide-react';
+import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload, Sparkles, History, Network } from 'lucide-react';
 import { getDefaultConfig } from '../utils/nodeDefaults';
 import { useTableSort } from '../hooks/useTableSort';
 import { useExchange } from '../hooks/useExchange';
 import type { StandaloneAgent } from '../types/agent';
 import { askFirst } from '../components/shared/askFirst';
+
+const DRAFT_BADGES = {
+  draft: { label: 'Draft', className: 'bg-surface-sunken text-ink-muted' },
+  waiting: { label: 'Waits for approval', className: 'bg-warning-soft text-warning' },
+  sent_back: { label: 'Sent back', className: 'bg-danger-soft text-danger' },
+};
 
 export default function AgentsPage() {
   const navigate = useNavigate();
@@ -43,8 +54,12 @@ export default function AgentsPage() {
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [plannerIntent, setPlannerIntent] = useState('');
+  const [usesOpen, setUsesOpen] = useState<StandaloneAgent | null>(null);
+  const [historyOf, setHistoryOf] = useState<StandaloneAgent | null>(null);
   const [creating, setCreating] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const waiting = agents.filter((agent) => agent.draft_state === 'waiting');
 
   const {
     exporting,
@@ -124,8 +139,18 @@ export default function AgentsPage() {
     void fetchConfigs();
   }, [fetchAgents, fetchConfigs]);
 
+  const { similar, looking, look, forget } = useSimilarAgents();
+  const wish = [newName, newDesc, plannerIntent].map((text) => text.trim()).filter(Boolean).join('\n');
+  /** False when the person first has to see what exists, or has closed the window. */
+  const mayGoOn = async () => (await look(wish))?.length === 0;
+
+  const closeCreate = () => {
+    forget();
+    setCreateOpen(false);
+  };
+
   const handleCreate = async () => {
-    if (!newName.trim()) return;
+    if (!newName.trim() || !await mayGoOn()) return;
     setCreating(true);
     try {
       const agent = await createAgent({
@@ -134,7 +159,7 @@ export default function AgentsPage() {
         config: getDefaultConfig('agent'),
       });
       addToast('Agent created', 'success');
-      setCreateOpen(false);
+      closeCreate();
       setNewName('');
       setNewDesc('');
       navigate(`/agents/${agent.id}`);
@@ -170,7 +195,8 @@ export default function AgentsPage() {
       }
     });
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
+    if (!await mayGoOn()) return;
     const fallbackIntent = [
       newName.trim() ? `Agent name: ${newName.trim()}` : '',
       newDesc.trim() ? `Description: ${newDesc.trim()}` : '',
@@ -181,9 +207,10 @@ export default function AgentsPage() {
         initialIntent: plannerIntent.trim() || fallbackIntent,
         initialName: newName.trim(),
         initialDescription: newDesc.trim(),
+        hasLooked: true,
       },
     });
-    setCreateOpen(false);
+    closeCreate();
   };
 
   const getModeLabel = (config: Record<string, unknown>): string => {
@@ -225,6 +252,15 @@ export default function AgentsPage() {
             placeholder="Search agents..."
           />
         </div>
+
+        {canBuild && waiting.length > 0 && (
+          <p role="status" className="mb-4 rounded-lg bg-warning-soft p-3 text-sm text-warning">
+            Waiting for approval by another person:{' '}
+            {waiting.map((agent, i) => (
+              <span key={agent.id}>{i > 0 && ', '}<Link to={`/agents/${agent.id}`} className="font-semibold underline">{agent.name}</Link></span>
+            ))}
+          </p>
+        )}
 
         {loading && agents.length === 0 && (
           <div className="flex items-center justify-center h-64">
@@ -280,6 +316,11 @@ export default function AgentsPage() {
                       >
                         <Bot size={14} className="text-accent-ink shrink-0" />
                         {agent.name}
+                        {agent.draft_state && (
+                          <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${DRAFT_BADGES[agent.draft_state].className}`}>
+                            {DRAFT_BADGES[agent.draft_state].label}
+                          </span>
+                        )}
                       </button>
                     </td>
                     <td className="py-3 px-4 text-ink-muted max-w-[300px] truncate">
@@ -308,6 +349,8 @@ export default function AgentsPage() {
                         >
                           <ExternalLink size={12} />
                         </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setUsesOpen(agent)} title="Used by"><Network size={12} /></Button>
+                        <Button size="sm" variant="ghost" onClick={() => setHistoryOf(agent)} title="Version history"><History size={12} /></Button>
                         {canBuild && (
                           <>
                             <Button
@@ -353,9 +396,29 @@ export default function AgentsPage() {
         )}
       </div>
 
+      {usesOpen && (
+        <UsedByModal
+          name={usesOpen.name}
+          load={() => usesOfAgent(usesOpen.id)}
+          note="A change of the agent reaches the steps with 'Always the newest' at once, or when it is published. The others stay on their version."
+          onClose={() => setUsesOpen(null)}
+        />
+      )}
+
+      {historyOf && (
+        <VersionHistoryPanel
+          open
+          onClose={() => setHistoryOf(null)}
+          entityType="agent"
+          entityId={historyOf.id}
+          entityName={historyOf.name}
+          onReverted={fetchAgents}
+        />
+      )}
+
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={closeCreate}
         title="Create Agent"
         hasUnsavedInput={!!(newName.trim() || newDesc.trim() || plannerIntent.trim())}
       >
@@ -381,27 +444,29 @@ export default function AgentsPage() {
             placeholder="Describe what this agent should do. Use Plan with AI to open the planner page."
             rows={4}
           />
+          <SimilarAgents agents={similar} />
+          {looking && <p role="status" className="text-sm text-ink-muted">Looking for agents that already do this...</p>}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
+            <Button variant="secondary" onClick={closeCreate}>
               Cancel
             </Button>
             <Button
               variant="secondary"
               onClick={handleGenerate}
-              disabled={!plannerIntent.trim() && !newName.trim() && !newDesc.trim()}
+              disabled={!wish || looking || creating}
             >
-              Plan with AI
+              {similar.length > 0 ? 'Plan anyway' : 'Plan with AI'}
             </Button>
             <Button
               onClick={handleCreate}
-              disabled={!newName.trim() || creating}
+              disabled={!newName.trim() || looking || creating}
             >
-              {creating ? (
+              {creating || looking ? (
                 <Loader2 size={14} className="animate-spin" />
               ) : (
                 <Plus size={14} />
               )}
-              Create
+              {similar.length > 0 ? 'Create anyway' : 'Create'}
             </Button>
           </div>
         </div>
