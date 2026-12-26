@@ -3,8 +3,9 @@
 Replaces the LLM-based summarisation approach with pre-computed
 embeddings.  At SOUL-save time the content is chunked (section-aware,
 1000 chars, 100 overlap) and embedded into a dedicated store/thread.
-At execution time, deterministic intent-based queries are derived from
-the workflow manifest and used for fast vector retrieval.
+At execution time a short SOUL is given whole.  For a long one, deterministic
+intent-based queries are derived from the workflow manifest and used for
+fast vector retrieval.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ _CHUNK_OVERLAP = 100
 _DEFAULT_TOP_K = 5
 _MAX_QUERIES = 4
 _MIN_SIMILARITY = 0.3
+WHOLE_UP_TO = 6000  # characters: a search gives about 5000, so up to here it costs time and can leave parts out
 
 # ── Intent mapping table ───────────────────────────────────────────────
 # Each entry: (frozenset of trigger keywords, query template)
@@ -335,7 +337,10 @@ async def retrieve_soul_context(
 
     Returns a dict compatible with the old ``build_soul_context_payload``
     signature: ``{"soul_markdown": ..., "soul_summary": ...}``.
+    Both are empty, and nothing is read, when ``use_soul`` is false in the ``state_config``.
     """
+    if (manifest.get("state_config") or {}).get("use_soul") is False:
+        return {"soul_markdown": "", "soul_summary": ""}
     tracer = _get_tracer()
     span_ctx = (
         tracer.start_as_current_span(
@@ -361,6 +366,18 @@ async def _retrieve_soul_context_inner(
     span: Any = None,
 ) -> dict[str, str]:
     t_start = time.monotonic()
+
+    try:
+        soul_markdown = (await get_soul_description() or "").strip()
+    except Exception as exc:
+        logger.warning("retrieve_soul_context: the SOUL could not be read: %s", type(exc).__name__)
+        return {"soul_markdown": "", "soul_summary": ""}
+    if len(soul_markdown) <= WHOLE_UP_TO:
+        if span:
+            span.set_attribute("soul_rag.whole", True)
+            span.set_attribute("soul_rag.summary_chars", len(soul_markdown))
+        # A section of the part of the prompt that it stands in, not a part of its own.
+        return {"soul_markdown": soul_markdown, "soul_summary": re.sub(r"^## \d+\. ", "### ", soul_markdown, flags=re.MULTILINE)}
 
     embedding_model = await get_system_embedding_model_string()
     if not embedding_model:
@@ -442,7 +459,6 @@ async def _retrieve_soul_context_inner(
         len(unique_chunks), elapsed,
     )
 
-    soul_markdown = (await get_soul_description()) or ""
     return {"soul_markdown": soul_markdown, "soul_summary": soul_summary}
 
 

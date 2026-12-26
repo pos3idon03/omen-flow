@@ -270,6 +270,12 @@ export default function AgentConfigTabs({
             <div className="space-y-4">
               <Input label="Name" placeholder="Agent name" value={name} onChange={(e) => onNameChange(e.target.value)} />
               <TextArea label="Description" placeholder="What does this agent do?" value={description} onChange={(e) => onDescriptionChange(e.target.value)} rows={3} />
+              <Toggle
+                checked={config.use_soul !== false}
+                onChange={(v) => updateConfig('use_soul', v)}
+                label="Use Soul"
+                description="Give this agent the company description from the settings, with its rules, such as when to ask a person."
+              />
             </div>
           )}
 

@@ -12,6 +12,7 @@ interface WorkflowStore {
   fetchWorkflow: (id: string) => Promise<void>;
   createWorkflow: (name: string, description: string) => Promise<WorkflowSummary>;
   updateWorkflow: (id: string, name: string, description: string) => Promise<void>;
+  setUseSoul: (id: string, use_soul: boolean) => Promise<void>;
   deleteWorkflow: (id: string) => Promise<void>;
   clearCurrent: () => void;
 }
@@ -57,6 +58,15 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
   updateWorkflow: async (id: string, name: string, description: string) => {
     await workflowApi.updateWorkflow(id, { name, description });
     await get().fetchWorkflows();
+  },
+
+  setUseSoul: async (id: string, use_soul: boolean) => {
+    await workflowApi.updateWorkflow(id, { use_soul });
+    // Not loaded again: the steps and arrows stay the same objects, so the canvas is left as it is.
+    const { currentWorkflow } = get();
+    if (currentWorkflow?.id === id) {
+      set({ currentWorkflow: { ...currentWorkflow, state: { ...currentWorkflow.state, use_soul } } });
+    }
   },
 
   deleteWorkflow: async (id: string) => {
