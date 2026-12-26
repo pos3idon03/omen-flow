@@ -8,7 +8,7 @@ import pytest
 from app.dtos.settings_dto import SoulFields
 from app.features.guardrails import pii_guardrails
 from app.features.settings.settings_manager import SOUL_SECTIONS, get_soul_description
-from app.features.workflow.soul_context import MAX_SOUL_CHARS
+from app.features.workflow.soul_rag import WHOLE_UP_TO
 from tests.primary_model import answering, what_was_asked
 
 PATH = "/settings/soul/draft"
@@ -139,12 +139,11 @@ async def test_a_long_text_of_the_form_is_read_whole_and_may_stay(client, fake_d
     assert answer.json()["fields"] == {"soul_cultural_values": "y" * 2300}
 
 
-async def test_agents_read_five_full_sections_whole(client, fake_db, monkeypatch):
-    answering(fake_db, monkeypatch, reply(**dict.fromkeys(FORM, "x" * 2300)))
+async def test_five_full_sections_can_be_saved_and_the_model_knows_how_much_agents_read_whole(client, fake_db, monkeypatch):
+    asked = answering(fake_db, monkeypatch, reply(**dict.fromkeys(FORM, "x" * 2300)))
     fields = (await client.post(PATH, json=request("Fill it in"))).json()["fields"]
     assert list(fields) == list(FORM)
-    fake_db.tables["system_settings"][0].update(fields)
-    assert 5 * 2300 < len(await get_soul_description()) <= MAX_SOUL_CHARS
+    assert f"whole up to {WHOLE_UP_TO} characters" in str(asked)
 
 
 @pytest.mark.parametrize("text", [

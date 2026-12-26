@@ -8,10 +8,10 @@ import re
 from app.features.model_answers import MAX_ANSWER, read_answer, repair_text
 from app.features.settings.settings_manager import SOUL_SECTIONS
 from app.features.tools.tool_instructions import ask_the_primary_model
-from app.features.workflow.soul_context import MAX_SOUL_CHARS
+from app.features.workflow.soul_rag import WHOLE_UP_TO
 from app.utils.errors import WorkflowBuilderError
 
-MAX_SECTION = 2300  # characters: five of them, with their titles, stay within what agents read
+MAX_SECTION = 2300  # characters, of one section. What agents read whole is less than five of them, see ``WHOLE_UP_TO``
 MAX_SAY = 2000  # the page sends it back as a message, which has at most 4000
 _NO_FIELDS = "fields is missing. If you wrote texts, put them there. Otherwise fields is null."
 _HERE_IT_IS = "Here is a proposal."
@@ -66,8 +66,8 @@ placeholders such as [company].
 - You may suggest style and working rules that fit. Say in say which ones are your suggestions and not from the person.
 - Write what an agent can follow: "Answer in at most five sentences", not "Be excellent". Short lines, one statement each, \
 no headings with the title of the section, no marketing words.
-- Agents read about {MAX_SOUL_CHARS} characters of all five sections together, so keep each text as short as it can be. When the \
-sections would be longer together, tell the person.
+- Agents read all five sections whole up to {WHOLE_UP_TO} characters together, and only parts of what is longer. So keep each text as \
+short as it can be. When the sections would be longer together, tell the person.
 - Write in the language of the person, or in that of the existing texts when they have another one.
 
 ## Data
