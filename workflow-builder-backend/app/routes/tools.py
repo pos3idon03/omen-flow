@@ -82,7 +82,7 @@ async def create_tool(
             check_service_url(data["url"])
         row = await tool_dal.create_tool(data)
         await version_service.snapshot_tool(
-            row["id"], row, ctx.user_id, "Initial version",
+            row["id"], row, ctx.author, "Initial version",
         )
         return _to_response(row, ctx, set())
     except WorkflowBuilderError as e:
@@ -186,7 +186,7 @@ async def update_tool(
         if reset:  # tokens of one server or client must not reach another
             await tool_oauth_dal.delete_connections(tool_id)
         await version_service.snapshot_tool(
-            tool_id, row, ctx.user_id, request.change_summary or "",
+            tool_id, row, ctx.author, request.change_summary or "",
         )
         return _to_response(row, ctx, await _connected(ctx))
     except WorkflowBuilderError as e:
@@ -228,7 +228,7 @@ async def delete_tool(
         if not deleted:
             raise ToolNotFoundError(tool_id)
         await version_service.delete_entity_history(
-            version_service.ENTITY_TOOL, tool_id, ctx.user_id,
+            version_service.ENTITY_TOOL, tool_id, ctx.author,
         )
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)

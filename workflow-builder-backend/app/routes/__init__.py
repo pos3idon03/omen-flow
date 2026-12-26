@@ -47,7 +47,9 @@ from app.routes.export import router as export_router
 from app.routes.simulator import router as simulator_router
 from app.routes.user_triggers import router as user_triggers_router
 from app.routes.versions import (
+    agent_version_router,
     prompt_version_router,
+    skill_version_router,
     tool_version_router,
 )
 
@@ -240,6 +242,8 @@ def register_routers(app: FastAPI) -> None:
         tags=["Tool Versions"],
         dependencies=_p,
     )
+    app.include_router(agent_version_router, prefix="/agents", tags=["Agent Versions"], dependencies=_p)
+    app.include_router(skill_version_router, prefix="/skills", tags=["Skill Versions"], dependencies=_p)
     app.include_router(
         simulator_router,
         tags=["Simulator V2"],

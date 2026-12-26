@@ -4,6 +4,8 @@ import { Loader2, RotateCcw } from 'lucide-react';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
 import { getVersion, getVersionDiff, revertVersion } from '../../api/versions';
+import type { EntityType } from '../../api/versions';
+import { useUIStore } from '../../stores/uiStore';
 import type { VersionSummary, VersionDetail, DiffResponse } from '../../types/version';
 
 type Tab = 'diff' | 'snapshot';
@@ -11,7 +13,7 @@ type Tab = 'diff' | 'snapshot';
 interface Props {
   open: boolean;
   onClose: () => void;
-  entityType: 'prompt' | 'tool';
+  entityType: EntityType;
   entityId: string;
   version: VersionSummary | null;
   onReverted?: () => void;
@@ -27,6 +29,7 @@ function DiffLine({ line }: { line: string }) {
 
 export default function VersionDiffModal({ open, onClose, entityType, entityId, version, onReverted }: Props) {
   const canBuild = useCanBuild();
+  const addToast = useUIStore((s) => s.addToast);
   const [tab, setTab] = useState<Tab>('diff');
   const [diff, setDiff] = useState<DiffResponse | null>(null);
   const [detail, setDetail] = useState<VersionDetail | null>(null);
@@ -56,8 +59,8 @@ export default function VersionDiffModal({ open, onClose, entityType, entityId, 
       await revertVersion(entityType, entityId, version.sha, `Reverted to ${version.short_sha}`);
       onReverted?.();
       onClose();
-    } catch {
-      /* toast handled upstream */
+    } catch (err) {
+      addToast((err as Error).message, 'error');
     } finally {
       setReverting(false);
     }

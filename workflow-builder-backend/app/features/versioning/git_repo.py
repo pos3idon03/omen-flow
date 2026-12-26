@@ -155,15 +155,16 @@ class GitVersionRepo:
         repo = self.ensure_repo()
         return repo.git.show(f"{_checked(sha)}:{rel_path}")
 
-    async def diff_to_current(self, sha: str, rel_path: str) -> str:
-        """Unified diff between a historical commit and HEAD for a file."""
-        return await asyncio.to_thread(
-            self._diff_to_current_sync, sha, rel_path,
-        )
+    async def show_current(self, rel_path: str) -> str | None:
+        """The newest content of a file, or None when it has no version or was deleted."""
+        return await asyncio.to_thread(self._show_current_sync, rel_path)
 
-    def _diff_to_current_sync(self, sha: str, rel_path: str) -> str:
+    def _show_current_sync(self, rel_path: str) -> str | None:
         repo = self.ensure_repo()
-        return repo.git.diff(_checked(sha), "HEAD", "--", rel_path)
+        try:
+            return repo.git.show(f"HEAD:{rel_path}")
+        except git.GitCommandError:
+            return None
 
     async def diff(self, sha_old: str, sha_new: str, rel_path: str) -> str:
         """Unified diff between two commits for a file."""

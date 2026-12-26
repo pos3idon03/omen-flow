@@ -31,22 +31,19 @@ from app.dtos.agent_dto import (
 from app.dtos.execution_dto import StartRunResponse
 from app.features.agents import agent_planner_history, agent_planner_turns, planning_runs
 from app.features.agents.agent_access_manager import ensure_may_use
+from app.features.agents.config_checks import check_agent_config
 from app.features.agents.general_agent import GENERAL_AGENT_ID
-from app.features.approvals.approval_settings import validate_approval_settings
-from app.features.templates.placement import validate_artifacts
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context, require_builder_dep
 from app.features.queue import queue_manager
-from app.features.rag.conversation_stores import check_connection
+from app.features.versioning import version_service
 from app.features.workflow import chat_turns, deleted_conversations, reviewer_questions
 from app.features.workflow.agent_tester import new_chat_id, save_question
-from app.features.workflow.llm_provider import validate_model_address
 from app.routes.owned import own_thread
 from app.routes.queue_once import queue_once, sent
 from app.routes.refusal import Refusal
 from app.routes.start_run import start_run
-from app.models.prompt import prompt_of
 from app.utils.answer_words import rejection
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -169,9 +166,8 @@ async def delete_planner_conversation(
     "",
     response_model=AgentResponse,
     status_code=201,
-    dependencies=[Depends(require_builder_dep)],
 )
-async def create_agent(request: CreateAgentRequest):
+async def create_agent(request: CreateAgentRequest, ctx: AuthContext = Depends(require_builder_dep)):
     """Create a new standalone agent."""
     data: dict[str, Any] = {
         "id": str(uuid.uuid4()),
@@ -182,12 +178,9 @@ async def create_agent(request: CreateAgentRequest):
     if request.department_id:
         data["department_id"] = request.department_id
     try:
-        prompt_of(request.config)
-        await validate_approval_settings(request.config)
-        await validate_artifacts(request.config)
-        await check_connection(request.config)
-        await validate_model_address(request.config)
+        await check_agent_config(request.config)
         row = await agent_dal.create_agent(data)
+        await version_service.record(version_service.ENTITY_AGENT, row, ctx.author)
         return _to_response(row)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
@@ -212,26 +205,22 @@ async def get_agent(agent_id: str):
     return _to_response(row)
 
 
-@router.put(
-    "/{agent_id}",
-    response_model=AgentResponse,
-    dependencies=[Depends(require_builder_dep)],
-)
-async def update_agent(agent_id: str, request: UpdateAgentRequest):
+@router.put("/{agent_id}", response_model=AgentResponse)
+async def update_agent(
+    agent_id: str, request: UpdateAgentRequest, ctx: AuthContext = Depends(require_builder_dep),
+):
     """Update a standalone agent's name, description, or configuration."""
     updates = request.model_dump(exclude_none=True)
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
     try:
         config = updates.get("config") or {}
-        prompt_of(config)
-        await validate_approval_settings(config)
-        await validate_artifacts(config)
-        await check_connection(config)
-        await validate_model_address(config)
+        await check_agent_config(config)
+        before = await agent_dal.get_agent(agent_id)
         row = await agent_dal.update_agent(agent_id, updates)
         if not row:
             raise HTTPException(status_code=404, detail="Agent not found")
+        await version_service.record(version_service.ENTITY_AGENT, row, ctx.author, before)
         return _to_response(row)
     except HTTPException:
         raise
@@ -239,8 +228,8 @@ async def update_agent(agent_id: str, request: UpdateAgentRequest):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{agent_id}", status_code=204, dependencies=[Depends(require_builder_dep)])
-async def delete_agent(agent_id: str):
+@router.delete("/{agent_id}", status_code=204)
+async def delete_agent(agent_id: str, ctx: AuthContext = Depends(require_builder_dep)):
     """Delete a standalone agent. The general agent stays: everybody's chat needs it."""
     row = await agent_dal.get_agent(agent_id)  # its id, because Postgres also accepts other spellings of a UUID
     if row and row["id"] == GENERAL_AGENT_ID:
@@ -251,6 +240,7 @@ async def delete_agent(agent_id: str):
     deleted = await agent_dal.delete_agent(agent_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Agent not found")
+    await version_service.delete_entity_history(version_service.ENTITY_AGENT, row["id"] if row else agent_id, ctx.author)
 
 
 # ---------------------------------------------------------------------------

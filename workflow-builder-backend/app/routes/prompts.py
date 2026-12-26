@@ -43,7 +43,7 @@ async def create_prompt(
         }
         row = await prompt_dal.create_prompt(data)
         await version_service.snapshot_prompt(
-            row["id"], row, ctx.user_id, "Initial version",
+            row["id"], row, ctx.author, "Initial version",
         )
         return _to_response(row)
     except WorkflowBuilderError as e:
@@ -99,7 +99,7 @@ async def update_prompt(
         if not row:
             raise PromptNotFoundError(prompt_id)
         await version_service.snapshot_prompt(
-            prompt_id, row, ctx.user_id, request.change_summary or "",
+            prompt_id, row, ctx.author, request.change_summary or "",
         )
         return _to_response(row)
     except WorkflowBuilderError as e:
@@ -117,7 +117,7 @@ async def delete_prompt(
         if not deleted:
             raise PromptNotFoundError(prompt_id)
         await version_service.delete_entity_history(
-            version_service.ENTITY_PROMPT, prompt_id, ctx.user_id,
+            version_service.ENTITY_PROMPT, prompt_id, ctx.author,
         )
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)

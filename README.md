@@ -65,6 +65,7 @@ The application is **dockerized** and runs as a set of microservices.
 
 - **LLM configs**: CRUD and test connection for LLM provider configurations (used by workflow nodes and planner).
 - **Prompts**: CRUD for reusable prompt templates. An agent that takes one keeps its own text and stays linked: its Prompt tab says when the library has a newer version, compares the two and updates when you choose to. **Used by** on the Prompts and Skills pages lists the agents and workflow steps that use each one.
+- **Version history**: every change of a prompt, a tool's texts, an agent or a skill is kept with who made it. Each version can be compared with the current one and restored. Keys are never kept.
 ### 7. Planner
 
 - **Planner (stream)**: Natural-language workflow planning. Accepts a message and optional conversation history (and workflow ID); streams back a plan (e.g. suggested graph) via SSE. Used to generate or refine workflows from descriptions.

@@ -31,6 +31,11 @@ class AuthContext:
             workflow_access=list(claims.get("workflow_access") or []),
         )
 
+    @property
+    def author(self) -> str | None:
+        """Who made a change, as the history shows it."""
+        return self.username or self.user_id
+
     def has_platform_role(self) -> bool:
         if self.unrestricted:
             return True

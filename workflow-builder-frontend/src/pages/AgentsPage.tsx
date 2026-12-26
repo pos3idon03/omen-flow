@@ -14,9 +14,10 @@ import SortableHeader from '../components/shared/SortableHeader';
 import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
+import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
 import ImportPreviewModal from '../components/exchange/ImportPreviewModal';
 import ImportReportModal from '../components/exchange/ImportReportModal';
-import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload, Sparkles } from 'lucide-react';
+import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload, Sparkles, History } from 'lucide-react';
 import { getDefaultConfig } from '../utils/nodeDefaults';
 import { useTableSort } from '../hooks/useTableSort';
 import { useExchange } from '../hooks/useExchange';
@@ -43,6 +44,7 @@ export default function AgentsPage() {
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [plannerIntent, setPlannerIntent] = useState('');
+  const [historyOf, setHistoryOf] = useState<StandaloneAgent | null>(null);
   const [creating, setCreating] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -308,6 +310,7 @@ export default function AgentsPage() {
                         >
                           <ExternalLink size={12} />
                         </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setHistoryOf(agent)} title="Version history"><History size={12} /></Button>
                         {canBuild && (
                           <>
                             <Button
@@ -352,6 +355,17 @@ export default function AgentsPage() {
           </div>
         )}
       </div>
+
+      {historyOf && (
+        <VersionHistoryPanel
+          open
+          onClose={() => setHistoryOf(null)}
+          entityType="agent"
+          entityId={historyOf.id}
+          entityName={historyOf.name}
+          onReverted={fetchAgents}
+        />
+      )}
 
       <Modal
         open={createOpen}

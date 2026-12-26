@@ -5,10 +5,10 @@ import type {
   DiffResponse,
 } from '../types/version';
 
-type EntityType = 'prompt' | 'tool';
+export type EntityType = 'prompt' | 'tool' | 'agent' | 'skill';
 
 function prefix(entityType: EntityType): string {
-  return entityType === 'prompt' ? '/prompts' : '/tools';
+  return `/${entityType}s`;
 }
 
 export async function listVersions(

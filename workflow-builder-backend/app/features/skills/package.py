@@ -136,6 +136,14 @@ def _yaml_of(text: str) -> Any:
         raise SkillPackageError("The header of SKILL.md is not valid YAML.") from None
 
 
+def columns(skill: SkillPackage) -> dict[str, Any]:
+    """The skill as columns of its row."""
+    return {
+        "name": skill.name, "description": skill.description, "body": skill.body,
+        "header": skill.header, "files": skill.files, "has_scripts": skill.has_scripts,
+    }
+
+
 def to_skill_md(skill: SkillPackage) -> str:
     fields = {"name": skill.name, "description": skill.description, **skill.header}
     header = yaml.safe_dump(fields, sort_keys=False, allow_unicode=True, width=10**6)

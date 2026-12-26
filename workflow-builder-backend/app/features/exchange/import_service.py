@@ -18,6 +18,7 @@ from app.features.exchange.artifact_references import find_artifacts
 from app.features.exchange.tool_references import Installation, check_tools, find_tools, warn_without_role
 from app.features.rag.conversation_stores import check_connection
 from app.features.templates.placement import validate_artifacts
+from app.features.versioning import version_service
 from app.features.workflow import workflow_manager
 from app.features.workflow.llm_provider import check_keys_of_config, media_options_of, validate_model_address
 from app.graph.nodes.router_node import problem_with_shape
@@ -56,7 +57,7 @@ def validate_bundle(raw: dict[str, Any]) -> None:
         )
 
 
-async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
+async def import_bundle(raw: dict[str, Any], author: str | None = None) -> ImportBundleResponse:
     """Parse, remap, and persist all entities from a bundle."""
     warnings: list[ImportWarning] = []
     await check_bundle(raw, warnings)
@@ -73,7 +74,7 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
         existing_names.add(ref.name)
 
     for ag_data in raw.get("agents", []):
-        ref = await _import_single_agent(ag_data, here, warnings)
+        ref = await _import_single_agent(ag_data, here, warnings, author)
         created_agents.append(ref)
 
     return ImportBundleResponse(
@@ -225,6 +226,7 @@ async def _import_single_agent(
     ag_data: dict[str, Any],
     here: Installation,
     warnings: list[ImportWarning],
+    author: str | None,
 ) -> ImportedEntityRef:
     """Create a standalone agent from exported data."""
     original_id = str(ag_data.get("id", ""))
@@ -236,12 +238,13 @@ async def _import_single_agent(
     await _check_llm_reference(config, name, warnings)
 
     new_id = str(uuid.uuid4())
-    await agent_dal.create_agent({
+    row = await agent_dal.create_agent({
         "id": new_id,
         "name": name,
         "description": description,
         "config": config,
     })
+    await version_service.record(version_service.ENTITY_AGENT, row, author, summary="Imported")
     logger.info("Imported agent '%s' as %s (was %s)", name, new_id, original_id)
 
     return ImportedEntityRef(

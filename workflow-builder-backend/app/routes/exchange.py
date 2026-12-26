@@ -9,6 +9,7 @@ from app.dtos.exchange_dto import (
     ExportBundleResponse,
     ImportBundleResponse,
 )
+from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.features.exchange import export_service, import_service
 from app.utils.errors import WorkflowBuilderError
@@ -39,9 +40,8 @@ async def export_bundle(request: ExportBundleRequest):
 @router.post(
     "/import",
     response_model=ImportBundleResponse,
-    dependencies=[Depends(require_builder_dep)],
 )
-async def import_bundle(file: UploadFile = File(...)):
+async def import_bundle(file: UploadFile = File(...), ctx: AuthContext = Depends(require_builder_dep)):
     """Import workflows and/or agents from an uploaded JSON bundle file."""
     if file.content_type and file.content_type not in (
         "application/json",
@@ -66,7 +66,7 @@ async def import_bundle(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=f"Invalid JSON: {e}")
 
     try:
-        result = await import_service.import_bundle(raw)
+        result = await import_service.import_bundle(raw, ctx.author)
         return result
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)

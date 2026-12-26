@@ -162,6 +162,7 @@ Run the tests of an app with `npm test` in its folder.
 | "Use this prompt" fills the prompt and adds the ticked tools, names those it did not find or that several tools are called, leaves no field of the prompt without a value, asks before it replaces what the person wrote, drops the link to the library, names the button that saves, and saves nothing | - | `usePlannedPrompt`, `planPromptOfAgent` |
 | An agent keeps its own text of a prompt of the library, with its examples. It says when the library has a newer one or the text was changed here, shows the difference, and asks before it replaces changed text. Saving an agent never writes to the library; that has a button of its own | - | `promptLink` |
 | Prompts and skills show who uses them, and name them before they are deleted. An error is not shown as "nobody" | - | `usedBy` |
+| Agents and skills have the history that prompts and tools have. A version that cannot come back says why | - | `versionHistory` |
 | The planner page says in its title that this is a new agent, and its button creates it | - | `usePlannedPrompt` |
 | A Builder can plan the prompt of an agent that exists on its own page: what was not saved stays, saving changes this agent, and nothing of it goes to the next agent | - | `planPromptOfAgent` |
 | Going from the chat of an agent to the planner and back loses nothing: typed text, an open question or choice of tools, a reply that goes on; the sign-in keeps the text of the one that is shown | - | `planPromptOfAgent` |

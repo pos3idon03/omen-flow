@@ -97,6 +97,12 @@ TABLE = {
         GET /tools/{tool_id}/versions
         GET /tools/{tool_id}/versions/{sha}
         GET /tools/{tool_id}/versions/{sha}/diff
+        GET /agents/{agent_id}/versions
+        GET /agents/{agent_id}/versions/{sha}
+        GET /agents/{agent_id}/versions/{sha}/diff
+        GET /skills/{skill_id}/versions
+        GET /skills/{skill_id}/versions/{sha}
+        GET /skills/{skill_id}/versions/{sha}/diff
         GET /simulator/suites
         GET /simulator/suites/{suite_id}
         GET /simulator/runs
@@ -273,6 +279,8 @@ TABLE = {
         POST /exchange/import
         POST /prompts/{prompt_id}/versions/{sha}/revert
         POST /tools/{tool_id}/versions/{sha}/revert
+        POST /agents/{agent_id}/versions/{sha}/revert
+        POST /skills/{skill_id}/versions/{sha}/revert
         POST /workflows/{workflow_id}/compile
         POST /simulator/analyze/{entity_type}/{entity_id}
         POST /simulator/suites
