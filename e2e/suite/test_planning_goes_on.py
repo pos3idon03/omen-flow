@@ -212,7 +212,9 @@ def test_the_agent_planner_goes_on_through_a_reload_and_a_lost_connection(worksh
     page.context.set_offline(False)
     expect(page.get_by_text(f"Clerk {word}")).to_be_visible(timeout=SLOW)
     expect(page.get_by_text(f"Clerk {word}")).to_have_count(1)
-    assert len(records("model", "agent", word)) == 2, "The planner has worked twice"
+    looks = records("model", "agent", word, "Somebody is about to build a new AI agent")
+    assert len(looks) == 1, "Similar agents were not looked for once"
+    assert len(records("model", "agent", word)) - len(looks) == 2, "The planner has worked twice"
 
 
 def test_the_window_of_a_workflow_shows_its_run_again(workshop, screen):
