@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.dal import agent_dal, prompt_dal, skill_dal, tool_dal
-from app.features.agents.config_checks import check_agent_config
+from app.features.auth.context import AuthContext
 from app.features.skills import package
 from app.features.versioning.git_repo import version_repo
 from app.features.versioning.secrets import with_secrets_of
@@ -204,10 +204,11 @@ async def revert(
     sha: str,
     user_id: str | None = None,
     summary: str = "",
+    ctx: AuthContext | None = None,
 ) -> dict[str, Any]:
     """Restore the DB row to the state at *sha* and commit a new version.
 
-    Returns the restored snapshot dict.
+    Returns the restored snapshot dict. ``ctx`` is needed for an agent: a restore may become a draft of that person.
     """
     snapshot = await get_version(entity_type, entity_id, sha)
 
@@ -221,7 +222,7 @@ async def revert(
         revert_msg = summary or f"Revert to {sha[:8]}"
         await snapshot_tool(entity_id, snapshot, user_id, revert_msg)
     elif entity_type == ENTITY_AGENT:
-        await _restore_agent(entity_id, snapshot, user_id, summary or f"Revert to {sha[:8]}")
+        await _restore_agent(entity_id, snapshot, ctx, summary or f"Revert to {sha[:8]}")
     elif entity_type == ENTITY_SKILL:
         await _restore_skill(entity_id, snapshot, user_id, summary or f"Revert to {sha[:8]}")
     else:
@@ -230,18 +231,15 @@ async def revert(
     return snapshot
 
 
-async def _restore_agent(agent_id: str, snapshot: dict[str, Any], author: str | None, summary: str) -> None:
+async def _restore_agent(agent_id: str, snapshot: dict[str, Any], ctx: AuthContext, summary: str) -> None:
     """The rules may have changed since that version, so it is checked like any other change."""
+    from app.features.agents import publishing  # which records versions
+
     now = await agent_dal.get_agent(agent_id)
-    if now:
-        config = with_secrets_of(now.get("config") or {}, snapshot["config"])
-        await check_agent_config(config)
-        row = await agent_dal.update_agent(
-            agent_id, {"name": snapshot["name"], "description": snapshot["description"], "config": config},
-        )
-    if not now or not row:
+    if not now:
         raise WorkflowBuilderError("Agent not found", status_code=404)
-    await record(ENTITY_AGENT, row, author, now, summary)
+    config = with_secrets_of(now.get("config") or {}, snapshot["config"])
+    await publishing.restore(now, {**snapshot, "config": config}, ctx, summary)
 
 
 async def _restore_skill(skill_id: str, snapshot: dict[str, Any], author: str | None, summary: str) -> None:

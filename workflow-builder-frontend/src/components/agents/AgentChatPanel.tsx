@@ -51,6 +51,9 @@ interface Progress {
   tools: string[];
 }
 
+/** As the server names them. */
+const DRAFT_THREAD = /^ag-.{8}-draft-/;
+
 const NOT_FOLLOWED =
   'This run can no longer be followed here, so its saved messages are shown.';
 
@@ -111,6 +114,8 @@ interface AgentChatPanelProps {
   onRunChange?: () => void;
   /** False while another panel is shown in its place. */
   active?: boolean;
+  /** The agent has a draft: a new thread tests it. */
+  withDraft?: boolean;
 }
 
 function ThinkingBlock({ entries }: { entries: ThinkingEntry[] }) {
@@ -154,6 +159,7 @@ export default function AgentChatPanel({
   onThreadChange,
   onRunChange,
   active = true,
+  withDraft = false,
 }: AgentChatPanelProps) {
   const [message, setMessage] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -692,13 +698,13 @@ export default function AgentChatPanel({
     setAttachments([]);
 
     void begin(
-      (requestId) => startAgentRun(agentId, userMsg, threadId, sentAttachments, requestId),
+      (requestId) => startAgentRun(agentId, userMsg, threadId, sentAttachments, requestId, ...(withDraft ? [true] : [])),
       (reason) => {
         takeBack(reason);
         refuse(reason);
       },
     );
-  }, [message, attachments, running, loadingHistory, agentId, threadId, begin, refuse, clearStreaming, stopFollowing, reset, tell]);
+  }, [message, attachments, running, loadingHistory, agentId, threadId, withDraft, begin, refuse, clearStreaming, stopFollowing, reset, tell]);
 
   const handleStop = () => {
     const runThread = runThreadRef.current;
@@ -755,6 +761,11 @@ export default function AgentChatPanel({
           {threadId && (
             <span className="text-xs text-ink-subtle">
               Thread: {threadId.slice(0, 12)}...
+            </span>
+          )}
+          {withDraft && (
+            <span className="text-xs text-warning">
+              {!threadId || DRAFT_THREAD.test(threadId) ? 'Tests the draft' : 'With the published agent. A new chat tests the draft.'}
             </span>
           )}
         </div>

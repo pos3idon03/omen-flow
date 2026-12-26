@@ -603,6 +603,15 @@ class AgentOfStepGoneError(WorkflowBuilderError):
         )
 
 
+class DraftChangedError(WorkflowBuilderError):
+    """The draft of an agent is not the one any more that the person looked at."""
+
+    code = "draft_changed"
+
+    def __init__(self) -> None:
+        super().__init__("This draft was changed since you opened it. Please look at it again.", status_code=409)
+
+
 class InvalidNodeConfigError(WorkflowBuilderError):
     def __init__(self, node_type: str, detail: str):
         super().__init__(f"Invalid config for node type '{node_type}': {detail}", status_code=400)

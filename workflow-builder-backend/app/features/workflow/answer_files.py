@@ -89,7 +89,7 @@ async def choose_for_agent(agent_id: str, thread_id: str, answer: str, files: li
     if not linked:
         return Chosen(files)
     try:
-        config = (await agent_dal.get_agent(agent_id))["config"] or {}
+        config = (await agent_dal.get_agent_of_chat(agent_id, thread_id))["config"] or {}
         chosen = _guarded(linked, set(), {"pii_guard_config": config.get("pii_guard_config"), "nodes": []})
         chosen.held = _marks(file for file in links if answer_sender.key_of(file["storage_path"]) in chosen.held)
     except Exception as exc:

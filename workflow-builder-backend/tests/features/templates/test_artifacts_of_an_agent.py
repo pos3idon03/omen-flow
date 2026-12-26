@@ -88,8 +88,9 @@ def test_the_logo_is_small_and_at_the_bottom_right_unless_somebody_chose():
     ("post", "/agents", {"name": "A"}), ("put", "/agents/a-1", {}), ("post", "/workflows/w-1/nodes", {"node_type": "agent", "name": "A"}),
     ("put", "/workflows/w-1/nodes/n-1", {}),
 ])
-async def test_every_way_to_save_an_agent_checks_it(client, as_role, method, path, body):
+async def test_every_way_to_save_an_agent_checks_it(client, as_role, fake_db, method, path, body):
     as_role("Builder")
+    fake_db.seed("standalone_agents", {"id": "a-1", "name": "A", "description": "", "config": {}})
     answer = await getattr(client, method)(path, json={**body, "config": {"template_ids": [L, L2]}})
     assert answer.status_code == 422 and "only one logo" in answer.text
 

@@ -3,6 +3,7 @@ import { useCanBuild } from '../../hooks/useRole';
 import { Loader2, RotateCcw } from 'lucide-react';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
+import DiffText from '../shared/DiffText';
 import { getVersion, getVersionDiff, revertVersion } from '../../api/versions';
 import type { EntityType } from '../../api/versions';
 import { useUIStore } from '../../stores/uiStore';
@@ -19,14 +20,6 @@ interface Props {
   onReverted?: () => void;
   /** Only to compare. */
   readOnly?: boolean;
-}
-
-function DiffLine({ line }: { line: string }) {
-  let cls = 'text-ink-muted';
-  if (line.startsWith('+') && !line.startsWith('+++')) cls = 'text-success bg-success-soft';
-  else if (line.startsWith('-') && !line.startsWith('---')) cls = 'text-danger bg-danger-soft';
-  else if (line.startsWith('@@')) cls = 'text-info';
-  return <div className={`px-3 py-0.5 font-mono text-xs whitespace-pre-wrap ${cls}`}>{line}</div>;
 }
 
 export default function VersionDiffModal({ open, onClose, entityType, entityId, version, onReverted, readOnly = false }: Props) {
@@ -107,9 +100,7 @@ export default function VersionDiffModal({ open, onClose, entityType, entityId, 
             {tab === 'diff' && diff && (
               diff.diff.trim() ? (
                 <div className="py-2">
-                  {diff.diff.split('\n').map((line, i) => (
-                    <DiffLine key={i} line={line} />
-                  ))}
+                  <DiffText diff={diff.diff} />
                 </div>
               ) : (
                 <p className="p-4 text-sm text-ink-subtle">No changes from current version.</p>

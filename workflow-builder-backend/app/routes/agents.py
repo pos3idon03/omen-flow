@@ -9,28 +9,31 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.dal import agent_dal, agent_chat_dal
 from app.dtos.agent_dto import (
-    AgentPlannerRequest,
+    AgentApprovalRequest,
     AgentChatHistoryResponse,
     AgentChatMessage,
     AgentChatRequest,
+    AgentDraftResponse,
     AgentListResponse,
-    AgentResumeRequest,
+    AgentPlannerRequest,
     AgentResponse,
+    AgentResumeRequest,
     AgentThreadListResponse,
     AgentThreadSummary,
+    AskForApprovalRequest,
     CreateAgentRequest,
-
+    DraftRequest,
     PlannerConversationListResponse,
     PlannerConversationResponse,
     PlannerMessageResponse,
-
+    SendBackRequest,
     StartAgentPlannerResponse,
     UpdateAgentRequest,
     UpdatePlannerConversationRequest,
 )
 from app.dtos.execution_dto import StartRunResponse
 from app.dtos.uses_dto import StepUse, UsesResponse
-from app.features.agents import agent_planner_history, agent_planner_turns, planning_runs
+from app.features.agents import agent_planner_history, agent_planner_turns, planning_runs, publishing
 from app.features.agents.agent_access_manager import ensure_may_use
 from app.features.agents.config_checks import check_agent_config
 from app.features.agents.general_agent import GENERAL_AGENT_ID
@@ -228,21 +231,15 @@ async def agent_uses(agent_id: str):
 async def update_agent(
     agent_id: str, request: UpdateAgentRequest, ctx: AuthContext = Depends(require_builder_dep),
 ):
-    """Update a standalone agent's name, description, or configuration."""
+    """Update a standalone agent's name, description, or configuration.
+
+    When its changes need approval, they go to its draft: the answer has the agent as it runs, and ``draft_state``.
+    """
     updates = request.model_dump(exclude_none=True)
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
     try:
-        config = updates.get("config") or {}
-        await check_agent_config(config)
-        before = await agent_dal.get_agent(agent_id)
-        row = await agent_dal.update_agent(agent_id, updates)
-        if not row:
-            raise HTTPException(status_code=404, detail="Agent not found")
-        await version_service.record(version_service.ENTITY_AGENT, row, ctx.author, before)
-        return _to_response(row)
-    except HTTPException:
-        raise
+        return _to_response(await publishing.save(await _agent(agent_id), updates, ctx))
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
@@ -261,10 +258,57 @@ async def delete_agent(agent_id: str, ctx: AuthContext = Depends(require_builder
             await check_unused(str(row["id"]))
         except WorkflowBuilderError as e:
             raise HTTPException(status_code=e.status_code, detail=e.message)
+        if row.get("needs_approval") and not ctx.can_manage_roles():
+            raise HTTPException(status_code=403, detail="Changes of this agent need approval, so only an Admin can delete it.")
     deleted = await agent_dal.delete_agent(agent_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Agent not found")
     await version_service.delete_entity_history(version_service.ENTITY_AGENT, row["id"] if row else agent_id, ctx.author)
+
+
+# ---------------------------------------------------------------------------
+# Publishing
+# ---------------------------------------------------------------------------
+
+
+@router.put("/{agent_id}/approval", response_model=AgentResponse)
+async def set_approval(agent_id: str, request: AgentApprovalRequest, ctx: AuthContext = Depends(require_builder_dep)):
+    """Say whether changes of an agent need approval. Only an Admin can turn it off."""
+    return await _published(publishing.set_needs_approval(await _agent(agent_id), request.needs_approval, ctx))
+
+
+@router.get("/{agent_id}/draft", response_model=AgentDraftResponse)
+async def get_draft(agent_id: str, ctx: AuthContext = Depends(require_builder_dep)):
+    """Return the saved change that no run uses yet, and how it differs from the agent."""
+    row = await _agent(agent_id)
+    try:
+        return AgentDraftResponse(**publishing.details(row, ctx))
+    except WorkflowBuilderError as e:
+        raise Refusal(e)
+
+
+@router.post("/{agent_id}/draft/ask", response_model=AgentResponse)
+async def ask_for_approval(agent_id: str, request: AskForApprovalRequest, ctx: AuthContext = Depends(require_builder_dep)):
+    """Ask for the approval of the draft."""
+    return await _published(publishing.ask(await _agent(agent_id), request.note, ctx))
+
+
+@router.post("/{agent_id}/draft/publish", response_model=AgentResponse)
+async def publish_draft(agent_id: str, request: DraftRequest, ctx: AuthContext = Depends(require_builder_dep)):
+    """Make the draft the agent. When that needs approval, this is it: not for those who changed the draft."""
+    return await _published(publishing.publish(await _agent(agent_id), request.revision, ctx))
+
+
+@router.post("/{agent_id}/draft/send-back", response_model=AgentResponse)
+async def send_draft_back(agent_id: str, request: SendBackRequest, ctx: AuthContext = Depends(require_builder_dep)):
+    """Do not approve the draft, and say why."""
+    return await _published(publishing.send_back(await _agent(agent_id), request.revision, request.note, ctx))
+
+
+@router.post("/{agent_id}/draft/discard", response_model=AgentResponse, dependencies=[Depends(require_builder_dep)])
+async def discard_draft(agent_id: str, request: DraftRequest):
+    """Delete the draft. The agent stays as it is."""
+    return await _published(publishing.discard(await _agent(agent_id), request.revision))
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +330,9 @@ async def start_chat(
     ctx: AuthContext = Depends(get_auth_context),
 ):
     """Enqueue a message to a standalone agent. Its answer comes on ``/runs/{run_id}/events``."""
-    thread_id = request.thread_id or new_chat_id(agent_id)
+    thread_id = request.thread_id or new_chat_id(agent_id, with_draft=request.with_draft)
+    if agent_dal.is_draft_chat(thread_id) and not ctx.can_mutate_workflows():
+        raise HTTPException(status_code=403, detail="Builder role or higher required")
     attachments = [a.model_dump() for a in request.attachments] or None
 
     async def enqueue(run_id: str, **job: Any) -> None:
@@ -375,6 +421,20 @@ async def delete_chat_thread(agent_id: str, thread_id: str):
 # Helpers
 # ---------------------------------------------------------------------------
 
+async def _agent(agent_id: str) -> dict[str, Any]:
+    row = await agent_dal.get_agent(agent_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return row
+
+
+async def _published(change: Awaitable[dict[str, Any]]) -> AgentResponse:
+    try:
+        return _to_response(await change)
+    except WorkflowBuilderError as e:
+        raise Refusal(e)
+
+
 def _to_response(row: dict[str, Any]) -> AgentResponse:
     return AgentResponse(
         id=row["id"],
@@ -384,6 +444,8 @@ def _to_response(row: dict[str, Any]) -> AgentResponse:
         department_id=row.get("department_id"),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
+        needs_approval=bool(row.get("needs_approval")),
+        draft_state=(row.get("draft") or {}).get("state"),
     )
 
 

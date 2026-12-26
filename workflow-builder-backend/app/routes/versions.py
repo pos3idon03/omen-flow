@@ -68,15 +68,16 @@ async def _revert_version(
     entity_id: str,
     sha: str,
     request: RevertRequest,
-    user_id: str | None,
+    ctx: AuthContext,
 ) -> VersionDetailResponse:
     try:
         snapshot = await version_service.revert(
             entity_type,
             entity_id,
             sha,
-            user_id=user_id,
+            user_id=ctx.author,
             summary=request.change_summary,
+            ctx=ctx,
         )
     except WorkflowBuilderError as exc:
         raise Refusal(exc) from None
@@ -125,7 +126,7 @@ def _router_of(entity_type: str) -> APIRouter:
         ctx: AuthContext = Depends(require_builder_dep),
     ):
         """Restore a version. That is a new version too, so it can be taken back."""
-        return await _revert_version(entity_type, entity_id, sha, request or RevertRequest(), ctx.author)
+        return await _revert_version(entity_type, entity_id, sha, request or RevertRequest(), ctx)
 
     return router
 

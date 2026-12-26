@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCanBuild } from '../hooks/useRole';
 import { useOnce } from '../hooks/useOnce';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAgentStore } from '../stores/agentStore';
 import { useLLMStore } from '../stores/llmStore';
 import { modelOf } from '../utils/savedModel';
@@ -25,6 +25,12 @@ import { useTableSort } from '../hooks/useTableSort';
 import { useExchange } from '../hooks/useExchange';
 import type { StandaloneAgent } from '../types/agent';
 import { askFirst } from '../components/shared/askFirst';
+
+const DRAFT_BADGES = {
+  draft: { label: 'Draft', className: 'bg-surface-sunken text-ink-muted' },
+  waiting: { label: 'Waits for approval', className: 'bg-warning-soft text-warning' },
+  sent_back: { label: 'Sent back', className: 'bg-danger-soft text-danger' },
+};
 
 export default function AgentsPage() {
   const navigate = useNavigate();
@@ -50,6 +56,8 @@ export default function AgentsPage() {
   const [historyOf, setHistoryOf] = useState<StandaloneAgent | null>(null);
   const [creating, setCreating] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const waiting = agents.filter((agent) => agent.draft_state === 'waiting');
 
   const {
     exporting,
@@ -231,6 +239,15 @@ export default function AgentsPage() {
           />
         </div>
 
+        {canBuild && waiting.length > 0 && (
+          <p role="status" className="mb-4 rounded-lg bg-warning-soft p-3 text-sm text-warning">
+            Waiting for approval by another person:{' '}
+            {waiting.map((agent, i) => (
+              <span key={agent.id}>{i > 0 && ', '}<Link to={`/agents/${agent.id}`} className="font-semibold underline">{agent.name}</Link></span>
+            ))}
+          </p>
+        )}
+
         {loading && agents.length === 0 && (
           <div className="flex items-center justify-center h-64">
             <Loader2 className="animate-spin text-accent-ink" size={32} />
@@ -285,6 +302,11 @@ export default function AgentsPage() {
                       >
                         <Bot size={14} className="text-accent-ink shrink-0" />
                         {agent.name}
+                        {agent.draft_state && (
+                          <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${DRAFT_BADGES[agent.draft_state].className}`}>
+                            {DRAFT_BADGES[agent.draft_state].label}
+                          </span>
+                        )}
                       </button>
                     </td>
                     <td className="py-3 px-4 text-ink-muted max-w-[300px] truncate">
@@ -364,7 +386,7 @@ export default function AgentsPage() {
         <UsedByModal
           name={usesOpen.name}
           load={() => usesOfAgent(usesOpen.id)}
-          note="A change of the agent reaches the steps with 'Always the newest' at once. The others stay on their version."
+          note="A change of the agent reaches the steps with 'Always the newest' at once, or when it is published. The others stay on their version."
           onClose={() => setUsesOpen(null)}
         />
       )}

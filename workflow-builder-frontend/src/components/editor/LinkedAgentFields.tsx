@@ -102,7 +102,9 @@ export default function LinkedAgentFields({ config, onConfigChange }: LinkedAgen
             ]}
           />
           <div role="status" className={`rounded-lg p-3 text-sm ${isBehind ? 'bg-warning-soft text-warning' : 'bg-surface-sunken text-ink-muted'}`}>
-            {!fixed && 'Every saved change of the agent reaches this step at once.'}
+            {!fixed && (agent?.needs_approval
+              ? 'Every change of the agent reaches this step once another person has approved it.'
+              : 'Every saved change of the agent reaches this step at once.')}
             {fixed && !isBehind && 'This step stays on this version when the agent changes.'}
             {isBehind && 'The agent has a newer version. This step stays on its own until you choose another.'}
             {isBehind && (

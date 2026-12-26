@@ -255,3 +255,13 @@ async def test_with_the_guard_the_model_gets_no_personal_data(chat, monkeypatch)
         assert "Who is [REDACTED_EMAIL]?" in given and "ann@example.com" not in given
     assert said(events, "tool_call") == ["searxng_search"]
     assert said(events, "chunk") == said(events, "done") == [chat.saved()] == ["Nobody knows."]
+
+
+async def test_a_test_of_a_draft_talks_to_the_draft_and_everybody_else_to_the_agent(chat):
+    row = chat.db.rows("standalone_agents")[0]
+    draft = {"name": "New", "description": "", "config": {**row["config"], "prompt": {"role": "You are the DRAFT."}}, "state": "draft"}
+    chat.db.table("standalone_agents").update({"needs_approval": True, "draft": draft}).eq("id", chat.agent).execute()
+    await chat.say("Hi", "Hello.")
+    assert "DRAFT" not in str(chat.model.calls)
+    await chat.say("Hi", "Hello.", with_draft=True)
+    assert "You are the DRAFT." in str(chat.model.calls)

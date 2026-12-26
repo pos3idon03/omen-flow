@@ -67,9 +67,11 @@ def changed_parts(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     return sorted({"prompt" if k.startswith("prompt_") else k.replace("_", " ") for k in changed})
 
 
-def readable_diff(old: dict[str, Any], new: dict[str, Any]) -> str:
+def readable_diff(
+    old: dict[str, Any], new: dict[str, Any], old_name: str = "this version", new_name: str = "current",
+) -> str:
     """A unified diff in which each line of a text is a line. In JSON a whole text is one."""
-    return "\n".join(difflib.unified_diff(_lines(old), _lines(new), "this version", "current", lineterm=""))
+    return "\n".join(difflib.unified_diff(_lines(old), _lines(new), old_name, new_name, lineterm=""))
 
 
 def _lines(value: Any, indent: str = "") -> list[str]:

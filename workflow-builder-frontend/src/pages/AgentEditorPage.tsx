@@ -6,6 +6,7 @@ import type { StandaloneAgent } from '../types/agent';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import AgentConfigTabs from '../components/agents/AgentConfigTabs';
+import PublishingBar from '../components/agents/PublishingBar';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
 import AgentChatSidebar from '../components/agents/AgentChatSidebar';
 import AgentPlannerChatPanel from '../components/agents/AgentPlannerChatPanel';
@@ -14,8 +15,6 @@ import ReplacePromptModal from '../components/agents/ReplacePromptModal';
 import { useFillPrompt } from '../hooks/useFillPrompt';
 import { useCanBuild } from '../hooks/useRole';
 import { ArrowLeft, Loader2, GripHorizontal, MessageSquare, Sparkles } from 'lucide-react';
-
-const SAVE_LABEL = 'Save Changes';
 
 /**
  * Out of sight and out of reach, but with its layout, and so its scroll position. Buttons fade `visibility` too
@@ -55,7 +54,20 @@ function AgentEditor({ id }: { id?: string }) {
   const [plannerOpened, setPlannerOpened] = useState(false);
   const [plannerConversationId, setPlannerConversationId] = useState<string | null>(null);
   const [plannerRefreshKey, setPlannerRefreshKey] = useState(0);
-  const { promptFilled, handleUsePrompt, replaceQuestion } = useFillPrompt(config, setConfig, SAVE_LABEL);
+  const saveLabel = agent?.needs_approval || agent?.draft_state ? 'Save Draft' : 'Save Changes';
+  const { promptFilled, handleUsePrompt, replaceQuestion } = useFillPrompt(config, setConfig, saveLabel);
+
+  /** With the agent, or its draft. */
+  const fill = useCallback((shown: Pick<StandaloneAgent, 'name' | 'description'> & { config: Record<string, unknown> }) => {
+    setName(shown.name);
+    setDescription(shown.description);
+    setConfig(shown.config);
+  }, []);
+
+  const handlePublishing = (updated: StandaloneAgent, isDiscarded: boolean) => {
+    setAgent(updated);
+    if (isDiscarded) fill(updated);
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -63,12 +75,11 @@ function AgentEditor({ id }: { id?: string }) {
     setLoading(true);
     agentApi
       .getAgent(id)
-      .then((a) => {
+      .then(async (a) => ({ a, shown: canBuild && a.draft_state ? await agentApi.getDraft(id) : a }))
+      .then(({ a, shown }) => {
         if (left) return;
         setAgent(a);
-        setName(a.name);
-        setDescription(a.description);
-        setConfig(a.config);
+        fill(shown);
         setDepartmentId(a.department_id || '');
       })
       .catch((err) => {
@@ -78,7 +89,7 @@ function AgentEditor({ id }: { id?: string }) {
       })
       .finally(() => { if (!left) setLoading(false); });
     return () => { left = true; };
-  }, [id, addToast, navigate]);
+  }, [id, canBuild, fill, addToast, navigate]);
 
   const [followers, setFollowers] = useState(0);
   useEffect(() => {
@@ -102,7 +113,7 @@ function AgentEditor({ id }: { id?: string }) {
         config: latest,
       });
       setAgent(updated);
-      addToast('Agent saved', 'success');
+      addToast(updated.draft_state ? 'Draft saved' : 'Agent saved', 'success');
     } catch (err) {
       setSaveError((err as Error).message);
     } finally {
@@ -214,12 +225,7 @@ function AgentEditor({ id }: { id?: string }) {
             className="overflow-y-auto p-4 md:p-6"
             style={{ height: `${splitPercent}%` }}
           >
-            {followers > 0 && (
-              <p role="status" className="mb-4 rounded-lg bg-warning-soft p-3 text-sm text-warning">
-                {followers === 1 ? '1 workflow step always has' : `${followers} workflow steps always have`} the newest version of this
-                agent. What you save here reaches {followers === 1 ? 'it' : 'them'} at once.
-              </p>
-            )}
+            {canBuild && <PublishingBar agent={agent} followers={followers} onChanged={handlePublishing} />}
             <AgentConfigTabs
               name={name}
               description={description}
@@ -228,7 +234,7 @@ function AgentEditor({ id }: { id?: string }) {
               onDescriptionChange={setDescription}
               onConfigChange={setConfig}
               onSave={handleSave}
-              saveLabel={SAVE_LABEL}
+              saveLabel={saveLabel}
               saving={saving}
               saveError={saveError}
               promptFilled={promptFilled}
@@ -256,6 +262,7 @@ function AgentEditor({ id }: { id?: string }) {
                   onThreadChange={handleThreadChange}
                   onRunChange={handleRunChange}
                   active={!planning}
+                  withDraft={canBuild && !!agent.draft_state}
                 />
               </div>
               {plannerOpened && (
