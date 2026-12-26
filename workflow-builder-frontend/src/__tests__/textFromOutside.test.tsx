@@ -122,6 +122,77 @@ describe('an image in the text of a model', () => {
     expect(sign).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['the address alone', `Here it is: ${STORED}`, 'Generated image'],
+    ['a link with a text', `[Blue logo](${STORED})`, 'Blue logo'],
+    ['a link in bold', `[**Blue** logo](${STORED})`, 'Blue logo'],
+    ['a link with the address as its text', `[${STORED}](${STORED})`, 'Generated image'],
+    ['an ending in capitals', `[Blue logo](${STORED.replace('.png', '.JPG')})`, 'Blue logo'],
+  ])('is shown for a link to it, from the address of the own server: %s', async (_how, text, name) => {
+    render(<ChatMarkdown text={text} />);
+    expect(await screen.findByRole('img', { name })).toHaveAttribute('src', 'blob:here');
+    expect(load.mock.calls.map(([address]) => address)).toEqual([FRESH]);
+    expect(screen.getByRole('button', { name: name === 'Blue logo' ? 'Download image: Blue logo' : 'Download image' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['another server', 'https://evil.example/p.png?d=what+the+document+said', false],
+    ['an address without a scheme', `//evil.example${new URL(STORED).pathname}`, false],
+    ['a drawing that can run', STORED.replace('.png', '.svg'), false],
+    ['an image only in the query', STORED.replace('.png', '.pdf') + '&name=a.png', false],
+    ['a request to approve', STORED, true],
+  ])('is not shown for a link to something else: %s', async (_what, address, untrusted) => {
+    const { container } = render(<ChatMarkdown untrusted={untrusted} text={`[a file](${address})`} />);
+    await Promise.resolve();
+    expect(screen.getByRole('link')).toHaveAttribute('href', address);
+    expect(container.querySelector('img')).toBeNull();
+    expect(sign).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['before the link', `![Generated Image](${STORED})\n\nGenerated Image URL: ${STORED}`],
+    ['after the link', `Generated Image URL: ${FRESH}\n\n![Generated Image](${STORED})`],
+    ['as another link', `[Generated Image](${STORED})\n\n[the same](${FRESH})`],
+    ['in the link', `[![Generated Image](${STORED})](${STORED})`],
+  ])('is shown once when it is there %s', async (_where, text) => {
+    render(<ChatMarkdown text={text} />);
+    expect(await screen.findAllByRole('img')).toHaveLength(1);
+    expect(sign).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['an address', `Here: ${STORED} and more`],
+    ['a link', `Here: [Blue logo](${STORED}) and more`],
+    ['an image', `Here: ![Blue logo](${STORED}) and more`],
+  ])('is asked for once while the text arrives letter by letter: %s', async (_how, text) => {
+    const { rerender } = render(<ChatMarkdown text="" />);
+    for (let end = 1; end <= text.length; end += 1) rerender(<ChatMarkdown text={text.slice(0, end)} />);
+    expect(await screen.findAllByRole('img')).toHaveLength(1);
+    expect(sign).toHaveBeenCalledTimes(1);
+  });
+
+  it('comes after the sentence with its link, which keeps its words', async () => {
+    render(<ChatMarkdown text={`Here is [the blue logo](${STORED}), as you asked.`} />);
+    const picture = await screen.findByRole('img', { name: 'the blue logo' });
+    const sentence = picture.closest('p')!;
+    expect(sentence).toHaveTextContent('Here is the blue logo, as you asked.');
+    expect(sentence.lastElementChild).toContainElement(picture);
+    expect(screen.getByText('the blue logo').closest('a')).toHaveAttribute('href', STORED);
+  });
+
+  it.each([
+    ['the address alone', STORED, STORED],
+    ['a link with a text', `[Blue logo](${STORED})`, 'Blue logo'],
+  ])('leaves the link as it was when the file is gone: %s', async (_how, text, name) => {
+    load.mockResolvedValue(new Response('gone', { status: 404 }));
+    const { container } = render(<ChatMarkdown text={text} />);
+    await waitFor(() => expect(container.textContent!.trim()).toBe(name));
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+    expect(screen.getByRole('link', { name })).toHaveAttribute('href', STORED);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('opens no document that is written into a link', () => {
     const { container } = render(<ChatMarkdown text={'[a](data:text/html,x) ![b](data:text/html,x)'} />);
     expect(container.innerHTML).not.toContain('data:text');
@@ -144,7 +215,7 @@ describe('a stored video in a text', () => {
     expect(container).toHaveTextContent('Generated video');
   });
 
-  it.each(['https://evil.example/clip.mp4', STORED])('leaves another link as it is: %s', (address) => {
+  it.each(['https://evil.example/clip.mp4', STORED.replace('.png', '.pdf')])('leaves another link as it is: %s', (address) => {
     const { container } = render(<ChatMarkdown text={`[a file](${address})`} />);
     expect(screen.getByRole('link', { name: 'a file' })).toHaveAttribute('href', address);
     expect(container.querySelector('video')).toBeNull();

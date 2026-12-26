@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { isDocumentUrl, suggestedDownloadFilename } from '../../utils/markdownLinks';
 import { isSignedAddress } from '../../api/storedFile';
 import { openStoredFile } from '../../utils/openStoredFile';
-import ModelImage, { ImageLink, keepInlineImages } from './ModelImage';
+import { ImageLink, imageOr, keepInlineImages, showLinkedPictures } from './ModelImage';
 import { linkOr, type LinkProps } from './ModelVideo';
 import ShownLink from './ShownLink';
 import { markHidden } from '../../utils/untrustedMarkdown';
@@ -151,7 +151,7 @@ const markdownComponents = {
       />
     );
   },
-  img: ModelImage,
+  img: imageOr(PlainLink),
 };
 
 const untrustedComponents = { ...markdownComponents, a: linkOr(ShownLink), img: ImageLink };
@@ -171,7 +171,7 @@ export default function MarkdownContent({
     <div className={containerClass}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={untrusted ? [markHidden] : undefined}
+        rehypePlugins={[untrusted ? markHidden : showLinkedPictures]}
         urlTransform={untrusted ? undefined : keepInlineImages}
         components={untrusted ? untrustedComponents : markdownComponents}
       >
