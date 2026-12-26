@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import ModelImage, { ImageLink, keepInlineImages } from './ModelImage';
+import { ImageLink, imageOr, keepInlineImages, showLinkedPictures } from './ModelImage';
 import { linkOr, type LinkProps } from './ModelVideo';
 import ShownLink from './ShownLink';
 import { markHidden } from '../../utils/untrustedMarkdown';
@@ -109,7 +109,7 @@ const markdownComponents = {
       />
     );
   },
-  img: ModelImage,
+  img: imageOr(PlainLink),
 };
 
 const untrustedComponents = { ...markdownComponents, a: linkOr(ShownLink), img: ImageLink };
@@ -129,7 +129,7 @@ export default function ChatMarkdown({
     <div className={containerClass}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={untrusted ? [markHidden] : undefined}
+        rehypePlugins={[untrusted ? markHidden : showLinkedPictures]}
         urlTransform={untrusted ? undefined : keepInlineImages}
         components={untrusted ? untrustedComponents : markdownComponents}
       >

@@ -28,6 +28,7 @@ __tests__/runAnswers.ts
 __tests__/sanitizeRedirect.test.ts
 __tests__/signInAgain.test.tsx
 __tests__/sse.test.ts
+__tests__/storedPicture.test.tsx
 __tests__/theme.test.ts
 __tests__/themeChoice.test.tsx
 __tests__/traces.ts
