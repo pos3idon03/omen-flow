@@ -154,15 +154,27 @@ async def _loaded(cfg: dict[str, Any], user_id: str, reuse: dict[str, Any] | Non
     shared = bool(skill_id) and not signs_in_per_person(cfg)
     if shared and reuse is not None and skill_id in reuse:
         return reuse[skill_id]
-    from_memory = False
+    if not user_id and signs_in_per_person(cfg):
+        return await _load_tool_from_config(cfg, user_id="")  # an agent is built before anybody is known: no step of its own
+    from_memory, not_configured = False, None
     with step_span("load-toolkit", **{"tool.name": str(cfg.get("source_tool") or cfg.get("name") or skill_id)}) as facts:
-        if kept_tools.may_be_kept(cfg):
-            tool, from_memory = await kept_tools.get(cfg, lambda: _load_tool_from_config(cfg, user_id=""))
-        else:
-            tool = await _load_tool_from_config(cfg, user_id=user_id)
-        facts |= {"toolkit.from_memory": from_memory, "toolkit.tools": len(_names_of(tool)) if tool else 0}
-        if not tool:  # most loaders log what went wrong and give nothing
-            facts["error.type"] = "NothingLoaded"
+        tool = None
+        try:
+            if kept_tools.may_be_kept(cfg):
+                tool, from_memory = await kept_tools.get(cfg, lambda: _load_tool_from_config(cfg, user_id=""))
+            else:
+                tool = await _load_tool_from_config(cfg, user_id=user_id)
+        except ToolNotConfiguredError as exc:
+            not_configured = exc
+        facts |= {
+            "toolkit.from_memory": from_memory, "toolkit.tools": len(_names_of(tool)) if tool else 0,
+            "toolkit.not_configured": not_configured is not None,
+        }
+        # Most loaders log what went wrong and give nothing. An app that this person has not connected is no fault.
+        if not tool and not (not_configured and signs_in_per_person(cfg)):
+            facts["error.type"] = type(not_configured).__name__ if not_configured else "NothingLoaded"
+    if not_configured:
+        raise not_configured
     if shared and reuse is not None:
         reuse[skill_id] = tool
     logger.info(

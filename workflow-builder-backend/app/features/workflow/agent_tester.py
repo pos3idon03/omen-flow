@@ -12,7 +12,8 @@ reader is connected makes no difference.
 import asyncio
 import uuid
 from contextlib import aclosing, asynccontextmanager, suppress
-from typing import Any, AsyncIterator
+from contextvars import ContextVar
+from typing import Any, AsyncIterator, Callable, Coroutine
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.errors import UnknownInterruptError
@@ -21,6 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from app.dal import agent_dal, agent_chat_dal
 from app.features.agents.step_tools import config_for_step, skill_ids
 from app.utils.llm_compat import is_written_call
+from app.features.tracing.tracing_integration import is_tracing_enabled
 from app.features.tracing.tracing_projects import (
     get_agent_testing_project_name,
     project_scope,
@@ -86,6 +88,10 @@ REJECTED_WITHOUT_AGENT = (
 )
 
 
+_turn: ContextVar[dict[str, Any] | None] = ContextVar("facts_of_the_chat_turn", default=None)  # for its trace
+_REFUSED_WITH = "chat.refused_with"  # a status code of HTTP
+
+
 async def _refusals_as_events(events: AsyncIterator[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
     """A stream has no status code to refuse with, so the reason is its last event."""
     try:
@@ -93,6 +99,8 @@ async def _refusals_as_events(events: AsyncIterator[dict[str, Any]]) -> AsyncIte
             async for event in events:
                 yield event
     except (ConversationRefusedError, ApprovalOutOfDateError) as exc:
+        if (turn := _turn.get()) is not None:
+            turn[_REFUSED_WITH] = exc.status_code
         yield {"type": "error", "message": exc.message, **code_of(exc)}
 
 
@@ -799,7 +807,7 @@ async def _unless_stopped(events: AsyncIterator[dict[str, Any]], run_id: str) ->
 async def _prepared(
     agent_row: dict[str, Any], agent_name: str, project_name: str, thread_id: str, waits_for: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Any]:
-    """The config of this agent for a chat, and its graph. A step of its own in the traces, found beside the run."""
+    """The config of this agent for a chat, and its graph. A step of its own in the traces."""
     with project_scope(project_name), step_span("prepare-agent", **{"session.id": thread_id}):
         try:
             step_config = await config_for_step(agent_row, waits_for or await _what_waits_on(thread_id))
@@ -1023,10 +1031,44 @@ async def run_agent_to_stream(
     app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> dict[str, Any]:
     """``execute_workflow_to_stream`` for agents: the chat of ``run_standalone_agent_stream`` in a job."""
-    return await _until_stopped(run_id, thread_id, _publish(run_id, thread_id, run_standalone_agent_stream(
-        agent_id, message, thread_id, attachments, requester_user_id, app=app, run_id=run_id,
-        idle_seconds=_idle_seconds(), channel_type=IN_APP,
-    )))
+    return await _as_one_trace(agent_id, thread_id, lambda: _until_stopped(
+        run_id, thread_id, _publish(run_id, thread_id, run_standalone_agent_stream(
+            agent_id, message, thread_id, attachments, requester_user_id, app=app, run_id=run_id,
+            idle_seconds=_idle_seconds(), channel_type=IN_APP,
+        )),
+    ))
+
+
+async def _as_one_trace(
+    agent_id: str, thread_id: str, run: Callable[[], Coroutine[Any, Any, dict[str, Any]]],
+) -> dict[str, Any]:
+    """The result of ``run``, a turn of a chat. All its steps are one trace, from the preparation to the answer."""
+    agent_row = None
+    if is_tracing_enabled():
+        with suppress(Exception):  # ``run`` reads it too, and tells what is wrong
+            agent_row = await agent_dal.get_agent(agent_id)
+    if not agent_row:
+        return await run()
+    name, refused = agent_row.get("name", "standalone_agent"), None
+    with (
+        project_scope(get_agent_testing_project_name(name, agent_row["id"])),
+        step_span("chat-turn", **{"session.id": thread_id, "agent.name": name}) as facts,
+    ):
+        token = _turn.set(facts)
+        try:
+            result = await run()
+        except (ConversationRefusedError, ApprovalOutOfDateError) as exc:
+            result, refused, facts[_REFUSED_WITH] = {"status": "error"}, exc, exc.status_code
+        finally:
+            _turn.reset(token)
+        # A refusal is expected, such as of a message while the last one is still answered. With 5xx something is down.
+        status = "refused" if 400 <= facts.get(_REFUSED_WITH, 0) < 500 else result.get("status", "")
+        facts["chat.status"] = status
+        if status == "error":  # it was told to the person, not raised
+            facts["error.type"] = "ChatFailed"
+    if refused:
+        raise refused
+    return result
 
 
 async def _publish(run_id: str, thread_id: str, stream: AsyncIterator[dict[str, Any]]) -> dict[str, Any]:
@@ -1060,6 +1102,21 @@ async def resume_agent_to_stream(
     run, when that has ended or the agent is gone. Without it the answer was typed.
     Neither has ``attachments``.
     """
+    return await _as_one_trace(agent_id, thread_id, lambda: _answer_to_stream(
+        run_id, agent_id, thread_id, human_input, requester_user_id, approval_id, interrupt_id, is_admin,
+    ))
+
+
+async def _answer_to_stream(
+    run_id: str,
+    agent_id: str,
+    thread_id: str,
+    human_input: str,
+    requester_user_id: str | None,
+    approval_id: str | None,
+    interrupt_id: str | None,
+    is_admin: bool,
+) -> dict[str, Any]:
     from app.features.agents import waiting_steps
 
     if not approval_id:
