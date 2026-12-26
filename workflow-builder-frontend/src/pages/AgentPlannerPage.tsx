@@ -49,7 +49,7 @@ export default function AgentPlannerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- it only writes what has changed here
   }, [activeConversationId]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (latest: Record<string, unknown> = config) => {
     if (!name.trim()) {
       addToast('Agent name is required', 'error');
       return;
@@ -60,7 +60,7 @@ export default function AgentPlannerPage() {
       const created = await agentApi.createAgent({
         name: name.trim(),
         description: description.trim(),
-        config,
+        config: latest,
       });
       addToast('Agent created', 'success');
       navigate(`/agents/${created.id}`);

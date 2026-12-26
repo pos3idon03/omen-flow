@@ -55,8 +55,10 @@ TABLE = {
         POST /attachments/refresh-url
         GET /prompts
         GET /prompts/{prompt_id}
+        GET /prompts/{prompt_id}/uses
         GET /skills
         GET /skills/{skill_id}
+        GET /skills/{skill_id}/uses
         GET /skills/{skill_id}/export
         POST /chat/generate-title
         GET /rag

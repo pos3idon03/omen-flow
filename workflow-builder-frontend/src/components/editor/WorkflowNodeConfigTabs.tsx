@@ -49,7 +49,7 @@ import { useChannelStore } from '../../stores/channelStore';
 import { useLLMStore } from '../../stores/llmStore';
 import { useUIStore } from '../../stores/uiStore';
 import {
-  Cpu, Wrench, BookOpen, Shield,
+  Cpu, Wrench, Shield,
   Plus, Trash2, Users, ChevronDown, Save, Database,
 } from 'lucide-react';
 import { TOOL_CATEGORIES, isConnectedApp, isToolAuthorized, otherSections } from '../../types/tool';
@@ -57,6 +57,8 @@ import { guardOf } from '../../utils/guardOf';
 import type { ToolResponse } from '../../types/tool';
 import ArtifactPicker from '../artifacts/ArtifactPicker';
 import BrandIcon from '../shared/BrandIcon';
+import PromptLibraryFields from '../prompts/PromptLibraryFields';
+import { linkTo, promptTexts } from '../../utils/promptLink';
 import DecisionRouterFields from './DecisionRouterFields';
 import RuleRouterFields from './RuleRouterFields';
 
@@ -87,7 +89,8 @@ export interface WorkflowNodeConfigTabsProps {
   onDescriptionChange: (desc: string) => void;
   onConfigChange: (config: Record<string, unknown>) => void;
   onDepartmentChange?: (id: string) => void;
-  onSave: () => void;
+  /** With the config to save, when it is not yet the one of the form. */
+  onSave: (config?: Record<string, unknown>) => void;
   onCancel?: () => void;
   saving: boolean;
   /** Why the last save was refused. */
@@ -116,10 +119,8 @@ export default function WorkflowNodeConfigTabs({
   const canBuild = useCanBuild();
   const tools = useToolStore((s) => s.tools);
   const fetchTools = useToolStore((s) => s.fetchTools);
-  const libraryPrompts = usePromptStore((s) => s.prompts);
   const fetchPrompts = usePromptStore((s) => s.fetchPrompts);
   const createPromptInLibrary = usePromptStore((s) => s.createPrompt);
-  const updatePromptInLibrary = usePromptStore((s) => s.updatePrompt);
   const ragStores = useRAGStore((s) => s.stores);
   const fetchRAGStores = useRAGStore((s) => s.fetchStores);
 
@@ -176,18 +177,15 @@ export default function WorkflowNodeConfigTabs({
   };
 
   const handleSaveWithLibrary = async () => {
-    if (saveToLibrary && promptName.trim()) {
-      const prompt = (config.prompt as PromptConfig) || {};
-      const existingId = config.prompt_id as string | undefined;
+    if (saveToLibrary && !config.prompt_id && promptName.trim()) {
       try {
-        if (existingId) {
-          await updatePromptInLibrary(existingId, { name: promptName, ...prompt });
-          addToast('Prompt library entry updated', 'success');
-        } else {
-          const created = await createPromptInLibrary({ name: promptName, ...prompt });
-          if (created?.id) updateConfig('prompt_id', created.id);
-          addToast('Prompt saved to library', 'success');
-        }
+        const created = await createPromptInLibrary({ name: promptName.trim(), ...promptTexts(config.prompt as Partial<PromptConfig>) });
+        const next = linkTo(config, created);
+        onConfigChange(next);
+        setSaveToLibrary(false);
+        addToast('Prompt saved to library', 'success');
+        onSave(next);
+        return;
       } catch {
         addToast('Failed to save prompt to library', 'error');
       }
@@ -312,54 +310,9 @@ export default function WorkflowNodeConfigTabs({
             const linkedId = config.prompt_id as string | undefined;
             return (
               <div className="space-y-4">
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <BookOpen size={14} className="text-ink-muted" />
-                    <p className="text-sm text-ink-muted">Select from Prompt Library</p>
-                  </div>
-                  <select
-                    value={String(config.prompt_id ?? '')}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      if (!id) {
-                        updateConfig('prompt_id', undefined);
-                        setSaveToLibrary(false);
-                        return;
-                      }
-                      const selected = libraryPrompts.find((p) => p.id === id);
-                      if (selected) {
-                        onConfigChange({
-                          ...config,
-                          prompt: {
-                            role: selected.role,
-                            task: selected.task,
-                            constraints: selected.constraints,
-                            structure: selected.structure,
-                            examples: selected.examples || '',
-                          },
-                          prompt_id: selected.id,
-                        });
-                        setPromptName(selected.name);
-                        setSaveToLibrary(false);
-                      }
-                    }}
-                    className="w-full bg-surface border border-line-strong rounded-md px-3 py-2 text-sm text-ink focus:outline-none focus:border-focus"
-                  >
-                    <option value="">-- None (custom prompt) --</option>
-                    {libraryPrompts.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
+                <PromptLibraryFields config={config} onConfigChange={onConfigChange} />
 
-                {linkedId ? (
-                  <div className="flex items-center gap-2 p-2 rounded-lg bg-accent-soft border border-accent/40">
-                    <BookOpen size={13} className="text-accent-ink shrink-0" />
-                    <p className="text-xs text-accent-ink">
-                      Linked to library prompt: <strong>{libraryPrompts.find((p) => p.id === linkedId)?.name ?? linkedId}</strong>
-                    </p>
-                  </div>
-                ) : (
+                {!linkedId && (
                   <div className="space-y-2">
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input

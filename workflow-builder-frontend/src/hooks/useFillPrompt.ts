@@ -66,8 +66,9 @@ export function useFillPrompt(
     setConfig({
       ...config,
       prompt: { ...EMPTY_PROMPT, ...(config.prompt as Partial<PromptConfig> | undefined), ...fields },
-      // Still linked, saving would write this prompt over the one of the library.
+      // Another prompt than the one of the library.
       prompt_id: undefined,
+      prompt_base: undefined,
       skills: [...skills, ...found.map((t) => t.id)],
       ...(newArtifacts.length > 0 && { template_ids: [...templateIds, ...newArtifacts.map(({ id }) => id)] }),
     });

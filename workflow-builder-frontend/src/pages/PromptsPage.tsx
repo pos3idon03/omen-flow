@@ -10,7 +10,10 @@ import SortableHeader from '../components/shared/SortableHeader';
 import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
-import { Plus, Edit2, Trash2, Loader2, History, Copy } from 'lucide-react';
+import { Plus, Edit2, Trash2, Loader2, History, Copy, Network } from 'lucide-react';
+import { usesOfPrompt } from '../api/prompts';
+import UsedByModal from '../components/shared/UsedByModal';
+import { namesOf, NOT_CHECKED, usedBy } from '../utils/usedBy';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
 import { useTableSort } from '../hooks/useTableSort';
 import type { PromptResponse } from '../types/prompt';
@@ -38,6 +41,8 @@ export default function PromptsPage() {
   const [saving, setSaving] = useState(false);
   const [changeSummary, setChangeSummary] = useState('');
   const [historyPrompt, setHistoryPrompt] = useState<PromptResponse | null>(null);
+
+  const [usesOpen, setUsesOpen] = useState<PromptResponse | null>(null);
 
   const filteredPrompts = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -125,7 +130,8 @@ export default function PromptsPage() {
     });
 
   const handleDelete = async (id: string) => {
-    if (!await askFirst({ title: 'Delete this prompt?', action: 'Delete', danger: true })) return;
+    const text = await usesOfPrompt(id).then((uses) => usedBy(namesOf(uses), 'They keep their text.'), () => NOT_CHECKED);
+    if (!await askFirst({ title: 'Delete this prompt?', text, action: 'Delete', danger: true })) return;
     try {
       await deletePrompt(id);
       addToast('Prompt deleted', 'success');
@@ -169,6 +175,7 @@ export default function PromptsPage() {
                   <td className="py-3 px-4 text-ink-muted max-w-[250px] truncate">{p.task}</td>
                   <td className="py-3 px-4">
                     <div className="flex gap-2">
+                      <Button size="sm" variant="ghost" onClick={() => setUsesOpen(p)} title="Used by"><Network size={12} /></Button>
                       <Button size="sm" variant="ghost" onClick={() => setHistoryPrompt(p)} title="Version history"><History size={12} /></Button>
                       {canBuild && (
                         <>
@@ -253,6 +260,15 @@ export default function PromptsPage() {
           </div>
         </div>
       </Modal>
+
+      {usesOpen && (
+        <UsedByModal
+          name={usesOpen.name}
+          load={() => usesOfPrompt(usesOpen.id)}
+          note="Each keeps its own text. A change of this prompt reaches it when somebody updates it there."
+          onClose={() => setUsesOpen(null)}
+        />
+      )}
 
       <VersionHistoryPanel
         open={!!historyPrompt}

@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 
-from app.dal import skill_dal, tool_dal
+from app.dal import config_uses_dal, skill_dal, tool_dal
 from app.dtos.skill_dto import (
     CreateSkillRequest,
     DraftSkillRequest,
@@ -17,8 +17,10 @@ from app.dtos.skill_dto import (
     SkillSummary,
     UpdateSkillRequest,
 )
+from app.dtos.uses_dto import AgentUse, StepUse, UsesResponse
 from app.features.auth.dependencies import require_builder_dep
 from app.features.skills import drafting, github, package
+from app.features.skills.for_agents import CONFIG_KEY
 from app.features.skills.package import SkillPackage
 from app.routes.refusal import Refusal
 from app.utils.errors import SkillNotFoundError, WorkflowBuilderError
@@ -46,6 +48,19 @@ async def export_skill(skill_id: str):
     return Response(
         content=package.to_zip(skill), media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{skill.name}.zip"'},  # a name holds [a-z0-9-] only
+    )
+
+
+@router.get("/{skill_id}/uses", response_model=UsesResponse)
+async def skill_uses(skill_id: str):
+    """The agents and steps that have a skill. They read it as it is now: a change reaches all of them."""
+    row = await _row(skill_id)
+    agents, steps = await config_uses_dal.agents_and_steps_with({CONFIG_KEY: [str(row["id"])]})
+    return UsesResponse(
+        agents=[AgentUse(id=str(a["id"]), name=a["name"]) for a in agents],
+        steps=[StepUse(
+            id=str(s["id"]), name=s["name"], workflow_id=str(s["workflow_id"]), workflow_name=s["workflow_name"],
+        ) for s in steps],
     )
 
 

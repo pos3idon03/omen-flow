@@ -214,10 +214,11 @@ describe('changing a skill', () => {
 
   it('deletes a skill once asked', async () => {
     vi.mocked(api.deleteSkill).mockResolvedValue();
+    vi.mocked(api.usesOfSkill).mockResolvedValue({ agents: [], steps: [] });
     const user = show();
     await screen.findByText('weekly-report');
     await user.click(screen.getAllByTitle('Delete skill')[1]);
-    expect(askFirst).toHaveBeenCalled();
+    await waitFor(() => expect(askFirst).toHaveBeenCalled());
     expect(api.deleteSkill).toHaveBeenCalledWith('s2');
     await waitFor(() => expect(screen.queryByText('weekly-report')).not.toBeInTheDocument());
   });

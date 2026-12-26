@@ -80,7 +80,7 @@ function AgentEditor({ id }: { id?: string }) {
     return () => { left = true; };
   }, [id, addToast, navigate]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (latest: Record<string, unknown> = config) => {
     if (!id || !name.trim()) return;
     setSaving(true);
     setSaveError('');
@@ -88,7 +88,7 @@ function AgentEditor({ id }: { id?: string }) {
       const updated = await agentApi.updateAgent(id, {
         name: name.trim(),
         description: description.trim(),
-        config,
+        config: latest,
       });
       setAgent(updated);
       addToast('Agent saved', 'success');

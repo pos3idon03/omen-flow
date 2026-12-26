@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 from app.dal import agent_dal, node_dal, workflow_dal
+from app.dal.config_uses_dal import rows_with
 from app.dal.database import db_manager
 from app.dal.many_rows import all_pages
 from app.utils.logger import get_logger
@@ -55,14 +56,10 @@ async def get_templates_by_ids(ids: list[str]) -> list[dict[str, Any]]:
 
 async def names_of_users(template_id: str) -> dict[str, list[str]]:
     """The names of the agents and of the workflows with this template in a config."""
-    def rows_with_it(table: str, column: str) -> list[dict[str, Any]]:
-        return all_pages(lambda: (
-            db_manager.table(table).select(column).contains("config", {"template_ids": [template_id]}).order(column).order("id")
-        ))
-
-    workflow_ids = list(dict.fromkeys(row["workflow_id"] for row in rows_with_it(node_dal.TABLE, "workflow_id")))
+    part = {"template_ids": [template_id]}
+    workflow_ids = list(dict.fromkeys(row["workflow_id"] for row in rows_with(node_dal.TABLE, "workflow_id", part, "workflow_id")))
     return {
-        "agents": [row["name"] for row in rows_with_it(agent_dal.TABLE, "name")],
+        "agents": [row["name"] for row in rows_with(agent_dal.TABLE, "name", part, "name")],
         "workflows": [row["name"] for row in await workflow_dal.list_workflows_by_ids(workflow_ids)],
     }
 

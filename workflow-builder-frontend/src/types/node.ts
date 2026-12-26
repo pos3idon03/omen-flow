@@ -110,6 +110,8 @@ export interface AgentConfig {
   llm_config?: InlineLLMConfig;
   prompt?: PromptConfig;
   prompt_id?: string;
+  /** The text of the library as it was taken. It tells a newer one of the library from one that was changed here. */
+  prompt_base?: PromptConfig;
   skills?: string[];
   tool_configs?: Record<string, ToolInstanceConfig>;
   output_format?: OutputFormat;
