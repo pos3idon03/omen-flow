@@ -15,6 +15,8 @@ import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
+import SimilarAgents from '../components/agents/SimilarAgents';
+import { useSimilarAgents } from '../hooks/useSimilarAgents';
 import UsedByModal from '../components/shared/UsedByModal';
 import { usesOfAgent } from '../api/agents';
 import ImportPreviewModal from '../components/exchange/ImportPreviewModal';
@@ -137,8 +139,18 @@ export default function AgentsPage() {
     void fetchConfigs();
   }, [fetchAgents, fetchConfigs]);
 
+  const { similar, looking, look, forget } = useSimilarAgents();
+  const wish = [newName, newDesc, plannerIntent].map((text) => text.trim()).filter(Boolean).join('\n');
+  /** False when the person first has to see what exists, or has closed the window. */
+  const mayGoOn = async () => (await look(wish))?.length === 0;
+
+  const closeCreate = () => {
+    forget();
+    setCreateOpen(false);
+  };
+
   const handleCreate = async () => {
-    if (!newName.trim()) return;
+    if (!newName.trim() || !await mayGoOn()) return;
     setCreating(true);
     try {
       const agent = await createAgent({
@@ -147,7 +159,7 @@ export default function AgentsPage() {
         config: getDefaultConfig('agent'),
       });
       addToast('Agent created', 'success');
-      setCreateOpen(false);
+      closeCreate();
       setNewName('');
       setNewDesc('');
       navigate(`/agents/${agent.id}`);
@@ -183,7 +195,8 @@ export default function AgentsPage() {
       }
     });
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
+    if (!await mayGoOn()) return;
     const fallbackIntent = [
       newName.trim() ? `Agent name: ${newName.trim()}` : '',
       newDesc.trim() ? `Description: ${newDesc.trim()}` : '',
@@ -194,9 +207,10 @@ export default function AgentsPage() {
         initialIntent: plannerIntent.trim() || fallbackIntent,
         initialName: newName.trim(),
         initialDescription: newDesc.trim(),
+        hasLooked: true,
       },
     });
-    setCreateOpen(false);
+    closeCreate();
   };
 
   const getModeLabel = (config: Record<string, unknown>): string => {
@@ -404,7 +418,7 @@ export default function AgentsPage() {
 
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={closeCreate}
         title="Create Agent"
         hasUnsavedInput={!!(newName.trim() || newDesc.trim() || plannerIntent.trim())}
       >
@@ -430,27 +444,29 @@ export default function AgentsPage() {
             placeholder="Describe what this agent should do. Use Plan with AI to open the planner page."
             rows={4}
           />
+          <SimilarAgents agents={similar} />
+          {looking && <p role="status" className="text-sm text-ink-muted">Looking for agents that already do this...</p>}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
+            <Button variant="secondary" onClick={closeCreate}>
               Cancel
             </Button>
             <Button
               variant="secondary"
               onClick={handleGenerate}
-              disabled={!plannerIntent.trim() && !newName.trim() && !newDesc.trim()}
+              disabled={!wish || looking || creating}
             >
-              Plan with AI
+              {similar.length > 0 ? 'Plan anyway' : 'Plan with AI'}
             </Button>
             <Button
               onClick={handleCreate}
-              disabled={!newName.trim() || creating}
+              disabled={!newName.trim() || looking || creating}
             >
-              {creating ? (
+              {creating || looking ? (
                 <Loader2 size={14} className="animate-spin" />
               ) : (
                 <Plus size={14} />
               )}
-              Create
+              {similar.length > 0 ? 'Create anyway' : 'Create'}
             </Button>
           </div>
         </div>

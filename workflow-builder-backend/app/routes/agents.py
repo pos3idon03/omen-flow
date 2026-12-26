@@ -27,13 +27,16 @@ from app.dtos.agent_dto import (
     PlannerConversationResponse,
     PlannerMessageResponse,
     SendBackRequest,
+    SimilarAgent,
+    SimilarAgentsRequest,
+    SimilarAgentsResponse,
     StartAgentPlannerResponse,
     UpdateAgentRequest,
     UpdatePlannerConversationRequest,
 )
 from app.dtos.execution_dto import StartRunResponse
 from app.dtos.uses_dto import StepUse, UsesResponse
-from app.features.agents import agent_planner_history, agent_planner_turns, planning_runs, publishing
+from app.features.agents import agent_planner_history, agent_planner_turns, planning_runs, publishing, similar_agents
 from app.features.agents.agent_access_manager import ensure_may_use
 from app.features.agents.config_checks import check_agent_config
 from app.features.agents.general_agent import GENERAL_AGENT_ID
@@ -191,6 +194,12 @@ async def create_agent(request: CreateAgentRequest, ctx: AuthContext = Depends(r
         return _to_response(row)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/similar", response_model=SimilarAgentsResponse, dependencies=[Depends(require_builder_dep)])
+async def find_similar_agents(request: SimilarAgentsRequest):
+    """Name the agents that may already do this, before somebody builds another one."""
+    return SimilarAgentsResponse(agents=[SimilarAgent(**one) for one in await similar_agents.find(request.text)])
 
 
 @router.get("", response_model=AgentListResponse)

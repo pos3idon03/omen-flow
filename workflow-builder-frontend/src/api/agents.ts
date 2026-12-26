@@ -3,6 +3,7 @@ import type { StartRunResponse } from './runs';
 import type {
   StandaloneAgent,
   AgentDraft,
+  SimilarAgent,
   AgentListResponse,
   CreateAgentRequest,
   UpdateAgentRequest,
@@ -30,6 +31,12 @@ export async function getAgent(id: string): Promise<StandaloneAgent> {
 export async function usesOfAgent(id: string): Promise<Uses> {
   const { data } = await apiClient.get(`/agents/${id}/uses`);
   return data;
+}
+
+/** Those that may already do this. Empty when none does. */
+export async function findSimilarAgents(text: string): Promise<SimilarAgent[]> {
+  const { data } = await apiClient.post<{ agents: SimilarAgent[] }>('/agents/similar', { text });
+  return data.agents;
 }
 
 export async function createAgent(req: CreateAgentRequest): Promise<StandaloneAgent> {

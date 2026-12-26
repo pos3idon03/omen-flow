@@ -89,6 +89,24 @@ class AgentResponse(BaseModel):
     draft_state: Optional[DraftState] = Field(None, description="Of the saved change that no run uses yet. Null without one")
 
 
+class SimilarAgentsRequest(BaseModel):
+    text: str = Field(
+        ..., min_length=1, max_length=4000, description="What the new agent should do",
+        examples=["Invoice checker: compares invoices with their orders"],
+    )
+
+
+class SimilarAgent(BaseModel):
+    id: str
+    name: str
+    description: str
+    reason: Optional[str] = Field(None, description="What it already does of the wish. Null when only words were compared")
+
+
+class SimilarAgentsResponse(BaseModel):
+    agents: list[SimilarAgent] = Field(description="The best match first. Empty when no agent does this yet")
+
+
 class AgentApprovalRequest(BaseModel):
     needs_approval: bool
 

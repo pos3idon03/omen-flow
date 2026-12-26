@@ -223,6 +223,7 @@ TABLE = {
         POST /channels/{channel_id}/activate
         POST /channels/{channel_id}/deactivate
         POST /observability/live-runs/{thread_id}/force-stop
+        POST /agents/similar
         PUT /agents/{agent_id}/approval
         GET /agents/{agent_id}/draft
         POST /agents/{agent_id}/draft/ask

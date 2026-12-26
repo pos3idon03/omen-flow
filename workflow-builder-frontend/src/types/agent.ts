@@ -20,6 +20,15 @@ export interface StandaloneAgent {
   draft_state?: DraftState | null;
 }
 
+/** An agent that may already do what a new one is wanted for. */
+export interface SimilarAgent {
+  id: string;
+  name: string;
+  description: string;
+  /** What it already does of it. Null when only words were compared. */
+  reason: string | null;
+}
+
 export type DraftState = 'draft' | 'waiting' | 'sent_back';
 
 /** A saved change of an agent that no run uses yet. */

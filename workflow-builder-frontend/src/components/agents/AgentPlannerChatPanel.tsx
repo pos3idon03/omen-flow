@@ -23,6 +23,8 @@ interface AgentPlannerChatPanelProps {
   initialIntent?: string;
   conversationId: string | null;
   onConversationCreated?: (id: string) => void;
+  /** With the text that a new conversation begins with. */
+  onBegin?: (text: string) => void;
   onUsePrompt?: (prompt: PlannedPrompt) => void;
   /** False while another panel is shown in its place. */
   active?: boolean;
@@ -104,6 +106,7 @@ export default function AgentPlannerChatPanel({
   initialIntent = '',
   conversationId,
   onConversationCreated,
+  onBegin,
   onUsePrompt,
   active = true,
 }: AgentPlannerChatPanelProps) {
@@ -161,8 +164,10 @@ export default function AgentPlannerChatPanel({
   const phase = chat.progress.filter((event) => event.type === 'phase_start').pop()?.phase ?? '';
 
   const runPlanner = useCallback((text: string) => {
-    if (say(text, (intent) => ({ intent, include_tool_recommendations: true }))) choose(null);
-  }, [choose, say]);
+    if (!say(text, (intent) => ({ intent, include_tool_recommendations: true }))) return;
+    choose(null);
+    if (!conversationId) onBegin?.(text);
+  }, [choose, say, conversationId, onBegin]);
 
   const runPlannerSynthesis = () => {
     const intent = messages.filter((m) => m.role === 'user').pop()?.content;

@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
 import Modal from '../shared/Modal';
+import Input from '../shared/Input';
 import Select from '../shared/Select';
 import Button from '../shared/Button';
+import SimilarAgents from '../agents/SimilarAgents';
+import { useSimilarAgents } from '../../hooks/useSimilarAgents';
 import { useAgentStore } from '../../stores/agentStore';
 import { Plus, Loader2 } from 'lucide-react';
 import type { StandaloneAgent } from '../../types/agent';
@@ -25,14 +28,24 @@ export default function AgentSelectorModal({
 
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [isLinked, setIsLinked] = useState(true);
+  const [wish, setWish] = useState('');
+  const [hasLooked, setHasLooked] = useState(false);
+  const { similar, looking, look, forget } = useSimilarAgents();
 
   useEffect(() => {
     if (open) {
       fetchAgents();
       setSelectedAgentId('');
       setIsLinked(true);
+      setWish('');
     }
-  }, [open, fetchAgents]);
+    setHasLooked(false);
+    forget();
+  }, [open, fetchAgents, forget]);
+
+  const find = async () => {
+    if (await look(wish)) setHasLooked(true);
+  };
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId);
 
@@ -53,6 +66,25 @@ export default function AgentSelectorModal({
         <p className="text-sm text-ink-muted">
           Choose an existing agent, or create a new one from scratch.
         </p>
+
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void find(); }}>
+          <div className="flex items-end gap-3">
+            <div className="flex-1">
+              <Input
+                label="What should this step do?"
+                placeholder="e.g. Check invoices against their orders"
+                maxLength={4000}
+                value={wish}
+                onChange={(e) => { setWish(e.target.value); setHasLooked(false); forget(); }}
+              />
+            </div>
+            <Button type="submit" variant="secondary" disabled={!wish.trim() || looking}>{looking ? 'Looking...' : 'Find an agent'}</Button>
+          </div>
+          {hasLooked && similar.length === 0 && (
+            <p role="status" className="text-sm text-ink-muted">No agent was found that does this. Choose one below, or create a new one.</p>
+          )}
+          <SimilarAgents agents={similar} onUse={(agent) => setSelectedAgentId(agent.id)} />
+        </form>
 
         {loading ? (
           <div className="flex items-center justify-center py-8">
